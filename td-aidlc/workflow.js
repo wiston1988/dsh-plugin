@@ -1,0 +1,144 @@
+import { stageInstructions } from './stage-playbooks.js'
+import { submissionFiles, writingFor } from './artifact-rules.js'
+import { readyUnits } from './unit-execution.js'
+import { stageMemoryPath } from './learnings.js'
+import { releaseFields } from './release-plan.js'
+
+const stages = [
+  { id: '1.1', directory: 'inception/reverse-engineering', name: '逆向理解存量系统', rule: '仅存量项目适用。扫描相关代码、依赖和现有测试，以证据描述现状。',
+    files: ['business-overview.md', 'architecture.md', 'code-structure.md', 'api-documentation.md', 'component-inventory.md', 'technology-stack.md', 'dependencies.md', 'code-quality-assessment.md', 'reverse-engineering-timestamp.md'], optional: true },
+  { id: '1.2', directory: 'inception/practices-discovery', name: '团队实践发现', rule: '先找仓库规范及实际的构建、测试和发布做法，只问尚未确定的实践。',
+    files: ['team-practices.md', 'discovered-rules.md', 'evidence.md', 'practices-discovery-questions.md'] },
+  { id: '1.3', directory: 'inception/requirements-analysis', name: '需求分析', rule: '利用现有信息澄清目标、范围、约束和非功能需求。在功能需求下记录适用的角色、使用场景、异常行为和可验证的验收条件，统一使用 FR 编号。答案有矛盾或关键缺口就追问。',
+    files: ['requirements.md', 'requirements-analysis-questions.md', 'traceability.json'], gate: '需求确认' },
+  { id: '1.4', directory: 'inception/refined-mockups', name: '细化原型', rule: '有界面时记录界面状态、异常交互、组件与无障碍需求。有接口交互图需求时可记录接口交互。',
+    files: ['mockups.md', 'interaction-spec.md', 'design-system-mapping.md', 'accessibility-checklist.md', 'refined-mockups-questions.md'], optional: true },
+  { id: '1.5', directory: 'inception/domain-design', name: '领域设计', rule: '说明新组件、数据归属与依赖，记录设计决策并关联上游需求。',
+    files: ['components.md', 'decisions.md', 'domain-design-questions.md', 'traceability.json'], optional: true },
+  { id: '1.6', directory: 'inception/units-generation', name: '生成工作单元', rule: '拆出可实现、可验证的工作单元，写出无环依赖图和需求到工作单元的映射。即使只有一个工作单元也要记录。',
+    files: ['unit-of-work.md', 'unit-of-work-dependency.md', 'unit-of-work-story-map.md', 'units-generation-questions.md', 'traceability.json'] },
+  { id: '1.7', directory: 'inception/contract-design', name: '契约设计', rule: '有跨工作单元边界或外部 API 时明确契约、兼容要求和错误行为。',
+    files: ['contract-summary.md', 'contract-design-questions.md'], optional: true },
+  { id: '2.1', directory: 'construction/functional-design', name: '功能设计', rule: '按工作单元写出适用的实体、业务规则、状态流转和验收映射，引用对应的功能需求编号。',
+    files: ['entities.md', 'rules.md', 'functional-spec.md', 'functional-design-questions.md', 'traceability.json'], optional: true },
+  { id: '2.2', directory: 'construction/nfr-requirements', name: '非功能需求', rule: '按工作单元确定适用的性能、安全、扩展性、可靠性、可观测性目标，以及技术约束。',
+    files: ['performance-requirements.md', 'security-requirements.md', 'scalability-requirements.md', 'reliability-requirements.md', 'observability-requirements.md', 'tech-stack-decisions.md', 'nfr-requirements-questions.md', 'traceability.json'], optional: true },
+  { id: '2.3', directory: 'construction/nfr-design', name: '非功能设计', rule: '按工作单元把非功能目标落实到可验证的技术设计。',
+    files: ['performance-design.md', 'security-design.md', 'scalability-design.md', 'reliability-design.md', 'observability-design.md', 'logical-components.md', 'nfr-design-questions.md', 'traceability.json'], optional: true },
+  { id: '2.4', directory: 'construction/infrastructure-design', name: '基础设施设计', rule: '按工作单元说明需要改变的资源、环境、监控和流水线依赖，记录验证方式。',
+    files: ['infrastructure-specification.md', 'monitoring-design.md', 'cicd-pipeline.md', 'infrastructure-design-questions.md', 'traceability.json'], optional: true },
+  { id: '2.5', directory: 'construction/code-generation-plan', name: '编码计划', rule: '写明拟改文件、实施步骤、验收映射和拟执行的测试。功能开发按工作单元依赖排序，确认精确文件范围和验证目标后再写应用代码。',
+    files: ['code-generation-plan.md', 'code-generation-questions.md', 'unit-test-instructions.md'], gate: '编码计划确认' },
+  { id: '2.6', directory: 'construction/code-generation', name: '代码生成', rule: '读取已确认的编码计划，按依赖实现。补充适用的用例和回归测试，记录改动。需要实质性改变需求或编码计划时先请求回退。',
+    files: ['code-summary.md', 'traceability.json'] },
+  { id: '2.7', directory: 'construction/build-and-test', name: '构建与测试', rule: '调用 run_verification 实际构建和运行已批准的测试。按当前路线的测试策略核对验收覆盖。记录真实命令、运行环境、结果及证据。无法联调就记录未验证、影响和补验要求。',
+    files: ['build-instructions.md', 'build-and-test-summary.md', 'test-results.md', 'cross-unit-traceability.md'], gate: '测试结果验收' },
+  { id: '3.1', directory: 'operation/release-planning', name: '发布计划', rule: '根据已验收的需求、实现和测试证据填写发布计划。保留未验证风险及发布前补验安排，生成文档后结束。实际发布由人执行。',
+    files: ['发布计划.md'] },
+]
+
+const bugfixIds = new Set(['1.1', '1.3', '2.5', '2.6', '2.7', '3.1'])
+const bugfixStages = stages.filter(stage => bugfixIds.has(stage.id))
+const stagesById = new Map(stages.map(stage => [stage.id, stage]))
+export const routes = {
+  bugfix: bugfixStages,
+  feature: stages,
+  express: bugfixStages,
+}
+export const routeLabels = { bugfix: '缺陷修复', feature: '功能开发', express: '快速路线' }
+
+export function stageOf(task) {
+  return routes[task.route][task.index]
+}
+
+export const isVerificationStage = stageId => stageId === '2.6' || stageId === '2.7'
+
+export function stageDraftDirectory(task, stage) {
+  if (task.status !== 'active' || !task.intentDirectory || !stage || stage.id === '3.1' || task.pending) return undefined
+  return `aidlc/intents/${task.intentDirectory}/.drafts/${stage.id}/r${task.revision}`
+}
+
+function stageCallsFor(task, stage) {
+  if (task.pending) return { review: { action: 'review' } }
+  const calls = {}
+  if (isVerificationStage(stage.id) && task.implementation?.checks.some(check => check.command)) {
+    calls.run_verification = { action: 'run_verification', revision: task.revision }
+  }
+  if (isVerificationStage(stage.id) && task.implementation?.writeCommands?.length) {
+    calls.run_write_command = { action: 'run_write_command', revision: task.revision, writeCommandId: '' }
+  }
+  if (stage.id === '2.6' && task.units?.some(unit => !unit.completion)) {
+    return { ...calls, complete_unit: { action: 'complete_unit', revision: task.revision, unitId: '', summary: '' } }
+  }
+  if (stage.id === '1.1') {
+    calls.check_codekb = { action: 'check_codekb', revision: task.revision, scan: { reposPath: '', paths: [] } }
+  }
+  const stageRevision = { stage: stage.id, revision: task.revision }
+  const submit = { action: 'submit', taskId: task.id, ...stageRevision, summary: '' }
+  if (stage.id === '3.1') {
+    submit.release = Object.fromEntries(Object.keys(releaseFields).map(field => [field, []]))
+  } else {
+    submit.artifacts = submissionFiles(stage, task.route).filter(file => file.required)
+      .map(({ name }) => ({ name, content: '' }))
+  }
+  if (stage.id === '2.5') {
+    const unitIds = (task.units ?? []).filter(unit => !unit.completion).map(unit => unit.id)
+    submit.implementation = {
+      paths: [], newPaths: [],
+      checks: unitIds.length ? unitIds.map(unitId => ({ id: '', target: '', unitId, command: '' })) : [{ id: '', target: '' }],
+      ...(task.repairInProgress && task.repairs?.at(-1)?.sourceRoots?.length
+        ? { sourceRoots: task.repairs.at(-1).sourceRoots } : {}),
+      ...(unitIds.length ? { unitPaths: unitIds.map(id => ({ id, paths: [] })) } : {}),
+    }
+  }
+  calls.submit = submit
+  if (stage.optional) calls.skip = { action: 'skip', ...stageRevision, reason: '' }
+  return calls
+}
+
+export function taskView(task) {
+  const stage = stageOf(task)
+  const draftDirectory = stageDraftDirectory(task, stage)
+  const failures = isVerificationStage(stage?.id) && !task.pending
+    ? Object.values(task.verification ?? {}).filter(run => run.callId && run.outcome !== 'passed').slice(-4) : []
+  return {
+    id: task.id, title: task.title, request: task.request, route: task.route, status: task.status, revision: task.revision,
+    intentDirectory: task.intentDirectory ?? null,
+    stage: task.status === 'completed' ? null : {
+      ...stage, optional: Boolean(stage.optional), gate: stage.gate ?? null,
+      note: !stage.optional && stage.id === '2.7' && task.route === 'feature'
+        ? '适用时也可提交 integration-test-instructions.md。' : '',
+    },
+    playbook: task.status === 'completed' ? null : stageInstructions(stage, task.route),
+    ...(task.status === 'active' && stage ? {
+      stageCalls: stageCallsFor(task, stage),
+      ...(stage.id === '1.1' ? { readTools: ['grep', 'glob', 'read'] } : {}),
+    } : {}),
+    ...(draftDirectory ? { draftDirectory } : {}),
+    ...(failures.length ? { nextActions: failures.map(run => ({
+      checkId: run.id, cause: run.cause ?? 'unknown',
+      read: { action: 'read_verification_output', callId: run.callId, stream: 'stderr' },
+      recover: { action: 'recover_verification', revision: task.revision, checkId: run.id, callId: run.callId },
+      amend: { action: 'amend_plan', revision: task.revision },
+    })) } : {}),
+    units: task.units ?? [],
+    readyUnits: stage?.id === '2.6' ? readyUnits(task).map(unit => unit.id) : [],
+    unitScopes: task.unitScopes ?? [],
+    unitWave: task.unitWave ?? null,
+    learningCandidate: task.learningCandidate ?? null,
+    learningProposals: task.learningProposals ?? [],
+    memoryPath: stage && task.intentDirectory ? stageMemoryPath(task, stage) : null,
+    implementation: task.implementation ?? null,
+    automaticRepair: task.automaticRepair === true,
+    repair: task.repairInProgress ? task.repairs?.at(-1) : null,
+    writing: task.status === 'completed' ? [] : writingFor(stage, task.route),
+    pending: task.pending ? { files: task.pending.files.map(file => file.path), summary: task.pending.summary, outcome: task.pending.outcome ?? null } : null,
+    testRisk: task.testRisk ?? null,
+    artifacts: task.artifacts,
+    decisions: task.history.map(event => {
+      if (!event.stage) return event
+      const decisionStage = stagesById.get(event.stage)
+      return { ...event, stageName: decisionStage?.name }
+    }),
+  }
+}

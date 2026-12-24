@@ -1,0 +1,63 @@
+{
+  "name": "td-aidlc",
+  "version": "0.4.0",
+  "description": "在 DeepSeek Harness 对话中运行公司的研发流程",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./client": "./client.js"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "workflow.js",
+    "store.js",
+    "intent-store.js",
+    "audit.js",
+    "codekb.js",
+    "release-plan.js",
+    "cordis.patch.yml",
+    "README.md",
+    "CONTEXT.md",
+    "locale/*.json",
+    "icon.svg",
+    "artifact-rules.js",
+    "artifact-checks.js",
+    "stage-playbooks.js",
+    "reviewer.js",
+    "unit-execution.js",
+    "quality-checks.js",
+    "foreground.js",
+    "verification.js",
+    "learnings.js",
+    "test-repair.js",
+    "write-command.js"
+  ],
+  "engines": {
+    "dsh": "0.3.0-rc.3"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "test:native": "node tests/native-smoke.mjs && node tests/native-smoke.mjs --ptc"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-input-trigger",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ],
+      "external": [
+        "@deepseek-ai/dsh-client-ui-primitives/client"
+      ]
+    }
+  }
+}
