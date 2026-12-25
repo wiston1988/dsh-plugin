@@ -1,16 +1,35 @@
 {
   "format": 1,
-  "title": "DSH 插件",
+  "title": {
+    "zh": "DSH 插件",
+    "en": "DSH Plugins"
+  },
   "plugins": [
     {
       "name": "dsh-git-graph",
-      "title": "Git 提交图",
-      "description": "在会话中查看 Git 提交图、切换子仓库和分支，并处理文件变更与合并冲突。",
+      "title": {
+        "zh": "Git 提交图",
+        "en": "Git Graph"
+      },
+      "description": {
+        "zh": "在会话中查看 Git 提交图、双栏高亮比对文件，执行合并、变基和拣选，并用三栏编辑器解决冲突。",
+        "en": "Browse the commit graph, compare files with side-by-side highlighting, merge, rebase, cherry-pick, and resolve conflicts in a three-pane editor."
+      },
       "repository": {
         "url": "https://github.com/wiston1988/dsh-plugin",
         "directory": "dsh-git-graph"
       },
       "versions": [
+        {
+          "version": "0.1.13",
+          "publishTimestamp": 1798189767,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/wiston1988/dsh-plugin",
+            "commit": "48826d699f28284760b9836636d4d4537b35c5d7",
+            "path": "dsh-git-graph"
+          }
+        },
         {
           "version": "0.1.12",
           "publishTimestamp": 1798185264,
@@ -25,13 +44,32 @@
     },
     {
       "name": "dsh-better-sidebar",
-      "title": "增强侧边栏",
-      "description": "在会话侧边栏浏览文件、查看改动、使用终端和管理任务。",
+      "title": {
+        "zh": "增强侧边栏",
+        "en": "Better Sidebar"
+      },
+      "description": {
+        "zh": "在主会话区打开文件树、预览和编辑文件，自动同步磁盘变化，并在侧边栏查看改动、使用终端和管理任务。",
+        "en": "Browse, preview, and edit files in the conversation area with live disk sync. View changes, use terminals, and manage tasks in the sidebar."
+      },
       "repository": {
         "url": "https://github.com/wiston1988/dsh-plugin",
         "directory": "dsh-better-sidebar"
       },
       "versions": [
+        {
+          "version": "0.36.1",
+          "publishTimestamp": 1798189767,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/wiston1988/dsh-plugin",
+            "commit": "48826d699f28284760b9836636d4d4537b35c5d7",
+            "path": "dsh-better-sidebar"
+          },
+          "engines": {
+            "dsh": ">=0.3.0-rc.1 <0.4.0"
+          }
+        },
         {
           "version": "0.36.0",
           "publishTimestamp": 1798185264,
@@ -49,13 +87,32 @@
     },
     {
       "name": "td-aidlc",
-      "title": "TD-DLC 工作流",
-      "description": "在会话中运行研发流程，管理阶段、审批和交付产物。",
+      "title": {
+        "zh": "TD-DLC 工作流",
+        "en": "TD-DLC Workflow"
+      },
+      "description": {
+        "zh": "在会话中运行研发流程，管理阶段、审批和交付产物。",
+        "en": "Run development workflows in the conversation and manage stages, approvals, and deliverables."
+      },
       "repository": {
         "url": "https://github.com/wiston1988/dsh-plugin",
         "directory": "td-aidlc"
       },
       "versions": [
+        {
+          "version": "0.4.1",
+          "publishTimestamp": 1798189767,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/wiston1988/dsh-plugin",
+            "commit": "48826d699f28284760b9836636d4d4537b35c5d7",
+            "path": "td-aidlc"
+          },
+          "engines": {
+            "dsh": "0.3.0-rc.3"
+          }
+        },
         {
           "version": "0.4.0",
           "publishTimestamp": 1798096827,
