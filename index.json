@@ -1,0 +1,51 @@
+{
+  "format": 1,
+  "title": "DSH 插件",
+  "plugins": [
+    {
+      "name": "dsh-git-graph",
+      "title": "Git 提交图",
+      "description": "在会话中查看 Git 提交图、切换子仓库和分支，并处理文件变更与合并冲突。",
+      "repository": {
+        "url": "https://github.com/wiston1988/dsh-plugin",
+        "directory": "dsh-git-graph"
+      },
+      "versions": [
+        {
+          "version": "0.1.12",
+          "publishTimestamp": 1798185264,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/wiston1988/dsh-plugin",
+            "commit": "2b3bba30df89ffc3a0752b8bb981810e2dbdcc99",
+            "path": "dsh-git-graph"
+          }
+        }
+      ]
+    },
+    {
+      "name": "dsh-better-sidebar",
+      "title": "增强侧边栏",
+      "description": "在会话侧边栏浏览文件、查看改动、使用终端和管理任务。",
+      "repository": {
+        "url": "https://github.com/wiston1988/dsh-plugin",
+        "directory": "dsh-better-sidebar"
+      },
+      "versions": [
+        {
+          "version": "0.36.0",
+          "publishTimestamp": 1798185264,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/wiston1988/dsh-plugin",
+            "commit": "2b3bba30df89ffc3a0752b8bb981810e2dbdcc99",
+            "path": "dsh-better-sidebar"
+          },
+          "engines": {
+            "dsh": ">=0.3.0-rc.1 <0.4.0"
+          }
+        }
+      ]
+    }
+  ]
+}
