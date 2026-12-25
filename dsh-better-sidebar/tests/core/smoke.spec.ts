@@ -393,18 +393,23 @@ describe('host plugin smoke', () => {
   })
 
   it('pages the log lazily with skip/count', async () => {
-    const cwd = process.cwd()
-    const first = await git.log(cwd, 5, 0)
-    expect(first).toHaveLength(5)
-    const second = await git.log(cwd, 5, 5)
-    expect(second).toHaveLength(5)
-    // The pages are disjoint windows over the same ordered history.
-    expect(first[0]!.hashFull).not.toBe(second[0]!.hashFull)
-    const all = await git.log(cwd, 10, 0)
-    expect(all.slice(0, 5)).toEqual(first)
-    expect(all.slice(5)).toEqual(second)
-    // A skip past the end returns an empty page (the lazy loader's stop sign).
-    expect(await git.log(cwd, 5, 10_000)).toEqual([])
+    const dir = makeNestedScratchRepo()
+    try {
+      for (let index = 1; index < 10; index++)
+        gitRun(dir, ['commit', '-q', '--allow-empty', '-m', `page ${index}`])
+      const first = await git.log(dir, 5, 0)
+      const second = await git.log(dir, 5, 5)
+      expect(first).toHaveLength(5)
+      expect(second).toHaveLength(5)
+      expect(first[0]!.hashFull).not.toBe(second[0]!.hashFull)
+      const all = await git.log(dir, 10, 0)
+      expect(all.slice(0, 5)).toEqual(first)
+      expect(all.slice(5)).toEqual(second)
+      expect(await git.log(dir, 5, 10_000)).toEqual([])
+    }
+    finally {
+      removeTree(dir)
+    }
   })
 
   it('lists the repository root level', async () => {
@@ -1609,24 +1614,26 @@ describe('session cwd resolution over the API route', () => {
   })
 
   it('fs.read resolves paths from an explicitly selected repository', async () => {
-    const route = mount({
-      sessions: {
-        get: () => ({
-          header: {
-            cwd: join(process.cwd(), 'src'),
-          },
-        }),
-      },
-    })
-    const result = await invoke(route, 'fs.read', {
-      sessionId: 's-sub',
-      repoRoot: process.cwd(),
-      path: 'src/host/git/git.ts',
-    })
-    expect(result.ok).toBe(true)
-    const value = result as unknown as { ok: boolean, value?: { kind: string, content: string } }
-    expect(value.value?.kind).toBe('text')
-    expect(value.value?.content).toContain('runGit')
+    const dir = makeNestedScratchRepo()
+    try {
+      const route = mount({
+        sessions: {
+          get: () => ({ header: { cwd: join(dir, 'pkg') } }),
+        },
+      })
+      const result = await invoke(route, 'fs.read', {
+        sessionId: 's-sub',
+        repoRoot: dir,
+        path: 'README.md',
+      })
+      expect(result.ok).toBe(true)
+      const value = result as unknown as { value?: { kind: string, content: string } }
+      expect(value.value?.kind).toBe('text')
+      expect(value.value?.content).toBe('root-DIRTY\n')
+    }
+    finally {
+      removeTree(dir)
+    }
   })
 
   it('reads an explicitly addressed file outside a nested session workspace', async () => {
