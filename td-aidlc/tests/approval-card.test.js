@@ -6,9 +6,15 @@ import { runInNewContext } from 'node:vm'
 test('编码计划中的命令块能用 DSH Markdown 契约渲染', async () => {
   const source = await readFile(new URL('../client.js', import.meta.url), 'utf8')
   let contribution
+  const state = []
+  let nextState = 0
   const react = {
     createElement: (type, props, ...children) => ({ type, props, children }),
-    useState: value => [value, () => {}],
+    useState(value) {
+      const index = nextState++
+      state[index] ??= value
+      return [state[index], next => { state[index] = next }]
+    },
     useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
   }
   const markdown = props => {
@@ -25,9 +31,18 @@ test('编码计划中的命令块能用 DSH Markdown 契约渲染', async () => 
     } } },
   })
   let card
+  let active = 'zh'
+  let dictionaries
+  let triggers
   contribution.apply({
-    effect: () => {},
-    locale: { bind: () => label => label },
+    effect: callback => callback(),
+    locale: {
+      register(_namespace, labels) { dictionaries = labels },
+      bind: () => label => dictionaries[active][label],
+      getSnapshot: () => ({ active }),
+    },
+    inputTriggers: { registerSource(source) { triggers = source } },
+    sessions: { subagentAddress: () => undefined },
     slots: {
       inject: (_name, register) => register(),
       register: (entry, component) => { card = { entry, component } },
@@ -55,4 +70,22 @@ test('编码计划中的命令块能用 DSH Markdown 契约渲染', async () => 
   }
   render(view)
   assert.equal(renderedMarkdown, 1)
+  const localizedCard = () => {
+    nextState = 0
+    return view.type(view.props).children[0]
+  }
+  const commentField = form => form.children[0].children[3].children[1]
+  const chinese = localizedCard()
+  assert.equal(chinese.props['aria-label'], '研发流程审批')
+  commentField(chinese).props.onChange({ target: { value: '审批草稿' } })
+  active = 'en'
+  const english = localizedCard()
+  assert.equal(english.props['aria-label'], 'Workflow approval')
+  assert.equal(english.children[0].children[0].children[0], '编码计划确认')
+  assert.equal(english.children[1].children[1].children[0], 'Submit')
+  assert.equal(commentField(english).props.value, '审批草稿')
+  const candidates = await triggers.candidates({ sessionId: 'session' }, {
+    query: 'bugfix', position: 'leading', signal: new AbortController().signal,
+  })
+  assert.equal(candidates[0].description, 'Fix a known defect and verify the fix')
 })

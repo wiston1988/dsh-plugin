@@ -23,13 +23,16 @@ interface ConversationFilesProps {
 
 function ConversationFiles({ ctx, store, sessionId, tabs }: ConversationFilesProps) {
   const cwd = useSessionRoot(ctx, sessionId)
+  const subscribeLocale = useCallback((listener: () => void) => ctx.locale.subscribe(listener), [ctx])
+  useSyncExternalStore(subscribeLocale, () => ctx.locale.getSnapshot().active)
+  const filesTitle = t('files')
   const subscribe = useCallback((listener: () => void) => store.subscribe(listener), [store])
   const expanded = useSyncExternalStore(subscribe, () => store.getSessionState(sessionId)?.expanded ?? EMPTY_PATHS)
   const revealed = useSyncExternalStore(subscribe, () => store.getSessionState(sessionId)?.revealed ?? EMPTY_PATHS)
   const [tab, setTab] = useState<SidebarTab>(() => tabs.get(sessionId) ?? {
     id: 'dsh-better-sidebar:conversation-files',
     type: 'editor',
-    title: t('files'),
+    title: filesTitle,
     meta: { treeOpen: true },
   })
   const tabRef = useRef(tab)
@@ -48,6 +51,9 @@ function ConversationFiles({ ctx, store, sessionId, tabs }: ConversationFilesPro
     }
     setTab(next)
   }, [sessionId, tabs])
+  const editorTab = tab.path || tab.title === filesTitle
+    ? tab
+    : { ...tab, title: filesTitle }
 
   return (
     <div className={`${design.surface} ${css.conversationFiles}`} data-dsh-conversation-files="">
@@ -55,7 +61,7 @@ function ConversationFiles({ ctx, store, sessionId, tabs }: ConversationFilesPro
         ctx={ctx}
         store={store}
         scope={{ sessionId, cwd }}
-        tab={tab}
+        tab={editorTab}
         onUpdateTab={updateTab}
         expanded={expanded}
         revealed={revealed}

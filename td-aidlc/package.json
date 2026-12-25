@@ -1,6 +1,6 @@
 {
   "name": "td-aidlc",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "在 DeepSeek Harness 对话中运行公司的研发流程",
   "type": "module",
   "exports": {

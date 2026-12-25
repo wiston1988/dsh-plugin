@@ -1631,7 +1631,268 @@ window.__ModuleLoader__.load({
       });
     }
 
+    // 中文作为消息键，英文模板可重新排列动态参数。
+    const gitEnglish = {
+      "展开 {0} 行未改动内容": "Show {0} unchanged lines",
+      "文件末尾无换行": "No newline at end of file",
+      "文件过大，无法加载完整对比": "File is too large to load the full comparison",
+      "二进制文件无法逐行对比": "Line-by-line comparison is unavailable for binary files",
+      "文件状态已变化，内容无差异": "File status changed without content differences",
+      "无内容差异": "No content changes",
+      "{0} 处改动": "Changes: {0}",
+      "第 {0} 处，共 {1} 处": "Change {0} of {1}",
+      "上一处改动": "Previous change",
+      "下一处改动": "Next change",
+      "对比过大，仅显示前 2 MB 内的完整行": "Comparison truncated to complete lines within the first 2 MB",
+      "Git 消息": "Git messages",
+      "{0}失败": "{0} failed",
+      "{0}成功": "{0} succeeded",
+      "展开 Git 消息": "Expand Git messages",
+      "折叠 Git 消息": "Collapse Git messages",
+      "有新错误": "New error",
+      "请刷新后重试": "Refresh and try again",
+      "加载文件对比": "Load file comparison",
+      "正在加载文件对比…": "Loading comparison…",
+      "加载逐行提交来源": "Load line attribution",
+      "正在加载逐行提交来源…": "Loading line attribution…",
+      "删除前版本 · {0}": "Version before deletion · {0}",
+      "版本 · {0}": "Version · {0}",
+      "二进制文件无逐行来源": "Line attribution is unavailable for binary files",
+      "文件过大，无法显示逐行来源": "File is too large to show line attribution",
+      "没有可显示的逐行提交来源": "No line attribution to display",
+      "提交时的行号 {0}": "Line at commit: {0}",
+      "未提交": "Uncommitted",
+      "编辑合并结果": "Edit merge result",
+      "左侧": "left",
+      "右侧": "right",
+      "接受{0}改动": "Accept {0} change",
+      "拒绝{0}改动": "Reject {0} change",
+      "{0}改动块 {1}": "{0}, change block {1}",
+      "解决变基冲突": "Resolve rebase conflicts",
+      "解决 Cherry-pick 冲突": "Resolve cherry-pick conflicts",
+      "解决合并冲突": "Resolve merge conflicts",
+      "继续变基": "Continue rebase",
+      "继续 Cherry-pick": "Continue cherry-pick",
+      "完成合并": "Complete merge",
+      "中止变基": "Abort rebase",
+      "中止 Cherry-pick": "Abort cherry-pick",
+      "跳过当前提交": "Skip current commit",
+      "读取冲突版本": "Read conflicting versions",
+      "应用合并结果": "Apply merge result",
+      "未选择的文件副本仍在工作区，可检查后自行清理。": "The unselected file copy remains in the working tree. Review it before cleaning it up.",
+      "确认删除": "Confirm deletion",
+      "保留新路径": "Keep new path",
+      "保留文件": "Keep file",
+      "保留当前版本": "Keep current version",
+      "采用传入版本": "Use incoming version",
+      "没有待处理的冲突。可以检查暂存结果，再点击「{0}」。": "No conflicts remain. Review the staged changes, then select “{0}”.",
+      "正在读取冲突版本…": "Loading conflicting versions…",
+      "工作区中的冲突版本已变化。确认放弃旧草稿后，可编辑最新版本。": "The conflicting versions on disk have changed. Discard the old draft to edit the latest versions.",
+      "放弃旧草稿": "Discard old draft",
+      "路径冲突 · {0}": "Path conflict · {0}",
+      "请在工作区检查冲突路径，处理并暂存后点「刷新」。": "Resolve and stage the conflicting paths in the working tree, then select Refresh.",
+      "原路径：{0}": "Original path: {0}",
+      "保留当前路径：{0}": "Keep current path: {0}",
+      "保留传入路径：{0}": "Keep incoming path: {0}",
+      "当前版本": "Current version",
+      "传入版本": "Incoming version",
+      "合并结果": "Merge result",
+      "文件模式": "File mode",
+      "选择模式": "Choose mode",
+      "正在重放 {0}": "Replaying {0}",
+      "{0} 个待处理路径": "Paths remaining: {0}",
+      "刷新": "Refresh",
+      "关闭": "Close",
+      "冲突文件": "Conflicting files",
+      "文件": "File",
+      "新基准侧": "New base",
+      "当前": "Current",
+      "原提交侧": "Original commit",
+      "传入": "Incoming",
+      "重命名冲突 · {0}": "Rename conflict · {0}",
+      "上一改动块": "Previous change block",
+      "下一改动块": "Next change block",
+      "接受左侧": "Accept left",
+      "用完整的当前版本替换合并结果": "Replace the result with the entire current version",
+      "接受右侧": "Accept right",
+      "用完整的传入版本替换合并结果": "Replace the result with the entire incoming version",
+      "应用全部非冲突改动": "Apply all non-conflicting changes",
+      "应用当前文件的非冲突改动": "Apply non-conflicting changes in this file",
+      "{0} 处冲突": "Conflicts: {0}",
+      "跳过会丢弃当前提交的改动及冲突处理结果，然后重放后续提交。": "Skipping discards changes and resolutions for this commit, then replays the remaining commits.",
+      "中止会丢弃本次变基的处理结果，并将当前分支恢复到变基前。": "Aborting discards the resolutions from this rebase and restores the branch to its previous state.",
+      "中止后，本次 Cherry-pick 的改动及冲突处理结果将被丢弃。": "Aborting discards changes and resolutions from this cherry-pick.",
+      "取消": "Cancel",
+      "确认跳过": "Confirm skip",
+      "确认中止": "Confirm abort",
+      "应用": "Apply",
+      "调整 Git 消息栏高度": "Resize the Git message log",
+      "调整已暂存与未暂存列表高度": "Resize the staged and unstaged lists",
+      "调整文件列表与变更详情宽度": "Resize the file list and changes view",
+      "展开变更区": "Expand changes",
+      "收起变更区": "Collapse changes",
+      "游离{0}": "Detached{0}",
+      "根": "root",
+      " ⚠ 疑似失效": " ⚠ Possibly missing",
+      "扫描 Git 仓库": "Scan for Git repositories",
+      "正在查找 Git 仓库…": "Looking for Git repositories…",
+      "当前会话没有工作目录": "This conversation has no working directory",
+      "扫描范围内未找到 Git 仓库，部分目录尚未扫描": "No Git repository found. Some directories were outside the scan limits.",
+      "当前工作目录及其扫描范围内未找到 Git 仓库": "No Git repository found in the working directory or the scanned paths",
+      "读取工作区状态": "Read working tree status",
+      "加载分支": "Load branches",
+      "加载提交历史": "Load commit history",
+      "Git 返回的提交历史格式不正确": "Git returned an invalid commit history",
+      "读取 Git 操作状态": "Read Git operation status",
+      "加载标签": "Load tags",
+      "加载历史变更": "Load historical changes",
+      "\n点击切换": "\nClick to switch",
+      "\n当前分支": "\nCurrent branch",
+      "重命名": "Rename",
+      "删除": "Delete",
+      "请先选择 Git 仓库": "Select a Git repository first",
+      "正在执行 Git 操作，请稍候": "A Git operation is running. Please wait.",
+      "当前 Git 操作尚未完成，请使用冲突解决窗口": "Complete the current Git operation in the conflict resolution window",
+      "提交": "Commit",
+      "没有已暂存的文件，请先勾选要提交的文件": "No staged files. Select the files to commit first.",
+      "填写提交说明": "enter a commit message",
+      "暂存要提交的文件": "stage files to commit",
+      "并": " and ",
+      "重命名分支为：": "Rename branch to:",
+      "…还有 {0} 个未显示（点击展开全部）": "… {0} more (click to show all)",
+      "取消暂存": "Unstage",
+      "暂存": "Stage",
+      "更多操作": "More actions",
+      "丢弃改动": "Discard changes",
+      "确定丢弃 {0} 的工作区改动？此操作不可恢复。": "Discard working tree changes to {0}? This cannot be undone.",
+      "移除文件": "Remove file",
+      "确定从工作区删除 {0}？此操作不可恢复。": "Delete {0} from the working tree? This cannot be undone.",
+      "请选择一个提交": "Select a commit",
+      "正在读取或更新仓库，请稍后重试": "The repository is being read or updated. Try again shortly.",
+      "请先完成当前 Git 操作或解决冲突": "Finish the current Git operation or resolve its conflicts first",
+      "请先检出本地分支": "Check out a local branch first",
+      "请先提交或暂存已有改动到 stash": "Commit or stash your changes first",
+      "合并提交需要指定父提交": "A merge commit requires choosing a parent",
+      "从此提交新建分支": "Create branch from this commit",
+      "将此提交合并到当前分支": "Merge this commit into the current branch",
+      "将当前分支变基到此提交": "Rebase the current branch onto this commit",
+      "确认变基": "Confirm rebase",
+      "将 {0} 变基到 {1} · {2}。此操作可能改写当前分支的提交历史。": "Rebase {0} onto {1} · {2}? This may rewrite the current branch’s history.",
+      "Cherry-pick 到当前分支": "Cherry-pick onto the current branch",
+      "将此提交的改动应用到 {0}": "Apply the changes from this commit to {0}",
+      "比对所选提交": "Compare selected commits",
+      "选择对比分支": "Choose branch to compare",
+      "选择分支": "Select branch",
+      "远程分支": "Remote branches",
+      "本地分支": "Local branches",
+      "与分支比对…": "Compare with branch…",
+      "空版本": "Empty version",
+      "没有变更文件": "No changed files",
+      "正在加载变更文件…": "Loading changed files…",
+      "选择文件查看改动，或选择历史提交查看详情": "Select a file to view changes, or select a commit for details",
+      "HEAD · 当前提交": "HEAD · Current commit",
+      "暂存区": "Index",
+      "工作区": "Working tree",
+      "切换仓库（当前：{0}）{1}": "Switch repository (current: {0}){1}",
+      "⚠ 列表已截断：{0}": "⚠ List truncated: {0}",
+      "切换分支/标签（当前标签：{0}）": "Switch branch or tag (current tag: {0})",
+      "切换分支/标签：{0}": "Switch branch or tag: {0}",
+      "切换到标签 {0}？": "Check out tag {0}?",
+      "当前仓库就是 dsh-git-graph 插件自身的源码目录。检出这个标签会把工作区变成该版本的代码，正在运行的插件前端也会随之切换（可能失去较新的功能）。确定继续？": "This is the dsh-git-graph source repository. Checking out this tag also switches the running plugin’s frontend to that version and may remove newer features. Continue?",
+      "（当前）": " (current)",
+      "标签": "Tags",
+      "扫描中…": "Scanning…",
+      "刷新中…": "Refreshing…",
+      "请先完成当前 Git 操作": "Finish the current Git operation first",
+      "拉取远程分支的更新并合并到当前分支": "Pull updates from the remote branch and merge them into the current branch",
+      "拉取": "Pull",
+      "抓取远程更新并清理失效的远程跟踪分支": "Fetch remote updates and prune stale remote-tracking branches",
+      "推送当前分支到远程仓库": "Push the current branch to the remote",
+      "推送": "Push",
+      "解决冲突 · {0}": "Resolve conflicts · {0}",
+      "处理变基": "Resolve rebase",
+      "处理 Cherry-pick": "Resolve cherry-pick",
+      "继续合并": "Continue merge",
+      "⚠ {0} 个冲突文件": "⚠ Conflicting files: {0}",
+      "本地": "Local",
+      "远程": "Remote",
+      "历史（点击提交查看详情）": "History (select a commit for details)",
+      "正在加载提交历史…": "Loading commit history…",
+      "暂无提交": "No commits yet",
+      "拖动调整历史区高度": "Drag to resize the history panel",
+      "返回工作区": "Back to working tree",
+      "变更文件（{0}）": "Changed files ({0})",
+      "变更文件": "Changed files",
+      "已暂存（{0}）": "Staged ({0})",
+      "无已暂存文件": "No staged files",
+      "全部暂存 / 全部取消暂存": "Stage all / unstage all",
+      "未暂存（{0}）": "Unstaged ({0})",
+      "工作区干净": "Working tree is clean",
+      "等待 Git 仓库": "Waiting for a Git repository",
+      "提交说明": "Commit message",
+      "提交说明（Enter 换行，⌘/Ctrl+Enter 提交）": "Commit message (Enter for a new line, ⌘/Ctrl+Enter to commit)",
+      "提交已暂存的 {0} 个文件（⌘/Ctrl+Enter）": "Commit staged files ({0}) (⌘/Ctrl+Enter)",
+      "请在冲突解决窗口完成当前操作": "Complete the current operation in the conflict resolution window",
+      "请先{0}": "First, {0}",
+      "选中变更": "Selected changes",
+      "逐行提交来源": "Line attribution",
+      "从 {0} 新建分支": "Create branch from {0}",
+      "新分支名": "New branch name",
+      "创建": "Create",
+      "确定": "Confirm",
+      "删除分支": "Delete branch",
+      "确定删除分支 {0}？": "Delete branch {0}?",
+      "重命名冲突": "Rename conflict",
+      "重命名与删除": "Rename/delete conflict",
+      "修改与删除": "Modify/delete conflict",
+      "路径冲突": "Path conflict",
+      "整文件冲突": "Whole-file conflict",
+      "链接目标冲突": "Symlink target conflict",
+      "子模块指针冲突": "Submodule pointer conflict",
+      "文件类型冲突": "File type conflict",
+      "文件模式冲突": "File mode conflict",
+      "拉取并合并": "Pull and merge",
+      "合并": "Merge",
+      "变基": "Rebase",
+      "切换分支": "Switch branch",
+      "切换标签": "Switch tag",
+      "创建分支": "Create branch",
+      "重命名分支": "Rename branch",
+      "冲突路径超出仓库": "The conflict path is outside the repository",
+      "Git 冲突操作失败": "Git conflict operation failed",
+      "无效的冲突路径": "Invalid conflict path",
+      "冲突文件的父目录经过符号链接": "A parent directory of the conflicting file is a symbolic link",
+      "冲突列表已变化，请刷新后重试": "The conflict list changed. Refresh and try again.",
+      "符号链接目标无效": "Invalid symbolic link target",
+      "请在工作区处理此路径冲突，然后刷新列表": "Resolve the path conflict in the working tree, then refresh the list.",
+      "冲突文件或工作区已变化，请刷新后重试": "The conflicting file or working tree changed. Refresh and try again.",
+      "此冲突不支持文本编辑": "This conflict cannot be edited as text",
+      "合并结果超过文本大小限制": "The merge result exceeds the text size limit",
+      "请选择有效的冲突解决方式": "Choose a valid conflict resolution",
+      "当前操作已变化，请刷新后重试": "The current operation changed. Refresh and try again.",
+      "请先解决全部冲突": "Resolve all conflicts first",
+      "无法计算空版本": "Could not resolve the empty tree",
+      "无法解析 Git 版本": "Could not resolve the Git revision",
+      "无法读取提交信息": "Could not read commit details",
+      "需要仓库内的文件路径": "A file path within the repository is required",
+      "无法解析 HEAD": "Could not resolve HEAD",
+      "无法读取 HEAD 中的文件": "Could not read the file at HEAD",
+      "无法读取 HEAD 中的文件内容": "Could not read the file contents at HEAD",
+      "无法读取暂存区文件大小": "Could not read the staged file size",
+      "无法读取暂存区文件": "Could not read the staged file",
+      "Git 请求失败": "Git request failed",
+    };
+    const GitLanguage = react.createContext((message) => message);
+
+    function translateGit(language, message, ...values) {
+      const template = language === "zh" || language.startsWith("zh-")
+        ? message
+        : Object.hasOwn(gitEnglish, message) ? gitEnglish[message] : message;
+      return template.replace(/\{(\d+)\}/g, (token, index) => index < values.length ? String(values[index]) : token);
+    }
+
     function SplitComparison({ file, original, result, leftLabel, rightLabel, compact }) {
+      const t = react.useContext(GitLanguage);
       const { rows, blocks, binary, metadataChanged } = react.useMemo(
         () => comparisonRows(result.text ?? "", result.unchanged),
         [result],
@@ -1704,7 +1965,7 @@ window.__ModuleLoader__.load({
               return jsx("div", { className: "dshGitCompareGap", style: { top }, children: jsx("button", {
                 type: "button",
                 onClick: () => setExpanded((previous) => new Set([...previous, entry.gap])),
-                children: "展开 " + entry.count + " 行未改动内容",
+                children: t("展开 {0} 行未改动内容", entry.count),
               }) }, "gap-" + entry.gap);
             }
             const row = entry.row;
@@ -1719,7 +1980,7 @@ window.__ModuleLoader__.load({
               "data-current": changed && active === row.block ? true : undefined,
               style: { top },
               children: [
-                jsx("span", { className: "dshGitCompareNumber", title: line.noNewline ? "文件末尾无换行" : undefined, children: line.number }),
+                jsx("span", { className: "dshGitCompareNumber", title: line.noNewline ? t("文件末尾无换行") : undefined, children: line.number }),
                 jsx("span", { className: "dshGitCompareCode", children: renderColoredLine(
                   line.text, colors?.[tokenRows[entry.index][side]], fallback, ranges?.[side === "left" ? 0 : 1],
                 ) }),
@@ -1729,15 +1990,15 @@ window.__ModuleLoader__.load({
         }),
       });
 
-      const notice = result.tooLarge ? "文件过大，无法加载完整对比"
-        : result.binary || binary ? "二进制文件无法逐行对比"
-        : rows.length === 0 && !result.truncated ? (metadataChanged ? "文件状态已变化，内容无差异" : "无内容差异")
+      const notice = result.tooLarge ? t("文件过大，无法加载完整对比")
+        : result.binary || binary ? t("二进制文件无法逐行对比")
+        : rows.length === 0 && !result.truncated ? (metadataChanged ? t("文件状态已变化，内容无差异") : t("无内容差异"))
         : "";
       return jsxs("div", { className: "dshGitCompare", children: [
         jsxs("div", { className: "dshGitCompareToolbar", children: [
           jsx("span", { className: "dshGitComparePath", title: file, children: file }),
-          jsx("span", { className: "dshGitHint", "aria-live": "polite", children: active < 0 ? blocks.length + " 处改动" : "第 " + (active + 1) + " 处，共 " + blocks.length + " 处" }),
-          ...[[-1, "↑", "上一处改动"], [1, "↓", "下一处改动"]].map(([delta, glyph, label]) => jsx("button", {
+          jsx("span", { className: "dshGitHint", "aria-live": "polite", children: active < 0 ? t("{0} 处改动", blocks.length) : t("第 {0} 处，共 {1} 处", (active + 1), blocks.length) }),
+          ...[[-1, "↑", t("上一处改动")], [1, "↓", t("下一处改动")]].map(([delta, glyph, label]) => jsx("button", {
             type: "button", className: "dshGitMiniBtn", title: label, "aria-label": label,
             disabled: !blocks.length || (delta < 0 ? active === 0 : active === blocks.length - 1),
             onClick: () => jump(delta), children: glyph,
@@ -1747,7 +2008,7 @@ window.__ModuleLoader__.load({
           jsxs("span", { children: [leftLines.length ? sourceFileIcon(leftPath, leftFirst) : null, leftLabel] }),
           jsxs("span", { children: [rightLines.length ? sourceFileIcon(file, rightFirst) : null, rightLabel] }),
         ] }),
-        result.truncated ? jsx("div", { className: "dshGitDiffLoading", children: "对比过大，仅显示前 2 MB 内的完整行" }) : null,
+        result.truncated ? jsx("div", { className: "dshGitDiffLoading", children: t("对比过大，仅显示前 2 MB 内的完整行") }) : null,
         notice ? jsx("div", { className: "dshGitEmpty", children: notice }) : jsxs("div", {
           className: "dshGitCompareBody",
           children: [
@@ -1760,6 +2021,7 @@ window.__ModuleLoader__.load({
     }
 
     function GitMessageLog({ messages, id, hidden, height }) {
+      const t = react.useContext(GitLanguage);
       const log = react.useRef(null);
       const scroll = react.useRef({ follow: true, top: 0 });
       react.useLayoutEffect(() => {
@@ -1772,22 +2034,27 @@ window.__ModuleLoader__.load({
         hidden,
         className: "dshGitMessageLog",
         role: "log",
-        "aria-label": "Git 消息",
+        "aria-label": t("Git 消息"),
         tabIndex: messages.length ? 0 : undefined,
         onScroll: (event) => {
           if (hidden) return;
           const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
           scroll.current = { follow: scrollHeight - scrollTop - clientHeight < 4, top: scrollTop };
         },
-        children: messages.map(({ operation, text, failed, path }, index) => jsx(failed ? "div" : "pre", {
-          className: failed ? "dshGitErr" : "dshGitOut",
-          title: path,
-          children: operation + (failed ? "失败" : "成功") + (text ? " · " + text : ""),
-        }, index)),
+        children: messages.map(({ operation, text, failed, path }, index) => {
+          const detail = typeof text === "string" ? (failed ? t(text) : text) : text && t(text.message);
+          const status = t(failed ? "{0}失败" : "{0}成功", t(operation));
+          return jsx(failed ? "div" : "pre", {
+            className: failed ? "dshGitErr" : "dshGitOut",
+            title: path,
+            children: detail ? status + " · " + detail : status,
+          }, index);
+        }),
       });
     }
 
     function GitMessagePanel({ messages }) {
+      const t = react.useContext(GitLanguage);
       const id = react.useId();
       const [height, setHeight] = react.useState(undefined);
       const [collapsedAt, setCollapsedAt] = react.useState(null);
@@ -1795,7 +2062,7 @@ window.__ModuleLoader__.load({
 
       const collapsed = collapsedAt !== null;
       const newError = collapsed && messages.slice(collapsedAt).some(({ failed }) => failed);
-      const toggleLabel = collapsed ? "展开 Git 消息" : "折叠 Git 消息";
+      const toggleLabel = collapsed ? t("展开 Git 消息") : t("折叠 Git 消息");
       return jsxs("div", {
         className: "dshGitMessagePanel",
         "data-collapsed": collapsed || undefined,
@@ -1803,7 +2070,7 @@ window.__ModuleLoader__.load({
         children: [
           collapsed ? null : jsx(GitSplitHandle, { rows: true, messageLog: true, onResize: setHeight }),
           jsxs("div", { className: "dshGitMessageToolbar", children: [
-            jsx("span", { className: "dshGitMessageNotice", role: "status", children: newError ? "有新错误" : "" }),
+            jsx("span", { className: "dshGitMessageNotice", role: "status", children: newError ? t("有新错误") : "" }),
             jsx("button", {
               type: "button",
               className: "dshGitMessageToggle",
@@ -1830,7 +2097,7 @@ window.__ModuleLoader__.load({
         gitCall(op, { path, file, ...options }, "/dsh-git-graph/compare").then((response) => {
           if (!current) return;
           setResult(response);
-          if (!response.ok) reportMessage(operation, response.error?.message || "请刷新后重试", true, path);
+          if (!response.ok) reportMessage(operation, response.error?.message ?? { message: "请刷新后重试" }, true, path);
         });
         return () => { current = false; };
       }, [op, path, file, options, operation, reportMessage]);
@@ -1838,35 +2105,37 @@ window.__ModuleLoader__.load({
     }
 
     function FileComparison({ path, file, original, staged, untracked, base, target, leftLabel, rightLabel, reportMessage }) {
+      const t = react.useContext(GitLanguage);
       const op = target ? "historyFileDiff" : untracked ? "compareFile" : "diff";
       const options = react.useMemo(() => ({ original, staged, base, target, againstHead: true, fullContext: true }), [original, staged, base, target]);
       const response = useGitFileResult(op, path, file, options, "加载文件对比", reportMessage);
-      if (!response) return jsx("div", { className: "dshGitEmpty", children: "正在加载文件对比…" });
+      if (!response) return jsx("div", { className: "dshGitEmpty", children: t("正在加载文件对比…") });
       if (!response.ok) return null;
       return jsx(SplitComparison, { file, original, result: response.value, leftLabel, rightLabel, compact: true });
     }
 
     function BlameView({ path, file, original, version, base, target, leftLabel, rightLabel, reportMessage }) {
+      const t = react.useContext(GitLanguage);
       const options = react.useMemo(() => ({ original, version, base, target }), [original, version, base, target]);
       const response = useGitFileResult("blame", path, file, options, "加载逐行提交来源", reportMessage);
       const lines = response?.ok ? response.value.lines : undefined;
       const texts = react.useMemo(() => lines?.map((line) => line.content) ?? [], [lines]);
       const colors = useSourceColors(file, texts);
       const fallback = sidebarLanguage(file, texts[0]);
-      if (!response) return jsx("div", { className: "dshGitEmpty", children: "正在加载逐行提交来源…" });
+      if (!response) return jsx("div", { className: "dshGitEmpty", children: t("正在加载逐行提交来源…") });
       if (!response.ok) return null;
       const { deleted, binary, tooLarge } = response.value;
       return jsxs(Fragment, { children: [
         jsxs("div", { className: "dshGitDiffLoading dshGitSourceLabel", children: [
           sourceFileIcon(deleted ? original ?? file : file, texts[0]),
-          deleted ? "删除前版本 · " + leftLabel : "版本 · " + rightLabel,
+          deleted ? t("删除前版本 · {0}", leftLabel) : t("版本 · {0}", rightLabel),
         ] }),
         !lines?.length
-          ? jsx("div", { className: "dshGitEmpty", children: binary ? "二进制文件无逐行来源" : tooLarge ? "文件过大，无法显示逐行来源" : "没有可显示的逐行提交来源" })
+          ? jsx("div", { className: "dshGitEmpty", children: binary ? t("二进制文件无逐行来源") : tooLarge ? t("文件过大，无法显示逐行来源") : t("没有可显示的逐行提交来源") })
           : jsx("div", { className: "dshGitBlame", children: lines.map((line, i) => jsxs("div", {
               className: "dshGitBlameLine",
               children: [
-                jsx("span", { className: "dshGitBlameHash", title: "提交时的行号 " + line.originalLine, children: /^0+$/.test(line.hash) ? "未提交" : line.hash }),
+                jsx("span", { className: "dshGitBlameHash", title: t("提交时的行号 {0}", line.originalLine), children: /^0+$/.test(line.hash) ? t("未提交") : line.hash }),
                 jsx("span", { className: "dshGitBlameCode", children: renderColoredLine(texts[i], colors?.[i], fallback) }),
               ],
             }, i)) }),
@@ -2312,10 +2581,13 @@ window.__ModuleLoader__.load({
     }
 
     function MergeResultEditor({ editorRef, result, blocks, columns, ranges, current, saving, onResult }) {
+      const t = react.useContext(GitLanguage);
       const host = react.useRef(null);
       const latest = react.useRef({ result, onResult });
       latest.current = { result, onResult };
       const editable = react.useMemo(() => new mergeEditorState.Compartment(), []);
+      const attributes = react.useMemo(() => new mergeEditorState.Compartment(), []);
+      const editorLabel = t("编辑合并结果");
       const paint = react.useMemo(() => ({ blocks, columns, ranges, result, current }), [blocks, columns, ranges, result, current]);
       react.useLayoutEffect(() => {
         const { EditorView, drawSelection, keymap, lineNumbers } = mergeEditorView;
@@ -2329,7 +2601,7 @@ window.__ModuleLoader__.load({
               mergeResultField.init(() => initial), mergePaintField, history(), drawSelection(), lineNumbers(),
               keymap.of([...defaultKeymap, ...historyKeymap]),
               editable.of(EditorView.editable.of(true)),
-              EditorView.contentAttributes.of({ "aria-label": "编辑合并结果", spellcheck: "false" }),
+              attributes.of(EditorView.contentAttributes.of({ spellcheck: "false" })),
               invertedEffects.of((transaction) => {
                 const previous = transaction.startState.field(mergeResultField);
                 return previous === transaction.state.field(mergeResultField) ? [] : [setMergeResult.of(previous)];
@@ -2347,7 +2619,14 @@ window.__ModuleLoader__.load({
           editorRef.current = null;
           view.destroy();
         };
-      }, [editable, editorRef]);
+      }, [attributes, editable, editorRef]);
+      react.useLayoutEffect(() => {
+        editorRef.current.dispatch({
+          effects: attributes.reconfigure(mergeEditorView.EditorView.contentAttributes.of({
+            "aria-label": editorLabel, spellcheck: "false",
+          })),
+        });
+      }, [attributes, editorLabel, editorRef]);
       react.useLayoutEffect(() => {
         const view = editorRef.current;
         view.dispatch({
@@ -2364,11 +2643,12 @@ window.__ModuleLoader__.load({
     }
 
     function MergeSideBlock({ block, side, index, column, current, handled, onDecide, nodeRef }) {
+      const t = react.useContext(GitLanguage);
       const pending = mergeSideIsPending(block, side, handled);
       const left = side === "ours";
-      const caption = left ? "左侧" : "右侧";
-      const accept = "接受" + caption + "改动";
-      const reject = "拒绝" + caption + "改动";
+      const caption = left ? t("左侧") : t("右侧");
+      const accept = t("接受{0}改动", caption);
+      const reject = t("拒绝{0}改动", caption);
       const acceptButton = pending && conflictButton(accept, () => onDecide(index, side, true), { icon: left ? ">>" : "<<", title: accept });
       const rejectButton = pending && conflictButton(reject, () => onDecide(index, side, false), { icon: "×", title: reject });
       const gutter = jsxs("div", { className: "dshMergeGutter",
@@ -2378,12 +2658,13 @@ window.__ModuleLoader__.load({
       return jsxs("div", {
         ref: nodeRef, style: { height: column.parts[index].rows.length * COMPARE_ROW_HEIGHT },
         className: "dshMergeSide" + (left ? "" : " dshMergeSideRight") + (current ? " dshMergeCurrent" : ""),
-        "aria-label": block.kind === "context" ? undefined : caption + "改动块 " + (index + 1),
+        "aria-label": block.kind === "context" ? undefined : t("{0}改动块 {1}", caption, (index + 1)),
         children: left ? [lines, gutter] : [gutter, lines],
       });
     }
 
     function MergeConflictWindow({ path, merge, visible, onClose, onUpdate, onRefresh, drafts, onDraftChange, messages, reportMessage }) {
+      const t = react.useContext(GitLanguage);
       const dialog = react.useRef(null);
       const blockRefs = react.useRef(new Map());
       const editorRef = react.useRef(null);
@@ -2394,10 +2675,13 @@ window.__ModuleLoader__.load({
       const [confirmation, setConfirmation] = react.useState(null);
       const cherryPick = merge.operation === "cherry-pick";
       const rebase = merge.operation === "rebase";
-      const conflictTitle = rebase ? "解决变基冲突" : cherryPick ? "解决 Cherry-pick 冲突" : "解决合并冲突";
-      const finishLabel = rebase ? "继续变基" : cherryPick ? "继续 Cherry-pick" : "完成合并";
-      const abortLabel = rebase ? "中止变基" : "中止 Cherry-pick";
-      const skipLabel = "跳过当前提交";
+      const conflictTitle = rebase ? t("解决变基冲突") : cherryPick ? t("解决 Cherry-pick 冲突") : t("解决合并冲突");
+      const finishMessage = rebase ? "继续变基" : cherryPick ? "继续 Cherry-pick" : "完成合并";
+      const abortMessage = rebase ? "中止变基" : "中止 Cherry-pick";
+      const skipMessage = "跳过当前提交";
+      const finishLabel = t(finishMessage);
+      const abortLabel = t(abortMessage);
+      const skipLabel = t(skipMessage);
       const [cursor, setCursor] = react.useState(-1);
       const [loadVersion, setLoadVersion] = react.useState(0);
       const [, renderDraft] = react.useReducer((version) => version + 1, 0);
@@ -2532,7 +2816,7 @@ window.__ModuleLoader__.load({
           return;
         }
         clearDraft();
-        reportMessage("应用合并结果", model.group ? "未选择的文件副本仍在工作区，可检查后自行清理。" : entry.path, false, path);
+        reportMessage("应用合并结果", model.group ? { message: "未选择的文件副本仍在工作区，可检查后自行清理。" } : entry.path, false, path);
         const next = response.value.entries.find((item) => item.path.localeCompare(entry.path) > 0) ?? response.value.entries[0];
         setSelected(next?.id ?? "");
         onUpdate(response.value);
@@ -2545,8 +2829,8 @@ window.__ModuleLoader__.load({
         const response = await gitCall(op, { path, mergeId: merge.mergeId }, GIT_GRAPH_ENDPOINT);
         setSaving(false);
         setConfirmation(null);
-        const label = action === "skip" ? skipLabel : action === "abort" ? abortLabel : finishLabel;
-        reportMessage(label, response.error?.message, !response.ok, path);
+        const message = action === "skip" ? skipMessage : action === "abort" ? abortMessage : finishMessage;
+        reportMessage(message, response.error?.message, !response.ok, path);
         const next = response.ok ? response.value.mergeState ?? response.value : response.error?.mergeState;
         if (next && (!next.active || next.mergeId !== merge.mergeId)) {
           for (const key of drafts.keys()) {
@@ -2560,8 +2844,8 @@ window.__ModuleLoader__.load({
 
       function renderSide(side, caption, image) {
         const version = model.versions?.[side];
-        const label = !version ? "确认删除" : model.kind === "rename/delete" ? "保留新路径"
-          : model.kind === "modify/delete" ? "保留文件" : side === "ours" ? "保留当前版本" : "采用传入版本";
+        const label = !version ? t("确认删除") : model.kind === "rename/delete" ? t("保留新路径")
+          : model.kind === "modify/delete" ? t("保留文件") : side === "ours" ? t("保留当前版本") : t("采用传入版本");
         return jsxs("div", { className: "dshMergeOption", children: [
           jsx("strong", { children: caption }),
           image ? jsx("img", { src: image, alt: caption }) : null,
@@ -2571,25 +2855,25 @@ window.__ModuleLoader__.load({
       }
 
       function renderEditor() {
-        if (!entry) return jsx("p", { className: "dshMergeMessage", children: "没有待处理的冲突。可以检查暂存结果，再点击「" + finishLabel + "」。" });
-        if (!model) return loadFailed ? null : jsx("p", { className: "dshMergeMessage", children: "正在读取冲突版本…" });
+        if (!entry) return jsx("p", { className: "dshMergeMessage", children: t("没有待处理的冲突。可以检查暂存结果，再点击「{0}」。", finishLabel) });
+        if (!model) return loadFailed ? null : jsx("p", { className: "dshMergeMessage", children: t("正在读取冲突版本…") });
         if (stale) return jsxs("div", { className: "dshMergeMessage", children: [
-          jsx("p", { children: "工作区中的冲突版本已变化。确认放弃旧草稿后，可编辑最新版本。" }),
-          conflictButton("放弃旧草稿", clearDraft),
+          jsx("p", { children: t("工作区中的冲突版本已变化。确认放弃旧草稿后，可编辑最新版本。") }),
+          conflictButton(t("放弃旧草稿"), clearDraft),
         ] });
         if (model.kind === "path") return jsxs("div", { className: "dshMergeMessage", children: [
-          jsx("strong", { children: "路径冲突 · " + (model.original ?? model.path) }),
-          jsx("p", { children: "请在工作区检查冲突路径，处理并暂存后点「刷新」。" }),
+          jsx("strong", { children: t("路径冲突 · {0}", (model.original ?? model.path)) }),
+          jsx("p", { children: t("请在工作区检查冲突路径，处理并暂存后点「刷新」。") }),
         ] });
         if (model.group) return jsxs("div", { className: "dshMergeOptions", children: [
-          jsx("p", { className: "dshMergeMessage", children: "原路径：" + model.group.original }),
-          conflictButton("保留当前路径：" + model.group.ours, () => updateDraft({ choice: "ours" }), { primary: choice === "ours" }),
-          conflictButton("保留传入路径：" + model.group.theirs, () => updateDraft({ choice: "theirs" }), { primary: choice === "theirs" }),
+          jsx("p", { className: "dshMergeMessage", children: t("原路径：{0}", model.group.original) }),
+          conflictButton(t("保留当前路径：{0}", model.group.ours), () => updateDraft({ choice: "ours" }), { primary: choice === "ours" }),
+          conflictButton(t("保留传入路径：{0}", model.group.theirs), () => updateDraft({ choice: "theirs" }), { primary: choice === "theirs" }),
         ] });
         if (!model.blocks) return jsxs("div", { className: "dshMergeOptions", children: [
-          jsx("p", { className: "dshMergeMessage", children: model.original ? "原路径：" + model.original : (CONFLICT_KINDS[model.kind] ?? "") }),
-          renderSide("ours", "当前版本", model.images?.[0]),
-          renderSide("theirs", "传入版本", model.images?.[1]),
+          jsx("p", { className: "dshMergeMessage", children: model.original ? t("原路径：{0}", model.original) : t(CONFLICT_KINDS[model.kind] ?? "") }),
+          renderSide("ours", t("当前版本"), model.images?.[0]),
+          renderSide("theirs", t("传入版本"), model.images?.[1]),
         ] });
         const [leftColumn, rightColumn] = mergeSides.map((side) => jsx("div", { className: "dshMergeCell dshMergeColumn", "data-side": side,
           children: blocks.map((block, index) => jsx(MergeSideBlock, {
@@ -2603,11 +2887,11 @@ window.__ModuleLoader__.load({
         }, side));
         return jsxs("div", { className: "dshMergeCode", children: [
           jsxs("div", { className: "dshMergeCodeHead", children: [
-            jsx("strong", { children: "当前版本" }), jsx("strong", { children: "合并结果" }), jsx("strong", { children: "传入版本" }),
+            jsx("strong", { children: t("当前版本") }), jsx("strong", { children: t("合并结果") }), jsx("strong", { children: t("传入版本") }),
           ] }),
           model.modeChoice ? jsxs("label", { className: "dshMergeMode", children: [
-            "文件模式", jsx("select", { value: mode ?? "", onChange: (event) => updateResult({ ...result, mode: event.target.value }), children: [
-              jsx("option", { value: "", children: "选择模式" }),
+            t("文件模式"), jsx("select", { value: mode ?? "", onChange: (event) => updateResult({ ...result, mode: event.target.value }), children: [
+              jsx("option", { value: "", children: t("选择模式") }),
               jsx("option", { value: "ours", children: model.versions.ours.mode }),
               jsx("option", { value: "theirs", children: model.versions.theirs.mode }),
             ] }),
@@ -2639,15 +2923,15 @@ window.__ModuleLoader__.load({
         children: [
           jsxs("header", { className: "dshMergeHeader", children: [
             jsx("h2", { children: conflictTitle }),
-            merge.replaying ? jsx("code", { title: merge.replaying, children: "正在重放 " + merge.replaying.slice(0, 7) }) : null,
-            jsx("span", { children: merge.files.length + " 个待处理路径" }),
-            conflictButton("刷新", () => { setLoadVersion((version) => version + 1); onRefresh(); }, { disabled: saving }),
-            conflictButton("关闭", onClose, { disabled: saving, icon: "×" }),
+            merge.replaying ? jsx("code", { title: merge.replaying, children: t("正在重放 {0}", merge.replaying.slice(0, 7)) }) : null,
+            jsx("span", { children: t("{0} 个待处理路径", merge.files.length) }),
+            conflictButton(t("刷新"), () => { setLoadVersion((version) => version + 1); onRefresh(); }, { disabled: saving }),
+            conflictButton(t("关闭"), onClose, { disabled: saving, icon: "×" }),
           ] }),
           jsxs("div", { className: "dshMergeLayout", children: [
-            jsxs("aside", { className: "dshMergeFiles", "aria-label": "冲突文件", children: [
+            jsxs("aside", { className: "dshMergeFiles", "aria-label": t("冲突文件"), children: [
               jsxs("div", { className: "dshMergeFileHead", children: [
-                jsx("span", { children: "文件" }), jsx("span", { children: rebase ? "新基准侧" : "当前" }), jsx("span", { children: rebase ? "原提交侧" : "传入" }),
+                jsx("span", { children: t("文件") }), jsx("span", { children: rebase ? t("新基准侧") : t("当前") }), jsx("span", { children: rebase ? t("原提交侧") : t("传入") }),
               ] }),
               ...merge.entries.map((item) => {
                 const row = (rowData) => jsxs("button", {
@@ -2661,7 +2945,7 @@ window.__ModuleLoader__.load({
                   ],
                 }, rowData.path);
                 return item.rows ? jsxs("details", {
-                  open: true, children: [jsx("summary", { children: "重命名冲突 · " + item.path }), ...item.rows.map(row)],
+                  open: true, children: [jsx("summary", { children: t("重命名冲突 · {0}", item.path) }), ...item.rows.map(row)],
                 }, item.id) : row(item);
               }),
             ] }),
@@ -2669,18 +2953,18 @@ window.__ModuleLoader__.load({
               jsxs("div", { className: "dshMergeToolbar", children: [
                 jsx("strong", { title: entry?.path, children: entry?.path }),
                 model?.blocks ? jsxs(Fragment, { children: [
-                  conflictButton("上一改动块", () => jump(-1), { icon: "↑", title: "上一改动块", disabled: !changes.length || cursor === 0 || stale || saving }),
-                  conflictButton("下一改动块", () => jump(1), { icon: "↓", title: "下一改动块", disabled: !changes.length || cursor >= changes.length - 1 || stale || saving }),
-                  conflictButton("接受左侧", () => acceptFileSide("ours"), {
-                    title: "用完整的当前版本替换合并结果", disabled: stale || saving,
+                  conflictButton(t("上一改动块"), () => jump(-1), { icon: "↑", title: t("上一改动块"), disabled: !changes.length || cursor === 0 || stale || saving }),
+                  conflictButton(t("下一改动块"), () => jump(1), { icon: "↓", title: t("下一改动块"), disabled: !changes.length || cursor >= changes.length - 1 || stale || saving }),
+                  conflictButton(t("接受左侧"), () => acceptFileSide("ours"), {
+                    title: t("用完整的当前版本替换合并结果"), disabled: stale || saving,
                   }),
-                  conflictButton("接受右侧", () => acceptFileSide("theirs"), {
-                    title: "用完整的传入版本替换合并结果", disabled: stale || saving,
+                  conflictButton(t("接受右侧"), () => acceptFileSide("theirs"), {
+                    title: t("用完整的传入版本替换合并结果"), disabled: stale || saving,
                   }),
-                  conflictButton("应用全部非冲突改动", autoMerge, {
-                    icon: "🪄", title: "应用当前文件的非冲突改动", disabled: !applicable.length || stale || saving,
+                  conflictButton(t("应用全部非冲突改动"), autoMerge, {
+                    icon: "🪄", title: t("应用当前文件的非冲突改动"), disabled: !applicable.length || stale || saving,
                   }),
-                  jsx("span", { children: pending.filter((index) => blocks[index].kind === "conflict").length + " 处冲突" }),
+                  jsx("span", { children: t("{0} 处冲突", pending.filter((index) => blocks[index].kind === "conflict").length) }),
                 ] }) : null,
               ] }),
               jsx("div", { className: "dshMergeScroll", children: jsx("fieldset", {
@@ -2689,13 +2973,13 @@ window.__ModuleLoader__.load({
             ] }),
           ] }),
           jsxs("footer", { className: "dshMergeFooter", children: confirmation ? [
-            jsx("span", { role: "alert", children: confirmation === "skip" ? "跳过会丢弃当前提交的改动及冲突处理结果，然后重放后续提交。"
-              : rebase ? "中止会丢弃本次变基的处理结果，并将当前分支恢复到变基前。"
-              : "中止后，本次 Cherry-pick 的改动及冲突处理结果将被丢弃。" }),
-            conflictButton("取消", () => setConfirmation(null), { disabled: saving }),
-            conflictButton(confirmation === "skip" ? "确认跳过" : "确认中止", () => finish(confirmation), { disabled: saving, primary: true }),
+            jsx("span", { role: "alert", children: confirmation === "skip" ? t("跳过会丢弃当前提交的改动及冲突处理结果，然后重放后续提交。")
+              : rebase ? t("中止会丢弃本次变基的处理结果，并将当前分支恢复到变基前。")
+              : t("中止后，本次 Cherry-pick 的改动及冲突处理结果将被丢弃。") }),
+            conflictButton(t("取消"), () => setConfirmation(null), { disabled: saving }),
+            conflictButton(confirmation === "skip" ? t("确认跳过") : t("确认中止"), () => finish(confirmation), { disabled: saving, primary: true }),
           ] : [
-            entry ? conflictButton("应用", apply, { disabled: !ready || saving, primary: true }) : null,
+            entry ? conflictButton(t("应用"), apply, { disabled: !ready || saving, primary: true }) : null,
             rebase ? conflictButton(skipLabel, () => setConfirmation("skip"), { disabled: saving || !merge.replaying }) : null,
             rebase || cherryPick ? conflictButton(abortLabel, () => setConfirmation("abort"), { disabled: saving }) : null,
             conflictButton(finishLabel, () => finish(), { disabled: Boolean(merge.files.length) || saving, primary: !entry }),
@@ -2719,6 +3003,7 @@ window.__ModuleLoader__.load({
     }
 
     function GitSplitHandle({ rows = false, messageLog = false, onResize }) {
+      const t = react.useContext(GitLanguage);
       const drag = react.useRef(null);
       const axis = rows ? "height" : "width";
       const position = (event) => rows ? event.clientY : event.clientX;
@@ -2745,7 +3030,7 @@ window.__ModuleLoader__.load({
         className: "dshGitSplitHandle " + (rows ? "dshGitSplitHandleRows" : "dshGitSplitHandleColumns"),
         role: "separator",
         "aria-orientation": rows ? "horizontal" : "vertical",
-        "aria-label": messageLog ? "调整 Git 消息栏高度" : rows ? "调整已暂存与未暂存列表高度" : "调整文件列表与变更详情宽度",
+        "aria-label": messageLog ? t("调整 Git 消息栏高度") : rows ? t("调整已暂存与未暂存列表高度") : t("调整文件列表与变更详情宽度"),
         "aria-valuenow": 50,
         tabIndex: 0,
         onFocus: (event) => {
@@ -2795,6 +3080,7 @@ window.__ModuleLoader__.load({
     const collapsedChangesBySession = new Set();
 
     function GitView(props) {
+      const t = react.useContext(GitLanguage);
       // Conversation view standard kit guarantees useSessions — call it
       // UNCONDITIONALLY (a conditional call would make React's hook count flip
       // between renders and crash the whole view ring). Resolve the current
@@ -2812,7 +3098,7 @@ window.__ModuleLoader__.load({
       const changesId = react.useId();
       const [, refreshChangesVisibility] = react.useReducer((revision) => revision + 1, 0);
       const changesCollapsed = collapsedChangesBySession.has(changesSession);
-      const changesToggleLabel = changesCollapsed ? "展开变更区" : "收起变更区";
+      const changesToggleLabel = changesCollapsed ? t("展开变更区") : t("收起变更区");
       const setChangesCollapsed = (collapsed) => {
         if (collapsed === collapsedChangesBySession.has(changesSession)) return;
         if (collapsed) collapsedChangesBySession.add(changesSession);
@@ -2985,11 +3271,11 @@ window.__ModuleLoader__.load({
       // 位置消歧：relPath 与显示名不一致时（根仓显示「根」、嵌套仓显示相对路径）追加「· 位置」；
       // prunable 追加失效警示。
       const repoOptionText = (r) => {
-        const head = r.branch ? r.branch : "游离" + (r.head ? " " + r.head : "");
+        const head = r.branch ? r.branch : t("游离{0}", (r.head ? " " + r.head : ""));
         const disp = r.name || r.relPath;
-        const where = r.relPath === "." ? "根" : r.relPath;
+        const where = r.relPath === "." ? t("根") : r.relPath;
         const tail = where !== disp ? " · " + where : "";
-        return disp + "（" + head + "）" + tail + (r.prunable ? " \u26A0 疑似失效" : "");
+        return disp + "（" + head + "）" + tail + (r.prunable ? t(" ⚠ 疑似失效") : "");
       };
 
       // 仓库胶囊图标（与分支胶囊结构统一：图标 + 名称 + 折叠符）。用内联 SVG 而非
@@ -3080,11 +3366,11 @@ window.__ModuleLoader__.load({
       const activePath = reposTag === sessionCwd ? cwd : "";
       const merge = mergeStatus?.path === activePath ? mergeStatus.value : null;
       const scanningRepos = Boolean(sessionCwd && reposTag !== sessionCwd);
-      const repoNotice = scanningRepos ? "正在查找 Git 仓库…"
+      const repoNotice = scanningRepos ? t("正在查找 Git 仓库…")
         : repoScanError ? ""
-        : !sessionCwd ? "当前会话没有工作目录"
-        : reposTruncated ? "扫描范围内未找到 Git 仓库，部分目录尚未扫描"
-        : "当前工作目录及其扫描范围内未找到 Git 仓库";
+        : !sessionCwd ? t("当前会话没有工作目录")
+        : reposTruncated ? t("扫描范围内未找到 Git 仓库，部分目录尚未扫描")
+        : t("当前工作目录及其扫描范围内未找到 Git 仓库");
 
       const refresh = react.useCallback(async (pathArg, reportSuccess = false) => {
         const p = pathArg ?? activePath;
@@ -3162,7 +3448,7 @@ window.__ModuleLoader__.load({
           setGraphError(false);
         } else {
           setGraphError(true);
-          reportMessage("加载提交历史", gr.error?.message || "Git 返回的提交历史格式不正确", true, p);
+          reportMessage("加载提交历史", gr.error?.message ?? { message: "Git 返回的提交历史格式不正确" }, true, p);
         }
         if (cf.ok) setMergeStatus({ path: p, value: cf.value });
         else reportMessage("读取 Git 操作状态", cf.error?.message, true, p);
@@ -3264,14 +3550,14 @@ window.__ModuleLoader__.load({
         return jsxs("span", {
           key: b.name,
           className: "dshGitBranchChip" + (b.current ? " dshGitBranchChipCurrent" : "") + (isRemote ? " dshGitBranchChipRemote" : "") + (switchable ? " dshGitBranchChipSwitch" : ""),
-          title: (b.subject ? b.subject + "\n" : "") + b.hash + (switchable ? "\n点击切换" : "\n当前分支"),
+          title: (b.subject ? b.subject + "\n" : "") + b.hash + (switchable ? t("\n点击切换") : t("\n当前分支")),
           onClick: switchable ? () => runMutation("switchBranch", { name: b.name }) : undefined,
           children: [
             b.current ? jsx("span", { className: "dshGitBranchChipDot", children: "\u25CF" }) : null,
             jsx("span", { className: "dshGitBranchChipName", children: b.name }),
             b.ahead > 0 || b.behind > 0 ? jsx("span", { className: "dshGitBranchTrack", children: "\u2191" + b.ahead + " \u2193" + b.behind }) : null,
-            !isRemote ? jsx("button", { className: "dshGitMiniBtn", title: "重命名", onClick: (e) => { e.stopPropagation(); renameBranch(b.name); }, children: "\u270E" }) : null,
-            !isRemote && !b.current ? jsx("button", { className: "dshGitMiniBtn dshGitMiniBtnDanger", title: "删除", onClick: (e) => { e.stopPropagation(); setConfirmDelete(b.name); }, children: "\u2715" }) : null,
+            !isRemote ? jsx("button", { className: "dshGitMiniBtn", title: t("重命名"), onClick: (e) => { e.stopPropagation(); renameBranch(b.name); }, children: "\u270E" }) : null,
+            !isRemote && !b.current ? jsx("button", { className: "dshGitMiniBtn dshGitMiniBtnDanger", title: t("删除"), onClick: (e) => { e.stopPropagation(); setConfirmDelete(b.name); }, children: "\u2715" }) : null,
           ],
         });
       };
@@ -3282,7 +3568,7 @@ window.__ModuleLoader__.load({
         down: '<path d="M8 13l-4-4h2.5V4h3v5H12z" />',
       };
       const gitIconBtn = (onClick, label, description, icon, unavailableReason = "", primary) => {
-        const reason = !activePath ? "请先选择 Git 仓库" : busy ? "正在执行 Git 操作，请稍候" : unavailableReason;
+        const reason = !activePath ? t("请先选择 Git 仓库") : busy ? t("正在执行 Git 操作，请稍候") : unavailableReason;
         const tipId = gitIconTipId + "-" + (icon ?? label);
         return jsxs("span", { className: "dshGitIconTip" + (reason ? " dshGitIconTipDisabled" : ""), children: [
           jsx("button", {
@@ -3303,7 +3589,7 @@ window.__ModuleLoader__.load({
         if (!activePath || busy) return { ok: false };
         const operation = gitOperationNames[op] ?? op;
         if (merge?.active && ["commit", "merge", "pull", "stage", "unstage", "discard", "remove", "switchBranch", "switchTag", "cherryPick", "rebase", "newBranch"].includes(op)) {
-          reportMessage(operation, "当前 Git 操作尚未完成，请使用冲突解决窗口", true, activePath);
+          reportMessage(operation, { message: "当前 Git 操作尚未完成，请使用冲突解决窗口" }, true, activePath);
           return { ok: false };
         }
         const revision = repoRevision.current;
@@ -3337,16 +3623,16 @@ window.__ModuleLoader__.load({
       const commitStaged = async () => {
         if (!activePath || busy || merge?.active || !message.trim()) return;
         if (staged.length === 0) {
-          reportMessage("提交", "没有已暂存的文件，请先勾选要提交的文件", true, activePath);
+          reportMessage("提交", { message: "没有已暂存的文件，请先勾选要提交的文件" }, true, activePath);
           return;
         }
         const r = await runMutation("commit", { message, files: staged.map((f) => f.path) });
         if (r.ok) { setMessage(""); if (msgRef.current) msgRef.current.style.height = "auto"; }
       };
       const commitUnavailableReason = [
-        !message.trim() && "填写提交说明",
-        staged.length === 0 && "暂存要提交的文件",
-      ].filter(Boolean).join("并");
+        !message.trim() && t("填写提交说明"),
+        staged.length === 0 && t("暂存要提交的文件"),
+      ].filter(Boolean).join(t("并"));
 
       const createBranchFromCommit = () => {
         const name = newBranchName.trim();
@@ -3359,7 +3645,7 @@ window.__ModuleLoader__.load({
         await runMutation("deleteBranch", { name });
       };
       const renameBranch = async (oldName) => {
-        const newName = window.prompt("重命名分支为：", oldName);
+        const newName = window.prompt(t("重命名分支为："), oldName);
         if (newName && newName.trim()) {
           await runMutation("renameBranch", { oldName, name: newName.trim() });
         }
@@ -3375,7 +3661,7 @@ window.__ModuleLoader__.load({
         const rows = shown.map(renderRow);
         const hidden = total - shown.length;
         if (hidden > 0) {
-          rows.push(jsx("li", { key: "__more__", className: "dshGitMore", onClick: () => setShowAllFiles(true), style: { cursor: "pointer" }, children: "…还有 " + hidden + " 个未显示（点击展开全部）" }));
+          rows.push(jsx("li", { key: "__more__", className: "dshGitMore", onClick: () => setShowAllFiles(true), style: { cursor: "pointer" }, children: t("…还有 {0} 个未显示（点击展开全部）", hidden) }));
         }
         return rows;
       };
@@ -3399,7 +3685,7 @@ window.__ModuleLoader__.load({
               className: "dshGitCheck",
               checked: isStaged,
               disabled: merge?.active,
-              title: isStaged ? "取消暂存" : "暂存",
+              title: isStaged ? t("取消暂存") : t("暂存"),
               onChange: toggleStage,
             }),
             jsx("span", { className: "dshGitCode " + changeClass(f.status, isStaged), children: statusLetter(f.status) }),
@@ -3409,7 +3695,7 @@ window.__ModuleLoader__.load({
                 jsx("button", {
                   className: "dshGitMoreBtn",
                   type: "button",
-                  title: "更多操作",
+                  title: t("更多操作"),
                   onClick: (e) => { e.stopPropagation(); setMenuFor(menuOpen ? null : f.path); },
                   children: jsx("svg", { width: 16, height: 16, viewBox: "0 0 16 16", fill: "currentColor", children: [
                     jsx("circle", { cx: 2.5, cy: 8, r: 1.4 }),
@@ -3420,9 +3706,9 @@ window.__ModuleLoader__.load({
                 menuOpen
                   ? jsxs("div", { className: "dshGitMenu", children: [
                       !isStaged && f.status !== "??"
-                        ? jsx("button", { className: "dshGitMenuItem", type: "button", onClick: () => { setMenuFor(null); setModal({ title: "丢弃改动", body: "确定丢弃 " + f.path + " 的工作区改动？此操作不可恢复。", action: () => runMutation("discard", { files: [f.path] }) }); }, children: "丢弃改动" })
+                        ? jsx("button", { className: "dshGitMenuItem", type: "button", onClick: () => { setMenuFor(null); setModal({ title: ["丢弃改动"], body: ["确定丢弃 {0} 的工作区改动？此操作不可恢复。", f.path], action: () => runMutation("discard", { files: [f.path] }) }); }, children: t("丢弃改动") })
                         : null,
-                      jsx("button", { className: "dshGitMenuItem dshGitMenuItemDanger", type: "button", onClick: () => { setMenuFor(null); setModal({ title: "移除文件", body: "确定从工作区删除 " + f.path + "？此操作不可恢复。", action: () => runMutation("remove", { files: [f.path] }) }); }, children: "移除文件" }),
+                      jsx("button", { className: "dshGitMenuItem dshGitMenuItemDanger", type: "button", onClick: () => { setMenuFor(null); setModal({ title: ["移除文件"], body: ["确定从工作区删除 {0}？此操作不可恢复。", f.path], action: () => runMutation("remove", { files: [f.path] }) }); }, children: t("移除文件") }),
                     ] })
                   : null,
               ] }),
@@ -3550,12 +3836,12 @@ window.__ModuleLoader__.load({
       const branchRefFor = (branch) => (branch.remote ? "refs/remotes/" : "refs/heads/") + branch.name;
       const commitTarget = commitMenu?.selection.length === 1 ? commits.find((entry) => entry.hash === commitMenu.selection[0]) : null;
       const currentBranch = branches.find((entry) => entry.current && !entry.remote && entry.name === branch);
-      const commitActionDisabled = !commitTarget ? "请选择一个提交"
-        : busy || loading || statusPath !== activePath ? "正在读取或更新仓库，请稍后重试"
-        : merge?.operation || merge?.active || merge?.files.length ? "请先完成当前 Git 操作或解决冲突" : "";
-      const branchActionDisabled = commitActionDisabled || (!currentBranch ? "请先检出本地分支" : "");
-      const replayDisabled = branchActionDisabled || (staged.length || unstaged.length ? "请先提交或暂存已有改动到 stash" : "");
-      const cherryPickDisabled = commitTarget?.parents?.length > 1 ? "合并提交需要指定父提交" : replayDisabled;
+      const commitActionDisabled = !commitTarget ? t("请选择一个提交")
+        : busy || loading || statusPath !== activePath ? t("正在读取或更新仓库，请稍后重试")
+        : merge?.operation || merge?.active || merge?.files.length ? t("请先完成当前 Git 操作或解决冲突") : "";
+      const branchActionDisabled = commitActionDisabled || (!currentBranch ? t("请先检出本地分支") : "");
+      const replayDisabled = branchActionDisabled || (staged.length || unstaged.length ? t("请先提交或暂存已有改动到 stash") : "");
+      const cherryPickDisabled = commitTarget?.parents?.length > 1 ? t("合并提交需要指定父提交") : replayDisabled;
       const commitAction = (label, reason, action, title) => jsx("div", { title: reason || title, children: jsx("button", {
         type: "button",
         className: "dshGitMenuItem",
@@ -3568,33 +3854,33 @@ window.__ModuleLoader__.load({
         style: { left: commitMenu.left, top: commitMenu.top },
         onClick: (event) => event.stopPropagation(),
         children: [
-          commitAction("从此提交新建分支", commitActionDisabled, () => {
+          commitAction(t("从此提交新建分支"), commitActionDisabled, () => {
             setNewBranchName("");
             setBranchFromCommit(commitTarget.hash);
           }),
-          commitAction("将此提交合并到当前分支", branchActionDisabled, () => runMutation("merge", { name: commitTarget.hash })),
-          commitAction("将当前分支变基到此提交", replayDisabled, () => {
+          commitAction(t("将此提交合并到当前分支"), branchActionDisabled, () => runMutation("merge", { name: commitTarget.hash })),
+          commitAction(t("将当前分支变基到此提交"), replayDisabled, () => {
             const payload = { hash: commitTarget.hash, branch, head: currentBranch.hash };
             const revision = repoRevision.current;
             setModal({
-              title: "确认变基",
-              body: "将 " + branch + " 变基到 " + commitTarget.hash.slice(0, 7) + " · " + commitTarget.subject + "。此操作可能改写当前分支的提交历史。",
+              title: ["确认变基"],
+              body: ["将 {0} 变基到 {1} · {2}。此操作可能改写当前分支的提交历史。", branch, commitTarget.hash.slice(0, 7), commitTarget.subject],
               rebase: true,
               action: () => { if (revision === repoRevision.current) runMutation("rebase", payload); },
             });
           }),
-          commitAction("Cherry-pick 到当前分支", cherryPickDisabled,
-            () => runMutation("cherryPick", { hash: commitTarget.hash, branch }), "将此提交的改动应用到 " + branch),
+          commitAction(t("Cherry-pick 到当前分支"), cherryPickDisabled,
+            () => runMutation("cherryPick", { hash: commitTarget.hash, branch }), t("将此提交的改动应用到 {0}", branch)),
           jsx("button", {
             type: "button",
             className: "dshGitMenuItem",
             disabled: commitMenu.selection.length !== 2,
             onClick: () => showCommit(commitMenu.selection[0], { other: commitMenu.selection[1] }),
-            children: "比对所选提交",
+            children: t("比对所选提交"),
           }),
           commitMenu.pickBranch ? jsx("select", {
             className: "dshGitInput",
-            "aria-label": "选择对比分支",
+            "aria-label": t("选择对比分支"),
             value: "",
             autoFocus: true,
             onChange: (event) => {
@@ -3602,9 +3888,9 @@ window.__ModuleLoader__.load({
               if (branch) showCommit(commitMenu.selection[0], { branchRef: event.target.value, branchName: branch.name });
             },
             children: [
-              jsx("option", { value: "", disabled: true, children: "选择分支" }),
+              jsx("option", { value: "", disabled: true, children: t("选择分支") }),
               ...[false, true].map((remote) => jsx("optgroup", {
-                label: remote ? "远程分支" : "本地分支",
+                label: remote ? t("远程分支") : t("本地分支"),
                 children: branches.filter((branch) => branch.remote === remote).map((branch) => jsx("option", {
                   value: branchRefFor(branch), children: branch.name,
                 }, branchRefFor(branch))),
@@ -3615,28 +3901,28 @@ window.__ModuleLoader__.load({
             className: "dshGitMenuItem",
             disabled: commitMenu.selection.length !== 1 || !branches.length,
             onClick: () => setCommitMenu({ ...commitMenu, pickBranch: true }),
-            children: "与分支比对…",
+            children: t("与分支比对…"),
           }),
         ],
       }) : null;
 
-      const baseLabel = comparison?.base ? (comparison.branchName ? comparison.branchName + " · " : "") + comparison.base.slice(0, 7) : "空版本";
+      const baseLabel = comparison?.base ? (comparison.branchName ? comparison.branchName + " · " : "") + comparison.base.slice(0, 7) : t("空版本");
       const targetLabel = comparison?.target?.slice(0, 7);
       const rightContent = () => {
         const file = selectedCommit ? commitFile : diffFile;
         if (!file) {
           if (comparison?.failed) return null;
           const message = selectedCommit
-            ? (comparison ? "没有变更文件" : "正在加载变更文件…")
-            : "选择文件查看改动，或选择历史提交查看详情";
+            ? (comparison ? t("没有变更文件") : t("正在加载变更文件…"))
+            : t("选择文件查看改动，或选择历史提交查看详情");
           return jsx("div", { className: "dshGitEmpty", children: message });
         }
         const original = selectedCommit ? commitFiles?.find((entry) => entry.path === file)?.original
           : diffOriginal || (!diffStaged ? staged.find((entry) => entry.path === file)?.original : undefined);
         const props = {
           path: activePath, file, original, base: comparison?.base, target: comparison?.target, reportMessage,
-          leftLabel: selectedCommit ? baseLabel : "HEAD · 当前提交",
-          rightLabel: selectedCommit ? targetLabel : diffStaged ? "暂存区" : "工作区",
+          leftLabel: selectedCommit ? baseLabel : t("HEAD · 当前提交"),
+          rightLabel: selectedCommit ? targetLabel : diffStaged ? t("暂存区") : t("工作区"),
         };
         const viewKey = JSON.stringify([activePath, file, original, props.base, props.target, diffStaged, diffUntracked, selectedCommit ? 0 : comparisonRevision, rightTab]);
         return rightTab === "blame"
@@ -3651,26 +3937,26 @@ window.__ModuleLoader__.load({
             "Git",
           ] }),
           repos.length > 0 && (repos.length > 1 || !rootIsRepo)
-            ? jsx("span", { className: "dshGitRepo dshGitBranch dshGitBranchBtn", onClick: () => { const el = repoSelectRef.current; if (el) { try { el.showPicker ? el.showPicker() : el.click(); } catch { try { el.click(); } catch {} } } }, title: "切换仓库（当前：" + (repoCurrent ? repoCurrent.path : cwd) + "）" + (reposTruncated ? "｜⚠ 列表已截断：" + reposTruncated : ""), children: [
+            ? jsx("span", { className: "dshGitRepo dshGitBranch dshGitBranchBtn", onClick: () => { const el = repoSelectRef.current; if (el) { try { el.showPicker ? el.showPicker() : el.click(); } catch { try { el.click(); } catch {} } } }, title: t("切换仓库（当前：{0}）{1}", repoCurrent ? repoCurrent.path : cwd, reposTruncated ? " · " + t("⚠ 列表已截断：{0}", reposTruncated) : ""), children: [
                 jsx(RepoIcon, { size: 14 }),
                 jsx("span", { className: "dshGitBranchName", children: repoCurrent ? (repoCurrent.name || repoCurrent.relPath) : "." }),
                 jsx("span", { className: "dshGitBranchCaret", children: "\u25BE" }),
                 jsx("select", { ref: repoSelectRef, className: "dshGitBranchSelect", value: repoCurrent ? repoCurrent.path : "", onClick: (e) => { e.stopPropagation(); }, onChange: (e) => { pickRepo(e.target.value); }, children: [
-                  reposTruncated ? jsx("option", { key: "truncated", value: "", disabled: true, children: "⚠ 列表已截断：" + reposTruncated }) : null,
+                  reposTruncated ? jsx("option", { key: "truncated", value: "", disabled: true, children: t("⚠ 列表已截断：{0}", reposTruncated) }) : null,
                   repos.map((r) => jsx("option", { key: r.path, value: r.path, title: r.path, children: repoOptionText(r) })),
                 ] }),
               ] })
             : null,
           branch || currentTag
-            ? jsx("span", { className: "dshGitBranch dshGitBranchBtn" + (branchMenu === "top" ? " dshGitBranchActive" : "") + (currentTag ? " dshGitTagActive" : ""), onClick: () => { const el = branchSelectRef.current; if (el) { try { el.showPicker ? el.showPicker() : el.click(); } catch { try { el.click(); } catch {} } } }, title: currentTag ? "切换分支/标签（当前标签：" + currentTag + "）" : "切换分支/标签：" + branch, children: [
+            ? jsx("span", { className: "dshGitBranch dshGitBranchBtn" + (branchMenu === "top" ? " dshGitBranchActive" : "") + (currentTag ? " dshGitTagActive" : ""), onClick: () => { const el = branchSelectRef.current; if (el) { try { el.showPicker ? el.showPicker() : el.click(); } catch { try { el.click(); } catch {} } } }, title: currentTag ? t("切换分支/标签（当前标签：{0}）", currentTag) : t("切换分支/标签：{0}", branch), children: [
                 jsx(BranchIcon, { size: 14 }),
                 jsx("span", { className: "dshGitBranchName", children: currentTag || branch }),
                 jsx("span", { className: "dshGitBranchCaret", children: "\u25BE" }),
-                jsx("select", { ref: branchSelectRef, className: "dshGitBranchSelect", value: currentTag ? "tag:" + currentTag : "branch:" + branch, onClick: (e) => { e.stopPropagation(); }, onChange: (e) => { const v = e.target.value; if (v.indexOf("tag:") === 0) { const name = v.slice(4); const go = () => runMutation("switchTag", { name }); if (selfRepo) setModal({ title: "切换到标签 " + name + "？", body: "当前仓库就是 dsh-git-graph 插件自身的源码目录。检出这个标签会把工作区变成该版本的代码，正在运行的插件前端也会随之切换（可能失去较新的功能）。确定继续？", action: go, onCancel: () => { const el = branchSelectRef.current; if (el) el.value = currentTag ? "tag:" + currentTag : "branch:" + branch; } }); else go(); } else if (v.indexOf("branch:") === 0) runMutation("switchBranch", { name: v.slice(7) }); }, children: [
+                jsx("select", { ref: branchSelectRef, className: "dshGitBranchSelect", value: currentTag ? "tag:" + currentTag : "branch:" + branch, onClick: (e) => { e.stopPropagation(); }, onChange: (e) => { const v = e.target.value; if (v.indexOf("tag:") === 0) { const name = v.slice(4); const go = () => runMutation("switchTag", { name }); if (selfRepo) setModal({ title: ["切换到标签 {0}？", name], body: ["当前仓库就是 dsh-git-graph 插件自身的源码目录。检出这个标签会把工作区变成该版本的代码，正在运行的插件前端也会随之切换（可能失去较新的功能）。确定继续？"], action: go, onCancel: () => { const el = branchSelectRef.current; if (el) el.value = currentTag ? "tag:" + currentTag : "branch:" + branch; } }); else go(); } else if (v.indexOf("branch:") === 0) runMutation("switchBranch", { name: v.slice(7) }); }, children: [
                   branch && !currentTag && !branches.some((b) => b.name === branch) ? jsx("option", { key: "cur", value: "branch:" + branch, children: branch }) : null,
-                  branches.filter((b) => !b.remote).length > 0 ? jsx("optgroup", { key: "local", label: "本地分支", children: branches.filter((b) => !b.remote).map((b) => jsx("option", { key: "b:" + b.name, value: "branch:" + b.name, children: b.name + (b.name === branch && !currentTag ? "（当前）" : "") })) }) : null,
-                  branches.filter((b) => b.remote).length > 0 ? jsx("optgroup", { key: "remote", label: "远程分支", children: branches.filter((b) => b.remote).map((b) => jsx("option", { key: "b:" + b.name, value: "branch:" + b.name, children: b.name + (b.name === branch && !currentTag ? "（当前）" : "") })) }) : null,
-                  tags.length > 0 ? jsx("optgroup", { key: "tags", label: "标签", children: tags.map((t) => jsx("option", { key: "t:" + t.name, value: "tag:" + t.name, children: t.name + (t.name === currentTag ? "（当前）" : "") })) }) : null,
+                  branches.filter((b) => !b.remote).length > 0 ? jsx("optgroup", { key: "local", label: t("本地分支"), children: branches.filter((b) => !b.remote).map((b) => jsx("option", { key: "b:" + b.name, value: "branch:" + b.name, children: b.name + (b.name === branch && !currentTag ? t("（当前）") : "") })) }) : null,
+                  branches.filter((b) => b.remote).length > 0 ? jsx("optgroup", { key: "remote", label: t("远程分支"), children: branches.filter((b) => b.remote).map((b) => jsx("option", { key: "b:" + b.name, value: "branch:" + b.name, children: b.name + (b.name === branch && !currentTag ? t("（当前）") : "") })) }) : null,
+                  tags.length > 0 ? jsx("optgroup", { key: "tags", label: t("标签"), children: tags.map((tag) => jsx("option", { key: "t:" + tag.name, value: "tag:" + tag.name, children: tag.name + (tag.name === currentTag ? t("（当前）") : "") })) }) : null,
                 ] }),
               ] })
             : null,
@@ -3687,40 +3973,40 @@ window.__ModuleLoader__.load({
                   setRepoScanRevision((value) => value + 1);
                 }
               },
-              children: scanningRepos ? "扫描中…" : loading ? "刷新中…" : "刷新",
+              children: scanningRepos ? t("扫描中…") : loading ? t("刷新中…") : t("刷新"),
             }),
             jsx(primitives.Button, {
               variant: "outline", size: "sm", disabled: !activePath || busy || merge?.active,
               onClick: () => runMutation("pull", { merge: true }),
-              title: merge?.active ? "请先完成当前 Git 操作" : "拉取远程分支的更新并合并到当前分支",
-              children: "拉取",
+              title: merge?.active ? t("请先完成当前 Git 操作") : t("拉取远程分支的更新并合并到当前分支"),
+              children: t("拉取"),
             }),
             jsx(primitives.Button, {
               variant: "outline", size: "sm", disabled: !activePath || busy,
               onClick: () => runMutation("fetch", { prune: true }),
-              title: "抓取远程更新并清理失效的远程跟踪分支",
+              title: t("抓取远程更新并清理失效的远程跟踪分支"),
               children: "Fetch",
             }),
             jsx(primitives.Button, {
               variant: "outline", size: "sm", disabled: !activePath || busy || loading || statusPath !== activePath || !currentBranch,
               onClick: pushCurrentBranch,
-              title: "推送当前分支到远程仓库",
-              children: "推送",
+              title: t("推送当前分支到远程仓库"),
+              children: t("推送"),
             }),
           ] }),
           merge?.active ? jsx(primitives.Button, {
             variant: "outline", size: "sm", onClick: () => setMergeWindow(true),
-            children: merge.files.length ? "解决冲突 · " + merge.files.length
-              : merge.operation === "rebase" ? "处理变基" : merge.operation === "cherry-pick" ? "处理 Cherry-pick" : "继续合并",
-          }) : merge?.files.length ? jsx("span", { className: "dshGitErr", children: "⚠ " + merge.files.length + " 个冲突文件" }) : null,
+            children: merge.files.length ? t("解决冲突 · {0}", merge.files.length)
+              : merge.operation === "rebase" ? t("处理变基") : merge.operation === "cherry-pick" ? t("处理 Cherry-pick") : t("继续合并"),
+          }) : merge?.files.length ? jsx("span", { className: "dshGitErr", children: t("⚠ {0} 个冲突文件", merge.files.length) }) : null,
           selectedCommit && commitSelection.length === 1 && !comparison?.branchName
             ? jsx("span", { className: "dshGitUpstream", children: selectedCommit.slice(0, 7) }) : null,
           branchMenu === "top"
             ? jsx("div", { className: "dshGitBranchMenu dshGitTopMenu", children: [
                 jsxs("div", { className: "dshGitBranchMenuList", children: [
-                  jsx("span", { className: "dshGitBranchGroupLabel", children: "本地" }),
+                  jsx("span", { className: "dshGitBranchGroupLabel", children: t("本地") }),
                   branches.filter((b) => !b.remote).map((b) => branchChip(b, false)),
-                  jsx("span", { className: "dshGitBranchGroupLabel", children: "远程" }),
+                  jsx("span", { className: "dshGitBranchGroupLabel", children: t("远程") }),
                   branches.filter((b) => b.remote).map((b) => branchChip(b, true)),
                 ] }),
               ] })
@@ -3730,16 +4016,16 @@ window.__ModuleLoader__.load({
           // ── history band: full width ──
           jsxs("div", { className: "dshGitHistoryBand", style: changesCollapsed ? undefined : { height: historyH }, children: [
             jsxs("div", { className: "dshGitSection dshGitSectionFlex", style: { flex: 1, minHeight: 0 }, children: [
-              jsx("h4", { children: "历史（点击提交查看详情）" }),
+              jsx("h4", { children: t("历史（点击提交查看详情）") }),
               commitMenuView,
               graph.length === 0
-                ? (graphError || (!activePath && !repoNotice) ? null : jsx("div", { className: "dshGitEmpty", children: !activePath ? repoNotice : loading ? "正在加载提交历史…" : "暂无提交" }))
+                ? (graphError || (!activePath && !repoNotice) ? null : jsx("div", { className: "dshGitEmpty", children: !activePath ? repoNotice : loading ? t("正在加载提交历史…") : t("暂无提交") }))
                 : jsx("div", { className: "dshGitGraph", children: jsxs("div", { className: "dshGitGraphInner", children: [
                     graphSvg,
                     ...graphRows,
                   ] }) }),
             ] }),
-            changesCollapsed ? null : jsx("div", { className: "dshGitResizeHandle", title: "拖动调整历史区高度", onMouseDown: startHistoryDrag }),
+            changesCollapsed ? null : jsx("div", { className: "dshGitResizeHandle", title: t("拖动调整历史区高度"), onMouseDown: startHistoryDrag }),
           ] }),
           jsx("div", { className: "dshGitChangesToolbar", children: jsx("button", {
             type: "button",
@@ -3764,20 +4050,20 @@ window.__ModuleLoader__.load({
                       jsx("div", { className: "dshGitSection", children: [
                         comparison?.target ? jsx("h4", { children: [jsx(BranchIcon, { size: 14 }), " " + baseLabel + " → " + targetLabel] }) : null,
                         jsx("div", { className: "dshGitRow", children: [
-                          jsx(primitives.Button, { variant: "outline", size: "sm", onClick: exitCommitView, children: "返回工作区" }),
+                          jsx(primitives.Button, { variant: "outline", size: "sm", onClick: exitCommitView, children: t("返回工作区") }),
                         ] }),
                       ] }),
                       jsxs("div", { className: "dshGitSection dshGitSectionFlex", children: [
-                        jsx("h4", { children: commitFiles ? "变更文件（" + commitFiles.length + "）" : "变更文件" }),
+                        jsx("h4", { children: commitFiles ? t("变更文件（{0}）", commitFiles.length) : t("变更文件") }),
                         commitFiles?.length ? jsx("ul", { className: "dshGitList", children: capRows(commitFiles, commitFileRow) }) : null,
                       ] }),
                     ] })
                   : jsxs(Fragment, { children: [
                       jsxs("div", { className: "dshGitWorktreeLists", style: { "--dsh-git-staged-share": stagedShare }, children: [
                         jsxs("div", { className: "dshGitSection dshGitStagedSection", children: [
-                          jsx("h4", { children: "已暂存（" + staged.length + "）" }),
+                          jsx("h4", { children: t("已暂存（{0}）", staged.length) }),
                           staged.length === 0
-                            ? jsx("div", { className: "dshGitEmpty", children: "无已暂存文件" })
+                            ? jsx("div", { className: "dshGitEmpty", children: t("无已暂存文件") })
                             : jsx("ul", { className: "dshGitList", children: capRows(staged, (f) => fileRow(f, true)) }),
                         ] }),
                         jsx(GitSplitHandle, { rows: true, onResize: setStagedShare }),
@@ -3788,7 +4074,7 @@ window.__ModuleLoader__.load({
                               className: "dshGitCheck",
                               checked: staged.length > 0 && unstaged.length + untracked.length === 0,
                               disabled: staged.length + unstaged.length + untracked.length === 0,
-                              title: "全部暂存 / 全部取消暂存",
+                              title: t("全部暂存 / 全部取消暂存"),
                               onChange: (e) => {
                                 if (e.target.checked) {
                                   const files = [...unstaged.map((f) => f.path), ...untracked.map((f) => f.path)];
@@ -3799,10 +4085,10 @@ window.__ModuleLoader__.load({
                                 }
                               },
                             }),
-                            "未暂存（" + (unstaged.length + untracked.length) + "）",
+                            t("未暂存（{0}）", (unstaged.length + untracked.length)),
                           ] }),
                           unstaged.length + untracked.length === 0
-                            ? jsx("div", { className: "dshGitEmpty", children: activePath ? "工作区干净" : "等待 Git 仓库" })
+                            ? jsx("div", { className: "dshGitEmpty", children: activePath ? t("工作区干净") : t("等待 Git 仓库") })
                             : jsx("ul", { className: "dshGitList", children: capRows(
                                 [...unstaged, ...untracked.map((f) => ({ ...f, status: "??" }))],
                                 (f) => fileRow(f, false),
@@ -3814,22 +4100,22 @@ window.__ModuleLoader__.load({
                           ref: msgRef,
                           className: "dshGitInput dshGitMsgInput",
                           rows: 2,
-                          "aria-label": "提交说明",
-                          placeholder: "提交说明（Enter 换行，⌘/Ctrl+Enter 提交）",
+                          "aria-label": t("提交说明"),
+                          placeholder: t("提交说明（Enter 换行，⌘/Ctrl+Enter 提交）"),
                           value: message,
                           onChange: (e) => { setMessage(e.target.value); resizeCommitMessage(e.currentTarget); },
                           onKeyDown: (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); commitStaged(); } },
                         }),
-                        gitIconBtn(commitStaged, "提交", "提交已暂存的 " + staged.length + " 个文件（⌘/Ctrl+Enter）", "check", merge?.active ? "请在冲突解决窗口完成当前操作" : commitUnavailableReason && "请先" + commitUnavailableReason, true),
-                        gitIconBtn(pushCurrentBranch, "推送", "推送当前分支到远程仓库", "up"),
+                        gitIconBtn(commitStaged, t("提交"), t("提交已暂存的 {0} 个文件（⌘/Ctrl+Enter）", staged.length), "check", merge?.active ? t("请在冲突解决窗口完成当前操作") : commitUnavailableReason && t("请先{0}", commitUnavailableReason), true),
+                        gitIconBtn(pushCurrentBranch, t("推送"), t("推送当前分支到远程仓库"), "up"),
                       ] }),
                     ] }),
             }),
             jsx(GitSplitHandle, { onResize: setFilesWidth }),
             jsxs("div", { className: "dshGitCol", style: { flex: 1, borderRight: "none" }, children: [
               jsx("div", { className: "dshGitTabs", children: [
-                ["diff", "选中变更"],
-                ["blame", "逐行提交来源"],
+                ["diff", t("选中变更")],
+                ["blame", t("逐行提交来源")],
               ].map(([tab, label]) => jsx("button", {
                 type: "button",
                 className: "dshGitTab" + (rightTab === tab ? " dshGitTabActive" : ""),
@@ -3852,28 +4138,28 @@ window.__ModuleLoader__.load({
           onRefresh: () => refresh(activePath, true), drafts: mergeDrafts.current, onDraftChange: updateDraftStatus,
           messages, reportMessage,
         }, JSON.stringify([activePath, merge.mergeId])) : null,
-        branchFromCommit ? jsx(Modal, { title: "从 " + branchFromCommit.slice(0, 7) + " 新建分支", onClose: () => setBranchFromCommit(null), children: jsxs("form", {
+        branchFromCommit ? jsx(Modal, { title: t("从 {0} 新建分支", branchFromCommit.slice(0, 7)), onClose: () => setBranchFromCommit(null), children: jsxs("form", {
           onSubmit: (event) => { event.preventDefault(); createBranchFromCommit(); },
           children: [
-            jsx("input", { className: "dshGitInput", "aria-label": "新分支名", placeholder: "新分支名", value: newBranchName, onChange: (event) => setNewBranchName(event.target.value), autoFocus: true }),
+            jsx("input", { className: "dshGitInput", "aria-label": t("新分支名"), placeholder: t("新分支名"), value: newBranchName, onChange: (event) => setNewBranchName(event.target.value), autoFocus: true }),
             jsxs("div", { className: "dshGitRow", children: [
-              jsx(primitives.Button, { type: "button", variant: "outline", size: "sm", onClick: () => setBranchFromCommit(null), children: "取消" }),
-              jsx(primitives.Button, { type: "submit", variant: "primary", size: "sm", disabled: !newBranchName.trim() || busy, children: "创建" }),
+              jsx(primitives.Button, { type: "button", variant: "outline", size: "sm", onClick: () => setBranchFromCommit(null), children: t("取消") }),
+              jsx(primitives.Button, { type: "submit", variant: "primary", size: "sm", disabled: !newBranchName.trim() || busy, children: t("创建") }),
             ] }),
           ],
         }) }) : null,
-        modal ? jsx(Modal, { title: modal.title, onClose: () => { if (modal.onCancel) modal.onCancel(); setModal(null); }, children: jsxs(Fragment, { children: [
-          jsx("div", { children: modal.body }),
+        modal ? jsx(Modal, { title: t(...modal.title), onClose: () => { if (modal.onCancel) modal.onCancel(); setModal(null); }, children: jsxs(Fragment, { children: [
+          jsx("div", { children: t(...modal.body) }),
           jsx("div", { className: "dshGitRow", children: [
-            jsx(primitives.Button, { variant: "outline", size: "sm", onClick: () => { if (modal.onCancel) modal.onCancel(); setModal(null); }, children: "取消" }),
-            jsx(primitives.Button, { variant: "primary", size: "sm", onClick: () => { modal.action(); setModal(null); }, children: "确定" }),
+            jsx(primitives.Button, { variant: "outline", size: "sm", onClick: () => { if (modal.onCancel) modal.onCancel(); setModal(null); }, children: t("取消") }),
+            jsx(primitives.Button, { variant: "primary", size: "sm", onClick: () => { modal.action(); setModal(null); }, children: t("确定") }),
           ] }),
         ] }) }) : null,
-        confirmDelete ? jsx(Modal, { title: "删除分支", onClose: () => setConfirmDelete(null), children: jsxs(Fragment, { children: [
-          jsx("div", { children: "确定删除分支 " + confirmDelete + "？" }),
+        confirmDelete ? jsx(Modal, { title: t("删除分支"), onClose: () => setConfirmDelete(null), children: jsxs(Fragment, { children: [
+          jsx("div", { children: t("确定删除分支 {0}？", confirmDelete) }),
           jsx("div", { className: "dshGitRow", children: [
-            jsx(primitives.Button, { variant: "outline", size: "sm", onClick: () => setConfirmDelete(null), children: "取消" }),
-            jsx(primitives.Button, { variant: "primary", size: "sm", onClick: () => deleteBranch(confirmDelete), children: "删除" }),
+            jsx(primitives.Button, { variant: "outline", size: "sm", onClick: () => setConfirmDelete(null), children: t("取消") }),
+            jsx(primitives.Button, { variant: "primary", size: "sm", onClick: () => deleteBranch(confirmDelete), children: t("删除") }),
           ] }),
         ] }) }) : null,
       ] });
@@ -4165,7 +4451,7 @@ window.__ModuleLoader__.load({
     }
 
     // ── plugin body ─────────────────────────────────────────────────────────
-    const inject = ["slots"];
+    const inject = ["slots", "locale"];
 
     function apply(ctx) {
       // 手机经 dsh-pocket 代理访问时，URL 会被注入 dsh-desktop-mode（history.replaceState
@@ -4180,7 +4466,16 @@ window.__ModuleLoader__.load({
       ctx.slots.inject("conversation.view", () =>
         ctx.slots.register(
           { name: "conversation.view", id: "git", order: 20, label: () => "Git", inject: () => ({}) },
-          GitView,
+          function LocalizedGitView(props) {
+            const locale = ctx.locale;
+            const snapshot = react.useSyncExternalStore(
+              react.useCallback((listener) => locale.subscribe(listener), [locale]),
+              react.useCallback(() => locale.getSnapshot(), [locale]),
+            );
+            const language = locale.resolveText?.({ zh: "zh", en: "en" }) ?? snapshot.active;
+            const t = react.useMemo(() => translateGit.bind(null, language), [language]);
+            return jsx(GitLanguage.Provider, { value: t, children: jsx(GitView, props) });
+          },
         ),
       );
       // 文件 page tab disabled for now (Git only): the CodeMirror file

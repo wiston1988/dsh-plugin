@@ -6,9 +6,11 @@ import vm from "node:vm";
 
 const bundle = readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
 const panel = bundle.match(/^    function GitView\(props\) \{[\s\S]+?^    \}/m)?.[0];
+const localization = bundle.match(/^    const gitEnglish = \{[\s\S]+?(?=^    function SplitComparison\()/m)?.[0];
 
-function mountGitView(gitCall) {
+function mountGitView(gitCall, language = () => "zh") {
   assert.ok(panel);
+  assert.ok(localization);
   const hooks = [];
   let index;
   let dirty;
@@ -41,9 +43,11 @@ function mountGitView(gitCall) {
     return fn;
   };
   const element = (type, props) => ({ type, props });
-  const GitView = vm.runInNewContext(panel + "\nGitView", {
+  const GitView = vm.runInNewContext(localization + panel + "\nGitView", {
     gitCall, jsx: element, jsxs: element,
     react: {
+      createContext: (value) => value,
+      useContext: () => (...args) => translate(language(), ...args),
       useState, useEffect, useLayoutEffect: useEffect,
       useRef: (initial) => (hooks[index++] ??= { current: initial }),
       useId: () => "git-" + index++,
@@ -52,10 +56,12 @@ function mountGitView(gitCall) {
     },
     document: { addEventListener() {}, removeEventListener() {} },
     collapsedChangesBySession: new Set(), gitOperationNames: {},
+    resizeCommitMessage() {},
     GIT_GRAPH_ENDPOINT: "/dsh-git-graph/git",
     BranchIcon: Symbol(), Fragment: Symbol(), GitMessagePanel: Symbol(), GitSplitHandle: Symbol(),
     primitives: { Button: Symbol() },
   });
+  const translate = vm.runInNewContext(localization + "\ntranslateGit", { react: { createContext: (value) => value } });
   return async () => {
     for (let pass = 0; pass < 20; pass++) {
       index = 0;
@@ -86,6 +92,7 @@ test("切换子仓库分支后，仓库下拉列表只更新该仓库的分支�
   let branch = "master";
   let currentTag = "";
   let scans = 0;
+  let language = "zh";
   const render = mountGitView(async (op, { path, name }) => {
     switch (op) {
       case "listRepos":
@@ -113,7 +120,7 @@ test("切换子仓库分支后，仓库下拉列表只更新该仓库的分支�
         return { ok: true };
       default: assert.fail("未知 Git 操作 " + op);
     }
-  });
+  }, () => language);
   let tree = await render();
   [...elements(tree, "select")][0].onChange({ target: { value: second } });
   tree = await render();
@@ -139,5 +146,14 @@ test("切换子仓库分支后，仓库下拉列表只更新该仓库的分支�
   const [detachedRepoSelect] = elements(tree, "select");
   assert.deepEqual([...elements(detachedRepoSelect.children, "option")].map((option) => option.children),
     ["service（master）", "web（游离 12345678）"]);
+  const textarea = [...elements(tree, "textarea")][0];
+  textarea.onChange({ target: { value: "待提交草稿" }, currentTarget: { style: {}, scrollHeight: 20, offsetHeight: 20, clientHeight: 20 } });
+  language = "en";
+  tree = await render();
+  const [englishRepoSelect] = elements(tree, "select");
+  assert.deepEqual([...elements(englishRepoSelect.children, "option")].map((option) => option.children),
+    ["service（master）", "web（Detached 12345678）"]);
+  assert.equal([...elements(tree, "textarea")][0].value, "待提交草稿");
+  assert.match([...elements(tree, "textarea")][0].placeholder, /^Commit message/);
   assert.equal(scans, 1);
 });
