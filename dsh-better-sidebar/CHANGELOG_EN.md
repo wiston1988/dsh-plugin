@@ -4,6 +4,16 @@
 >
 > 📝 The Chinese [CHANGELOG](./CHANGELOG.md) is the authoritative, item-by-item record; this file carries the English summaries and has historically lagged behind it. Where the two disagree, the Chinese one is current.
 
+### v0.36.1
+
+- The conversation Files view updates its labels when the DSH display language changes and keeps the open file and draft.
+
+- Add a Files tab after Git in the conversation header. Browse the workspace tree and preview or edit files beside it in the conversation area.
+
+- Highlight Dockerfiles, makefiles, common configuration files, and extensionless scripts automatically, with language-aware icons in the editor and Git diffs.
+
+- Refresh the file tree after Git checkouts and agent edits, update open previews while preserving drafts, and show sidebar icon button hints on hover and keyboard focus.
+
 ### v0.36.0
 
 - ⚡ **Tasks-page polling no longer re-folds unchanged sessions**: `subagents.live` (every 3 s) and `workflows.list` (every 5 s) re-folded every session's activity summary and workflow runs on each poll; both routes now cache each session's fold and recompute only when its event window, running flag, or live workflow mirror changes, with identical responses.

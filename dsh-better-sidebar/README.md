@@ -102,6 +102,8 @@ dsh plugin --profile web add dsh-better-sidebar@latest   # requires DSH 0.3.0-rc
 
 ## 🚀 Installation
 
+> 本仓库的 **v0.36.1** 可通过 [DSH 插件索引](../README.md#方式一在发现中添加索引源)或 [GitHub 发布附件](https://github.com/wiston1988/dsh-plugin/releases/tag/v0.1.13)安装，适用于 DSH `>=0.3.0-rc.1 <0.4.0`。下方 npm 命令和脚本适用于上游版本。
+
 **Option 1 · In-app UI (recommended)**
 - Open **Left sidebar → `Plugins` → `Add plugin` (top-right)**, enter **`dsh-better-sidebar@0.36.0`** (or `dsh-better-sidebar@latest`), and confirm.
 

@@ -1066,7 +1066,7 @@ export function apply(ctx) {
         const answer = await ask(exec, question,
           [['暂停', '保存当前进度并暂停。'], ['继续任务', '保持任务进行中。']], detail,
           { intent: { kind: 'approval', approve: '暂停', reject: '继续任务',
-            display: { question: { en: question }, detail: { en: detail }, approve: { en: '暂停' } } } })
+            display: { question: { en: question }, detail: { en: detail }, approve: { zh: '暂停', en: 'Pause' } } } })
           .catch(error => {
             exec.signal.throwIfAborted()
             if (error?.code === 'ASK_CANCELLED') {

@@ -39,6 +39,14 @@ dsh plugin --profile web add dsh-better-sidebar@latest   # 要求 DSH 0.3.0-rc.1
 
 ## ✨ 核心功能
 
+### 在主会话区浏览和编辑文件
+
+点击会话顶部 **Git** 旁的 **文件** 标签，即可在主会话区打开当前工作区的文件树。选中文件后，可以在文件树旁预览内容、编辑源码并保存。右侧栏的文件树可同时打开。
+
+文件树和当前打开的预览会自动跟随磁盘变化。Agent 写入文件、切换 Git 分支或用外部编辑器保存后，通常无需手动刷新。正在编辑的内容和未保存的草稿会保留。
+
+![主会话区的文件标签并排显示源码编辑器和文件树，右侧栏也可打开文件树](./docs/screenshots/conversation-files.png)
+
 ### 🗂️ 文件管理与可编辑预览 · 🌿 Git 与提交图
 
 | **🗂️ 文件管理与可编辑预览** | **🌿 Git 与只读提交图** |
@@ -101,6 +109,8 @@ dsh plugin --profile web add dsh-better-sidebar@latest   # 要求 DSH 0.3.0-rc.1
 ---
 
 ## 🚀 安装与版本匹配
+
+> 本仓库的 **v0.36.1** 可通过 [DSH 插件索引](../README.md#方式一在发现中添加索引源)或 [GitHub 发布附件](https://github.com/wiston1988/dsh-plugin/releases/tag/v0.1.13)安装，适用于 DSH `>=0.3.0-rc.1 <0.4.0`。下方 npm 命令和脚本适用于上游版本。
 
 **方式一 · 客户端界面安装（推荐）**
 - 打开 **左侧边栏 → `插件` → 右上角「添加插件」**，输入 **`dsh-better-sidebar@0.36.0`**（或 `dsh-better-sidebar@latest`）即可安装。

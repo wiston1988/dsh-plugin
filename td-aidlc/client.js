@@ -3,16 +3,32 @@ window.__ModuleLoader__.load({
   factory(require) {
     const { createElement: h, useState, useSyncExternalStore } = require('react')
     const { Button, MarkdownDelegateProvider, MarkdownText } = require('@deepseek-ai/dsh-client-ui-primitives/client')
-    const markdownLabels = {
-      code: {
-        copyLabel: '复制',
-        copiedLabel: '已复制',
-        toolbarLabels: { codeLabel: '代码块', wrapLabel: '自动换行', unwrapLabel: '关闭自动换行' },
+    const labels = {
+      zh: {
+        feature: '功能开发', bugfix: '修复已知缺陷并验证回归', express: '需求明确的小范围改动',
+        approval: '研发流程审批', options: '审批选项', comment: '审批说明（选填）', submit: '提交',
+        submitFailed: '提交失败，请重试。', openFailed: '无法打开文件，请检查该文件是否仍在工作区。',
+        copy: '复制', copied: '已复制', code: '代码块', wrap: '自动换行', unwrap: '关闭自动换行', footnotes: '脚注',
       },
-      footnotes: '脚注',
+      en: {
+        feature: 'Develop a feature', bugfix: 'Fix a known defect and verify the fix', express: 'Make a small, well-defined change',
+        approval: 'Workflow approval', options: 'Approval options', comment: 'Approval comment (optional)', submit: 'Submit',
+        submitFailed: 'Submission failed. Please try again.', openFailed: 'Could not open the file. Check that it is still in the workspace.',
+        copy: 'Copy', copied: 'Copied', code: 'Code block', wrap: 'Wrap lines', unwrap: 'Unwrap lines', footnotes: 'Footnotes',
+      },
     }
+    const names = ['feature', 'bugfix', 'express']
 
-    function ApprovalCard({ pending, openFile }) {
+    function ApprovalCard({ pending, openFile, locale, t }) {
+      useSyncExternalStore(listener => locale.subscribe(listener), () => locale.getSnapshot().active)
+      const markdownLabels = {
+        code: {
+          copyLabel: t('copy'),
+          copiedLabel: t('copied'),
+          toolbarLabels: { codeLabel: t('code'), wrapLabel: t('wrap'), unwrapLabel: t('unwrap') },
+        },
+        footnotes: t('footnotes'),
+      }
       const [question] = pending.questions
       const snapshot = useSyncExternalStore(pending.subscribe, pending.getSnapshot)
       const [selected, setSelected] = useState('')
@@ -32,7 +48,7 @@ window.__ModuleLoader__.load({
           if (snapshot.channel === 'rpc') await pending.dismiss()
         } catch (cause) {
           console.error('提交研发流程审批失败', cause)
-          setError('提交失败，请重试。')
+          setError('submitFailed')
           setBusy(false)
         }
       }
@@ -43,28 +59,28 @@ window.__ModuleLoader__.load({
           openFile(path)
         } catch (cause) {
           console.error('打开研发流程产物失败', cause)
-          setError('无法打开文件，请检查该文件是否仍在工作区。')
+          setError('openFailed')
         }
       }
 
       return h('div', { className: 'td-aidlc-review-frame' },
-        h('form', { className: 'td-aidlc-review', onSubmit: submit, 'aria-label': '研发流程审批', 'aria-busy': busy },
+        h('form', { className: 'td-aidlc-review', onSubmit: submit, 'aria-label': t('approval'), 'aria-busy': busy },
           h('div', { className: 'td-aidlc-review-body' },
             h('h2', null, question.question),
             h(MarkdownDelegateProvider, { openFile: preview },
               h(MarkdownText, { text: question.detail, labels: markdownLabels })),
-            h('fieldset', { disabled: locked, 'aria-label': '审批选项' },
+            h('fieldset', { disabled: locked, 'aria-label': t('options') },
               question.options.map(option => h('label', { key: option.label },
                 h('input', { type: 'radio', name: question.id, value: option.label,
                   checked: selected === option.label, onChange: () => setSelected(option.label) }),
                 h('span', null, option.label, h('small', null, option.description)),
               )),
             ),
-            h('label', { className: 'td-aidlc-review-comment' }, '审批说明（选填）',
+            h('label', { className: 'td-aidlc-review-comment' }, t('comment'),
               h('textarea', { rows: 2, disabled: locked, value: comment, onChange: event => setComment(event.target.value) })),
           ),
-          h('div', { className: 'td-aidlc-review-footer' }, h('span', { role: 'status' }, error),
-            h(Button, { type: 'submit', variant: 'primary', disabled: locked || !selected }, '提交')),
+          h('div', { className: 'td-aidlc-review-footer' }, h('span', { role: 'status' }, error ? t(error) : ''),
+            h(Button, { type: 'submit', variant: 'primary', disabled: locked || !selected }, t('submit'))),
         ),
       )
     }
@@ -72,13 +88,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['inputTriggers', 'sessions', 'locale', 'slots', 'sidebarRight'],
       apply(ctx) {
-        const labels = {
-          feature: '功能开发',
-          bugfix: '修复已知缺陷并验证回归',
-          express: '需求明确的小范围改动',
-        }
-        const names = Object.keys(labels)
-        ctx.effect(() => ctx.locale.register('td-aidlc', { zh: labels, en: labels }))
+        ctx.effect(() => ctx.locale.register('td-aidlc', labels))
         const t = ctx.locale.bind('td-aidlc')
         ctx.effect(() => ctx.inputTriggers.registerSource({
           trigger: '/',
@@ -114,7 +124,7 @@ window.__ModuleLoader__.load({
               ctx.sidebarRight.openResourceIn(sessionId, address, { destination: 'sidebar' })
             },
           }),
-        }, ({ matched, openFile }) => h(ApprovalCard, { key: matched.key, pending: matched, openFile })))
+        }, ({ matched, openFile }) => h(ApprovalCard, { key: matched.key, pending: matched, openFile, locale: ctx.locale, t })))
       },
     }
   },

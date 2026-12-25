@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Git Graph",
+    "description": "Browse the commit graph, compare files side by side, merge, rebase, cherry-pick, and resolve conflicts in a three-pane editor."
+  }
+}

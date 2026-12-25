@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "td-aidlc",
-    "description": "在当前对话中运行缺陷修复、功能开发或快速路线，确认需求、编码计划和测试结果，最后生成发布计划。"
+    "description": "Run a bug fix, feature development, or express workflow in the current conversation. Review requirements, implementation plans, and test results, then generate a release plan."
   }
 }
