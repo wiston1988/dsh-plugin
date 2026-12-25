@@ -3103,6 +3103,20 @@ window.__ModuleLoader__.load({
         setStatusPath(st.ok && br.ok && cf.ok ? p : "");
         if (st.ok) {
           setBranch(st.value.branch);
+          // 同步选中仓库在下拉列表中的分支，沿用本次刷新结果，避免重新扫描整个工作区。
+          const repoBranch = st.value.branch === "HEAD (no branch)" ? "" : st.value.branch;
+          const detachedHead = !repoBranch && gr.ok && Array.isArray(gr.value?.rows)
+            ? gr.value.rows.find((row) => row.refs?.split(", ").includes("HEAD"))?.hash?.slice(0, 8)
+            : undefined;
+          if (typeof repoBranch === "string") {
+            setRepos((previous) => {
+              const entry = previous.find((repo) => repo.path === p);
+              if (!entry) return previous;
+              const head = detachedHead ?? (repoBranch === entry.branch ? entry.head : "");
+              if (entry.branch === repoBranch && entry.head === head) return previous;
+              return previous.map((repo) => repo === entry ? { ...repo, branch: repoBranch, head } : repo);
+            });
+          }
           setUpstream(st.value.upstream);
           setAhead(st.value.ahead);
           setBehind(st.value.behind);
