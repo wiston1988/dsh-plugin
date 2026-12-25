@@ -395,8 +395,15 @@ describe('host plugin smoke', () => {
   it('pages the log lazily with skip/count', async () => {
     const dir = makeNestedScratchRepo()
     try {
-      for (let index = 1; index < 10; index++)
-        gitRun(dir, ['commit', '-q', '--allow-empty', '-m', `page ${index}`])
+      for (let index = 1; index < 10; index++) {
+        gitRun(dir, [
+          'commit',
+          '-q',
+          '--allow-empty',
+          '-m',
+          `page ${index}`,
+        ])
+      }
       const first = await git.log(dir, 5, 0)
       const second = await git.log(dir, 5, 5)
       expect(first).toHaveLength(5)
@@ -1618,7 +1625,11 @@ describe('session cwd resolution over the API route', () => {
     try {
       const route = mount({
         sessions: {
-          get: () => ({ header: { cwd: join(dir, 'pkg') } }),
+          get: () => ({
+            header: {
+              cwd: join(dir, 'pkg'),
+            },
+          }),
         },
       })
       const result = await invoke(route, 'fs.read', {
