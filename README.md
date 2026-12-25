@@ -12,10 +12,10 @@
 
 1. 打开 DSH 的 **插件 → 发现**。如果看不到 **发现**，先在 **插件 → 已安装 → 实验性插件** 中启用 **自定义插件索引**。
 2. 点击 **添加索引源**。如果已经添加过其他索引，打开工具栏左侧的索引菜单，选择 **管理索引源…**。
-3. 在 **源地址** 中填入 Git 仓库地址。下方以 SSH 为例，运行 DSH 的机器需要配置有权访问本仓库的 Git 凭据。将 **索引文件路径** 设为 `index.json`，**Git 引用** 设为 `main`，然后点击 **添加**。
+3. 在 **源地址** 中粘贴下方的公开索引地址，然后点击 **添加**。公开索引无需登录 GitHub。
 
    ```text
-   git@github.com:wiston1988/dsh-plugin.git
+   https://raw.githubusercontent.com/wiston1988/dsh-plugin/main/index.json
    ```
 
 4. 在索引菜单中切换到本仓库，选中插件，点击 **安装** 并确认。
@@ -25,7 +25,7 @@
 1. 在 [GitHub 仓库](https://github.com/wiston1988/dsh-plugin)点击 **Code → Download ZIP**，下载后解压。也可以用 Git 克隆源码。
 
    ```sh
-   git clone git@github.com:wiston1988/dsh-plugin.git
+   git clone https://github.com/wiston1988/dsh-plugin.git
    ```
 
 2. 找到目标插件包含 `package.json` 的子目录。例如安装 Git 提交图时，使用 `/你的路径/dsh-plugin/dsh-git-graph`。安装增强侧边栏前，先在 `dsh-better-sidebar` 目录运行 `pnpm install` 和 `pnpm build`。
