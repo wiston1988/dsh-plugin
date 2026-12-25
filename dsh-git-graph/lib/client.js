@@ -309,7 +309,8 @@ window.__ModuleLoader__.load({
       ".dshGitComparePath{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:12px ui-monospace,Menlo,monospace;color:var(--dsw-alias-label-primary)}",
       ".dshGitCompareLabels,.dshGitCompareBody{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}",
       ".dshGitCompareLabels{column-gap:32px;flex:none;background:var(--dsw-alias-bg-layer-2);border-block:1px solid var(--dsw-alias-border-l1);font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary)}",
-      ".dshGitCompareLabels>span{padding:5px 8px}",
+      ".dshGitSourceLabel{display:flex;gap:6px;align-items:center}",
+      ".dshGitCompareLabels>span{padding:5px 8px;display:flex;gap:6px;align-items:center}",
       ".dshGitCompareBody{flex:1;min-height:0;grid-template-columns:minmax(0,1fr) 32px minmax(0,1fr)}",
       ".dshGitCompareConnections{width:100%;pointer-events:none;background:var(--dsw-alias-bg-layer-1)}",
       ".dshGitCompareConnections [data-current]{stroke:var(--dsw-alias-state-business-primary,#3478f6);stroke-width:1}",
@@ -813,6 +814,14 @@ window.__ModuleLoader__.load({
         less: CSS_LANG,
         graphql: HASH_FAMILY("query mutation fragment on directive enum input interface scalar schema type implements"),
         gql: HASH_FAMILY("query mutation fragment on directive enum input interface scalar schema type implements"),
+        dockerfile: HASH_FAMILY('FROM RUN CMD LABEL EXPOSE ENV ADD COPY ENTRYPOINT VOLUME USER WORKDIR ARG ONBUILD STOPSIGNAL HEALTHCHECK SHELL AS'),
+        mk: HASH_FAMILY('include define endef ifdef ifndef ifeq ifneq else endif export unexport override vpath'),
+        cmake: HASH_FAMILY('cmake_minimum_required project set add_executable add_library target_link_libraries find_package if else endif'),
+        groovy: C_FAMILY('def class import package if else for in while return new extends implements as final'),
+        rb: HASH_FAMILY('def class module require include do end if else elsif unless while until begin rescue ensure yield return'),
+        pl: HASH_FAMILY('use require package sub my our local print if elsif else unless while for foreach return'),
+        env: CONFIG_LANG,
+        gitignore: CONFIG_LANG,
         lua: HASH_FAMILY(`and break do else elseif end false for function goto if in local nil not or
         repeat return then true until while`)
       };
@@ -1263,8 +1272,210 @@ window.__ModuleLoader__.load({
       type: "t", function: "f", macro: "k2",
     };
 
-    function sidebarLanguage(file) {
-      const language = BetterSidebarCompare.langOfPath(file);
+    // 同步自 Better Sidebar 的 src/shared/file-language.ts。
+    // 扩展名使用各着色器已有的键。没有扩展名的文件也能走同一套语法和图标映射。
+    const FILE_NAMES = new Map([
+        ['dockerfile', 'dockerfile'],
+        ['containerfile', 'dockerfile'],
+        ['makefile', 'mk'],
+        ['gnumakefile', 'mk'],
+        ['bsdmakefile', 'mk'],
+        ['cmakelists.txt', 'cmake'],
+        ['gemfile', 'rb'],
+        ['rakefile', 'rb'],
+        ['jenkinsfile', 'groovy'],
+        ['.gitignore', 'gitignore'],
+        ['.dockerignore', 'gitignore'],
+        ['.editorconfig', 'ini'],
+        ['.envrc', 'sh'],
+        ['.profile', 'sh'],
+        ['.bashrc', 'sh'],
+        ['.bash_profile', 'sh'],
+        ['.zshrc', 'sh'],
+        ['.zshenv', 'sh'],
+        ['.zprofile', 'sh'],
+        ['apkbuild', 'sh'],
+        ['pkgbuild', 'sh'],
+    ]);
+    function fileNameLanguage(path) {
+        const name = path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1).toLowerCase();
+        const exact = FILE_NAMES.get(name);
+        if (exact !== undefined)
+            return exact;
+        if (/^(?:dockerfile|containerfile)\./u.test(name) || /\.dockerfile$/u.test(name))
+            return 'dockerfile';
+        if (/^\.env(?:\.|$)/u.test(name))
+            return 'env';
+        return undefined;
+    }
+    function firstLineLanguage(content) {
+        // 只读取有限长度的首行，兼容 UTF-8 BOM、CRLF 和 env -S。
+        const line = content?.slice(0, 1000).split(/[\r\n]/u, 1)[0]?.replace(/^\uFEFF/u, '');
+        if (line === undefined)
+            return undefined;
+        if (/^#\s*-\*-[^*]*mode:\s*shell-script[^*]*-\*-/iu.test(line))
+            return 'sh';
+        const command = /^#!\s*(\S+)(.*)$/u.exec(line);
+        if (command === null)
+            return undefined;
+        let interpreter = command[1].split('/').pop();
+        if (interpreter === 'env') {
+            interpreter = /^\s+(?:-S\s+|--split-string\s+)?(?:[A-Z_]\w*=\S+\s+)*(\S+)/iu.exec(command[2])?.[1]?.split('/').pop();
+        }
+        if (interpreter === undefined)
+            return undefined;
+        if (/^(?:bash|sh|zsh|fish|dash|ash|ksh|dtksh|pdksh|mksh|yash|csh|jcsh|tcsh|itcsh)$/u.test(interpreter))
+            return 'sh';
+        if (/^(?:python|pypy)(?:\d+(?:\.\d+)*)?$/u.test(interpreter))
+            return 'py';
+        if (/^(?:node|nodejs|deno|bun)$/u.test(interpreter))
+            return 'js';
+        if (/^ruby(?:\d+(?:\.\d+)*)?$/u.test(interpreter))
+            return 'rb';
+        if (/^perl(?:\d+(?:\.\d+)*)?$/u.test(interpreter))
+            return 'pl';
+        if (/^lua(?:\d+(?:\.\d+)*)?$/u.test(interpreter))
+            return 'lua';
+        if (interpreter === 'php')
+            return 'php';
+        return undefined;
+    }
+    function languageKeyForExt(ext) {
+        switch (ext) {
+            case 'js':
+            case 'mjs':
+            case 'cjs': return 'js';
+            case 'jsx': return 'jsx';
+            case 'ts':
+            case 'mts':
+            case 'cts': return 'ts';
+            case 'tsx': return 'tsx';
+            case 'json':
+            case 'jsonc': return 'json';
+            // Newline-delimited JSON: one record per line, each an independent
+            // document — hence its own per-line language rather than `json`, whose
+            // grammar treats every record after the first as an error (see
+            // lang-jsonl.ts).
+            case 'jsonl':
+            case 'ndjson': return 'jsonl';
+            case 'md':
+            case 'markdown':
+            case 'mdx': return 'md';
+            case 'py':
+            case 'pyw': return 'python';
+            case 'html':
+            case 'htm': return 'html';
+            case 'css': return 'css';
+            case 'xml':
+            case 'xsl': return 'xml';
+            case 'yaml':
+            case 'yml': return 'yaml';
+            case 'sql': return 'sql';
+            case 'java': return 'java';
+            case 'cs': return 'csharp';
+            case 'kt':
+            case 'kts': return 'kotlin';
+            case 'swift': return 'swift';
+            case 'c':
+            case 'h': return 'c';
+            case 'cc':
+            case 'cpp':
+            case 'cxx':
+            case 'hpp':
+            case 'hh':
+            case 'hxx': return 'cpp';
+            case 'rs': return 'rust';
+            case 'go': return 'go';
+            case 'php': return 'php';
+            case 'sh':
+            case 'bash':
+            case 'zsh': return 'shell';
+            case 'toml': return 'toml';
+            case 'nginx':
+            case 'conf': return 'nginx';
+            case 'dockerfile':
+            case 'docker': return 'dockerfile';
+            case 'properties':
+            case 'env':
+            case 'ini':
+            case 'gitignore': return 'properties';
+            case 'mk': return 'makefile';
+            case 'vue': return 'vue';
+            case 'scss': return 'scss';
+            case 'sass': return 'sass';
+            case 'less': return 'less';
+            case 'styl': return 'stylus';
+            case 'rb': return 'ruby';
+            case 'lua': return 'lua';
+            case 'pl':
+            case 'pm': return 'perl';
+            case 'r': return 'r';
+            case 'dart': return 'dart';
+            case 'scala':
+            case 'sc': return 'scala';
+            case 'groovy': return 'groovy';
+            case 'ps1':
+            case 'psm1': return 'powershell';
+            case 'diff':
+            case 'patch': return 'diff';
+            case 'proto': return 'protobuf';
+            case 'cmake': return 'cmake';
+            case 'pug': return 'pug';
+            case 'tcl': return 'tcl';
+            case 'hs': return 'haskell';
+            case 'clj':
+            case 'cljs': return 'clojure';
+            case 'erl': return 'erlang';
+            case 'jl': return 'julia';
+            case 'pas': return 'pascal';
+            case 'vb': return 'vb';
+            case 'f90':
+            case 'f95': return 'fortran';
+            case 'vhd': return 'vhdl';
+            case 'tex': return 'stex';
+            case 'mm': return 'objectivecpp';
+            // '.v' (Verilog/Coq/V) 与 '.m' (Objective-C/MATLAB) 存在跨语言歧义，
+            // 故意不映射——错配高亮比纯文本更误导。
+            default: return null;
+        }
+    }
+    function fileLanguageExtension(path, content) {
+        const name = path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+        const dot = name.lastIndexOf('.');
+        const exact = fileNameLanguage(path);
+        if (exact !== undefined)
+            return exact;
+        if (dot >= 0) {
+            const extension = name.slice(dot + 1).toLowerCase();
+            if (languageKeyForExt(extension) !== null)
+                return extension;
+        }
+        return firstLineLanguage(content);
+    }
+    // 采用 DSH 已有图标类别。按文件名识别时保留已有的专用图标。
+    const SCRIPT_ICONS = new Map([
+        ['sh', 'shell'],
+        ['py', 'python'],
+        ['js', 'javascript'],
+        ['rb', 'ruby'],
+        ['pl', 'perl'],
+        ['lua', 'lua'],
+        ['php', 'php'],
+        ['dockerfile', 'docker'],
+        ['mk', 'makefile'],
+        ['cmake', 'cmake'],
+        ['ini', 'ini'],
+        ['env', 'env'],
+        ['gitignore', 'git'],
+    ]);
+    function languageIconKind(language) {
+        return SCRIPT_ICONS.get(language ?? '');
+    }
+
+    function sidebarLanguage(file, firstLine) {
+      const detected = fileLanguageExtension(file, firstLine);
+      const language = (detected && BetterSidebarCompare.langOfPath("file." + detected))
+        || BetterSidebarCompare.langOfPath(file);
       // 侧边栏的 Markdown 差异按纯文本显示。此处交给宿主的 Markdown 语法。
       return language === "md" || language === "markdown" ? undefined : language;
     }
@@ -1273,9 +1484,19 @@ window.__ModuleLoader__.load({
       ? primitives.useCodeHighlighter
       : () => undefined;
 
-    function useSourceColors(file, lines) {
-      const language = sidebarLanguage(file);
-      const hostLanguage = language ? undefined : primitives.languageForPath?.(file);
+    function sourceFileIcon(file, firstLine) {
+      const FileTypeIcon = primitives.FileTypeIcon;
+      if (typeof FileTypeIcon !== "function" || file === "/dev/null") return null;
+      const kind = languageIconKind(fileLanguageExtension(file, firstLine));
+      const iconProps = kind && primitives.classifyFileType?.(file) === "other" ? { kind } : { path: file };
+      return jsx(FileTypeIcon, { ...iconProps, size: 14 });
+    }
+
+    function useSourceColors(file, lines, firstLine = lines[0]) {
+      const language = sidebarLanguage(file, firstLine);
+      const detected = fileLanguageExtension(file, firstLine);
+      const hostLanguage = language ? undefined
+        : (detected ? primitives.languageForPath?.("file." + detected) : undefined) ?? primitives.languageForPath?.(file);
       const highlighter = useHostCodeHighlighter(hostLanguage);
       return react.useMemo(() => {
         if (lines.length === 0 || lines.length > 20000 || lines.reduce((size, line) => size + line.length, 0) > 400000) return undefined;
@@ -1410,7 +1631,7 @@ window.__ModuleLoader__.load({
       });
     }
 
-    function SplitComparison({ file, result, leftLabel, rightLabel, compact }) {
+    function SplitComparison({ file, original, result, leftLabel, rightLabel, compact }) {
       const { rows, blocks, binary, metadataChanged } = react.useMemo(
         () => comparisonRows(result.text ?? "", result.unchanged),
         [result],
@@ -1423,9 +1644,13 @@ window.__ModuleLoader__.load({
       const [expanded, setExpanded] = react.useState(() => new Set());
       const leftLines = react.useMemo(() => rows.flatMap((row) => row.left ? [row.left.text] : []), [rows]);
       const rightLines = react.useMemo(() => rows.flatMap((row) => row.right ? [row.right.text] : []), [rows]);
-      const leftColors = useSourceColors(file, leftLines);
-      const rightColors = useSourceColors(file, rightLines);
-      const fallback = sidebarLanguage(file);
+      const leftPath = original ?? file;
+      const leftFirst = rows.find(row => row.left?.number === 1)?.left.text;
+      const rightFirst = rows.find(row => row.right?.number === 1)?.right.text;
+      const leftColors = useSourceColors(leftPath, leftLines, leftFirst ?? "");
+      const rightColors = useSourceColors(file, rightLines, rightFirst ?? "");
+      const leftLanguage = sidebarLanguage(leftPath, leftFirst);
+      const rightLanguage = sidebarLanguage(file, rightFirst);
       const view = react.useMemo(() => comparisonLayout(rows, compact, expanded), [rows, compact, expanded]);
       const tokenRows = react.useMemo(() => {
         let old = 0;
@@ -1460,7 +1685,7 @@ window.__ModuleLoader__.load({
         setScrollTop(leftPane.current.scrollTop);
         setActive(target);
       };
-      const renderPane = (side, pane, other, colors, label) => jsx("div", {
+      const renderPane = (side, pane, other, colors, label, fallback) => jsx("div", {
         className: "dshGitComparePane",
         ref: pane,
         tabIndex: 0,
@@ -1519,15 +1744,16 @@ window.__ModuleLoader__.load({
           }, delta)),
         ] }),
         jsxs("div", { className: "dshGitCompareLabels", children: [
-          jsx("span", { children: leftLabel }), jsx("span", { children: rightLabel }),
+          jsxs("span", { children: [leftLines.length ? sourceFileIcon(leftPath, leftFirst) : null, leftLabel] }),
+          jsxs("span", { children: [rightLines.length ? sourceFileIcon(file, rightFirst) : null, rightLabel] }),
         ] }),
         result.truncated ? jsx("div", { className: "dshGitDiffLoading", children: "对比过大，仅显示前 2 MB 内的完整行" }) : null,
         notice ? jsx("div", { className: "dshGitEmpty", children: notice }) : jsxs("div", {
           className: "dshGitCompareBody",
           children: [
-            renderPane("left", leftPane, rightPane, leftColors, leftLabel),
+            renderPane("left", leftPane, rightPane, leftColors, leftLabel, leftLanguage),
             jsx(ComparisonConnections, { targets: view.targets, scrollTop, viewHeight, active }),
-            renderPane("right", rightPane, leftPane, rightColors, rightLabel),
+            renderPane("right", rightPane, leftPane, rightColors, rightLabel, rightLanguage),
           ],
         }),
       ] });
@@ -1617,7 +1843,7 @@ window.__ModuleLoader__.load({
       const response = useGitFileResult(op, path, file, options, "加载文件对比", reportMessage);
       if (!response) return jsx("div", { className: "dshGitEmpty", children: "正在加载文件对比…" });
       if (!response.ok) return null;
-      return jsx(SplitComparison, { file, result: response.value, leftLabel, rightLabel, compact: true });
+      return jsx(SplitComparison, { file, original, result: response.value, leftLabel, rightLabel, compact: true });
     }
 
     function BlameView({ path, file, original, version, base, target, leftLabel, rightLabel, reportMessage }) {
@@ -1626,12 +1852,15 @@ window.__ModuleLoader__.load({
       const lines = response?.ok ? response.value.lines : undefined;
       const texts = react.useMemo(() => lines?.map((line) => line.content) ?? [], [lines]);
       const colors = useSourceColors(file, texts);
-      const fallback = sidebarLanguage(file);
+      const fallback = sidebarLanguage(file, texts[0]);
       if (!response) return jsx("div", { className: "dshGitEmpty", children: "正在加载逐行提交来源…" });
       if (!response.ok) return null;
       const { deleted, binary, tooLarge } = response.value;
       return jsxs(Fragment, { children: [
-        jsx("div", { className: "dshGitDiffLoading", children: deleted ? "删除前版本 · " + leftLabel : "版本 · " + rightLabel }),
+        jsxs("div", { className: "dshGitDiffLoading dshGitSourceLabel", children: [
+          sourceFileIcon(deleted ? original ?? file : file, texts[0]),
+          deleted ? "删除前版本 · " + leftLabel : "版本 · " + rightLabel,
+        ] }),
         !lines?.length
           ? jsx("div", { className: "dshGitEmpty", children: binary ? "二进制文件无逐行来源" : tooLarge ? "文件过大，无法显示逐行来源" : "没有可显示的逐行提交来源" })
           : jsx("div", { className: "dshGitBlame", children: lines.map((line, i) => jsxs("div", {
@@ -1866,7 +2095,7 @@ window.__ModuleLoader__.load({
         return { fullLines, parts };
       }, [blocks, bases, values]);
       const colors = useSourceColors(file, column.fullLines);
-      return react.useMemo(() => ({ ...column, colors, fallback: sidebarLanguage(file) }), [column, colors, file]);
+      return react.useMemo(() => ({ ...column, colors, fallback: sidebarLanguage(file, column.fullLines[0]) }), [column, colors, file]);
     }
 
     function mergeRowCode(row, column) {
@@ -3087,6 +3316,8 @@ window.__ModuleLoader__.load({
         return { ok: true };
       };
 
+      const pushCurrentBranch = () => runMutation("push", { branch, setUpstream: true });
+
       // 提交只针对已暂存（勾选）的文件：把全部已暂存路径交给 host 的
       // commit(files)，host 会 reset 后仅 add 这些文件再提交，未暂存的不动。
       const commitStaged = async () => {
@@ -3456,6 +3687,12 @@ window.__ModuleLoader__.load({
               title: "抓取远程更新并清理失效的远程跟踪分支",
               children: "Fetch",
             }),
+            jsx(primitives.Button, {
+              variant: "outline", size: "sm", disabled: !activePath || busy || loading || statusPath !== activePath || !currentBranch,
+              onClick: pushCurrentBranch,
+              title: "推送当前分支到远程仓库",
+              children: "推送",
+            }),
           ] }),
           merge?.active ? jsx(primitives.Button, {
             variant: "outline", size: "sm", onClick: () => setMergeWindow(true),
@@ -3570,7 +3807,7 @@ window.__ModuleLoader__.load({
                           onKeyDown: (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); commitStaged(); } },
                         }),
                         gitIconBtn(commitStaged, "提交", "提交已暂存的 " + staged.length + " 个文件（⌘/Ctrl+Enter）", "check", merge?.active ? "请在冲突解决窗口完成当前操作" : commitUnavailableReason && "请先" + commitUnavailableReason, true),
-                        gitIconBtn(() => runMutation("push", { branch: branch, setUpstream: true }), "推送", "推送当前分支到远程仓库", "up"),
+                        gitIconBtn(pushCurrentBranch, "推送", "推送当前分支到远程仓库", "up"),
                       ] }),
                     ] }),
             }),

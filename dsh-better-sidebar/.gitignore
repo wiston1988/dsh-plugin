@@ -1,0 +1,43 @@
+# OS
+.DS_Store
+
+# Logs & runtime
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.pid
+*.seed
+*.pid.lock
+
+# Dependencies & package manager caches
+node_modules/
+.pnpm-store/
+.npm/
+.npm-cache-tmp/
+.npmrc
+
+# Build & generated artifacts
+lib/
+dist/
+*.tgz
+*.tsbuildinfo
+.eslintcache
+.vite/
+registry/
+src/client/editor/mermaid-frame-asset.generated.ts
+
+# Test & coverage outputs
+coverage/
+*.lcov
+playwright-report/
+test-results/
+
+# Local scratch & screenshots
+.tmp-*
+.uiux-shots/
+.local/
+.env
+.env.*
+!.env.example
