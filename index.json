@@ -46,6 +46,30 @@
           }
         }
       ]
+    },
+    {
+      "name": "td-aidlc",
+      "title": "TD-DLC 工作流",
+      "description": "在会话中运行研发流程，管理阶段、审批和交付产物。",
+      "repository": {
+        "url": "https://github.com/wiston1988/dsh-plugin",
+        "directory": "td-aidlc"
+      },
+      "versions": [
+        {
+          "version": "0.4.0",
+          "publishTimestamp": 1798096827,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/wiston1988/dsh-plugin",
+            "commit": "375e320f3846d97cf100b2d7bc04c9934da9cf96",
+            "path": "td-aidlc"
+          },
+          "engines": {
+            "dsh": "0.3.0-rc.3"
+          }
+        }
+      ]
     }
   ]
 }
