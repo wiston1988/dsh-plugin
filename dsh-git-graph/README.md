@@ -23,9 +23,13 @@ dsh 插件。宿主半注册 `/git` JSON API，浏览器半在会话区域加一
   选标签会先弹确认（避免把正在运行的插件前端换成旧版本）；选分支不拦截，方便一键切回。
 - **差异与提交**：`diff`（工作区 / 已暂存）、`stage` / `unstage` / `discard` / `remove`、
   `commit`（提交选中文件或全部）、`amend`。
+- **解决合并冲突**：分支合并或拉取遇到冲突时打开解决窗口。可以逐块比较和编辑文本、一键应用非冲突改动，或按文件类型选择结果。应用全部结果后，点击「完成合并」生成提交。[界面与冲突类型](docs/merge-conflict-resolution.md)
 - **历史与溯源**：`log`（oneline 列表）、`graphLog`（带父提交的提交图）、`fileLog`（单文件历史）、
   `blame`（逐行溯源）、`show` / `showStat` / `showFiles` / `showFileDiff`（提交详情与单文件差异）、
   `catFile`（读指定 ref 或工作区文件内容）。
+- **Cherry-pick**：在提交图上右键单条提交，选择「Cherry-pick 到当前分支」。多选、合并提交、已暂存或未暂存的改动、未检出本地分支以及进行中的 Git 操作都会使入口置灰。遇到冲突时可在冲突窗口逐文件处理，应用结果后继续，也可确认中止本次操作。
+- **提交图右键**：选中单条提交后，可从此提交新建分支，或将该提交及其尚未合入的祖先合并到当前分支。
+- **变基**：在提交图上右键单条提交，选择「将当前分支变基到此提交」并确认。变基会把当前分支的普通提交依次重放到目标提交上，可能改写本地历史。遇到冲突时可逐文件处理后继续，也可确认跳过当前提交或中止整次变基。
 - **远程与标签**：`push` / `pull` / `fetch`（可 `prune`）、`remotes`、`tags`、`conflicts`。
 
 > 大 diff 截断到 2 MiB，避免超大差异冻结传输与前端渲染。
@@ -68,9 +72,11 @@ dsh plugin --profile web add dsh-git-graph
 
 1. 装好插件并在会话内打开一个工作区（仓库目录）。
 2. 会话区域出现 **Git** 页签（对话轨迹右侧），点击进入 Git 面板。
-3. 面板内：顶部分支栏 + 提交图；选中一个提交看详情（变更文件 / 差异）；选中工作区文件可暂存 /
-   提交 / 丢弃。
-4. 面板绑定「当前会话工作目录」。
+3. 单击历史提交可查看它相对第一父提交的变更文件，根提交与空版本比对。
+4. 按住 `⌘`（macOS）或 `Ctrl`（Windows、Linux）可多选任意历史提交。选中两条后右击，使用「比对所选提交」，较早的提交固定在左侧。右击单条提交也可选择「与分支比对…」，所选分支的最新提交固定在左侧。
+5. 历史比对自动打开第一个变更文件。选中工作区文件时，左侧为 `HEAD`，右侧为暂存区或工作区，取决于文件所在列表。「选中变更」的只读双栏各按实际行数排布，栏间连线标出增删改范围。文件查看区也提供「逐行提交来源」。
+6. 面板绑定「当前会话工作目录」。
+7. 点击历史区下方的箭头可同时收起文件列表和文件详情，给提交历史腾出空间。再次点击箭头可恢复原来的布局和选择，打开历史提交也会自动展开变更区。切换页签后回到同一会话的 Git 面板时会保留折叠状态，重新打开应用后默认展开。
 
 ---
 
@@ -97,8 +103,8 @@ dsh plugin --profile web add dsh-git-graph
 | `newBranch` | `{ path, name, base?, switch? }` | 新建分支，`switch` 为真时切过去 |
 | `deleteBranch` | `{ path, name, force? }` | 删除分支（`force` → `-D`） |
 | `renameBranch` | `{ path, name, oldName? }` | 重命名当前/指定分支 |
-| `merge` | `{ path, name, noFf? }` | 合并分支，冲突时返回 `conflicts: true` |
-| `diff` | `{ path, file?, staged? }` | 差异（截断到 2MiB） |
+| `merge` | `{ path, name, noFf? }` | 合并分支，冲突时在错误对象中返回 `conflicts: true` 和 `mergeState` |
+| `diff` | `{ path, file?, staged?, againstHead? }` | 文件差异，可指定以 `HEAD` 为基准（截断到 2 MiB） |
 | `stage` | `{ path, files[] }` | 暂存指定文件 |
 | `unstage` | `{ path, files[] }` | 取消暂存 |
 | `discard` | `{ path, files[] }` | 丢弃工作区改动 |
@@ -106,7 +112,7 @@ dsh plugin --profile web add dsh-git-graph
 | `log` | `{ path, n? }` | 最近提交列表 |
 | `graphLog` | `{ path, n? }` | 提交图（含父提交、作者、日期、refs） |
 | `fileLog` | `{ path, file, n? }` | 单文件历史 |
-| `blame` | `{ path, file }` | 逐行溯源 |
+| `blame` | `{ path, file, original?, version?, base?, target? }` | 默认查看工作区，可用 `version` 指定 `commit`、`staged` 或 `worktree` |
 | `catFile` | `{ path, file, ref?, workingTree? }` | 读某 ref 或工作区文件内容 |
 | `commit` | `{ path, message, files[]? }` | 提交选中文件（缺省提交全部） |
 | `amend` | `{ path, message? }` | 追加到上一提交 |
@@ -114,12 +120,19 @@ dsh plugin --profile web add dsh-git-graph
 | `showStat` | `{ path, hash }` | 提交元信息 + stat + 补丁 |
 | `showFiles` | `{ path, hash }` | 提交变更的文件名 |
 | `showFileDiff` | `{ path, hash, file }` | 提交内单文件差异 |
+| `historyComparison` | `{ path, hash, other?, branchRef? }` | 返回历史比对的基准、目标和变更文件。分支参数使用完整引用 |
+| `historyFileDiff` | `{ path, base, target, file, original? }` | 查看历史比对中的单个文件。`base` 为 `null` 时代表空版本 |
 | `push` | `{ path, branch?, setUpstream? }` | 推送 |
-| `pull` | `{ path, rebase? }` | 拉取（`--ff-only`） |
+| `pull` | `{ path, rebase?, merge? }` | 面板传入 `merge: true`，能快进时快进，分叉时执行合并。省略 `merge` 时沿用 `--ff-only` |
 | `fetch` | `{ path, prune? }` | 抓取远端 |
 | `remotes` | `{ path }` | 远端列表（fetch/push URL） |
 | `tags` | `{ path }` | 标签列表；`current` 为当前检出的标签（仅 detached HEAD 时非空） |
-| `conflicts` | `{ path }` | 冲突文件列表 |
+| `conflicts` | `{ path }` | 未合并文件列表、待完成的 Git 操作和冲突分组 |
+| `conflictDetail` | `{ path, id }` | 读取冲突版本、改动块和工作区校验标记 |
+| `resolveConflict` | `{ path, id, revision, choice, content?, mode? }` | 保存并暂存当前冲突的处理结果 |
+| `finishMerge` | `{ path, mergeId }` | 全部冲突解决后使用默认说明完成合并 |
+| `rebase` | `{ path, hash, branch?, head? }` | 将当前分支线性变基到完整的目标哈希，可校验当前分支及其最新提交 |
+| `continueRebase` / `skipRebase` / `abortRebase` | `{ path, mergeId }` | 继续、跳过正在重放的提交或中止整次变基 |
 
 ---
 

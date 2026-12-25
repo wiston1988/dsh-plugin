@@ -95,12 +95,12 @@ ${this.parser.parse(i)}</blockquote>
 ${i}</tr>
 `}tablecell(i){let e=this.parser.parseInline(i.tokens),t=i.header?"th":"td";return(i.align?`<${t} align="${i.align}">`:`<${t}>`)+e+`</${t}>
 `}strong({tokens:i}){return`<strong>${this.parser.parseInline(i)}</strong>`}em({tokens:i}){return`<em>${this.parser.parseInline(i)}</em>`}codespan({text:i}){return`<code>${At(i,!0)}</code>`}br(i){return"<br>"}del({tokens:i}){return`<del>${this.parser.parseInline(i)}</del>`}link({href:i,title:e,tokens:t}){let n=this.parser.parseInline(t),r=qk(i);if(r===null)return n;i=r;let s='<a href="'+i+'"';return e&&(s+=' title="'+At(e)+'"'),s+=">"+n+"</a>",s}image({href:i,title:e,text:t,tokens:n}){n&&(t=this.parser.parseInline(n,this.parser.textRenderer));let r=qk(i);if(r===null)return At(t);i=r;let s=`<img src="${i}" alt="${At(t)}"`;return e&&(s+=` title="${At(e)}"`),s+=">",s}text(i){return"tokens"in i&&i.tokens?this.parser.parseInline(i.tokens):"escaped"in i&&i.escaped?i.text:At(i.text)}},Yl=class{strong({text:i}){return i}em({text:i}){return i}codespan({text:i}){return i}del({text:i}){return i}html({text:i}){return i}text({text:i}){return i}link({text:i}){return""+i}image({text:i}){return""+i}br(){return""}checkbox({raw:i}){return i}},pt=class Lf{options;renderer;textRenderer;constructor(e){this.options=e||Ti,this.options.renderer=this.options.renderer||new xs,this.renderer=this.options.renderer,this.renderer.options=this.options,this.renderer.parser=this,this.textRenderer=new Yl}static parse(e,t){return new Lf(t).parse(e)}static parseInline(e,t){return new Lf(t).parseInline(e)}parse(e){this.renderer.parser=this;let t="";for(let n=0;n<e.length;n++){let r=e[n];if(this.options.extensions?.renderers?.[r.type]){let o=r,l=this.options.extensions.renderers[o.type].call({parser:this},o);if(l!==!1||!["space","hr","heading","code","table","blockquote","list","checkbox","html","def","paragraph","text"].includes(o.type)){t+=l||"";continue}}let s=r;switch(s.type){case"space":{t+=this.renderer.space(s);break}case"hr":{t+=this.renderer.hr(s);break}case"heading":{t+=this.renderer.heading(s);break}case"code":{t+=this.renderer.code(s);break}case"table":{t+=this.renderer.table(s);break}case"blockquote":{t+=this.renderer.blockquote(s);break}case"list":{t+=this.renderer.list(s);break}case"checkbox":{t+=this.renderer.checkbox(s);break}case"html":{t+=this.renderer.html(s);break}case"def":{t+=this.renderer.def(s);break}case"paragraph":{t+=this.renderer.paragraph(s);break}case"text":{t+=this.renderer.text(s);break}default:{let o='Token with "'+s.type+'" type was not found.';if(this.options.silent)return console.error(o),"";throw new Error(o)}}}return t}parseInline(e,t=this.renderer){this.renderer.parser=this;let n="";for(let r=0;r<e.length;r++){let s=e[r];if(this.options.extensions?.renderers?.[s.type]){let l=this.options.extensions.renderers[s.type].call({parser:this},s);if(l!==!1||!["escape","html","link","image","checkbox","strong","em","codespan","br","del","text"].includes(s.type)){n+=l||"";continue}}let o=s;switch(o.type){case"escape":{n+=t.text(o);break}case"html":{n+=t.html(o);break}case"link":{n+=t.link(o);break}case"image":{n+=t.image(o);break}case"checkbox":{n+=t.checkbox(o);break}case"strong":{n+=t.strong(o);break}case"em":{n+=t.em(o);break}case"codespan":{n+=t.codespan(o);break}case"br":{n+=t.br(o);break}case"del":{n+=t.del(o);break}case"text":{n+=t.text(o);break}default:{let l='Token with "'+o.type+'" type was not found.';if(this.options.silent)return console.error(l),"";throw new Error(l)}}}return n}},er=class{options;block;constructor(i){this.options=i||Ti}static passThroughHooks=new Set(["preprocess","postprocess","processAllTokens","emStrongMask"]);static passThroughHooksRespectAsync=new Set(["preprocess","postprocess","processAllTokens"]);preprocess(i){return i}postprocess(i){return i}processAllTokens(i){return i}emStrongMask(i){return i}provideLexer(i=this.block){return i?dt.lex:dt.lexInline}provideParser(i=this.block){return i?pt.parse:pt.parseInline}},Hk=class{defaults=Vl();options=this.setOptions;parse=this.parseMarkdown(!0);parseInline=this.parseMarkdown(!1);Parser=pt;Renderer=xs;TextRenderer=Yl;Lexer=dt;Tokenizer=ys;Hooks=er;constructor(...i){this.use(...i)}walkTokens(i,e){let t=[];for(let n of i)switch(t=t.concat(e.call(this,n)),n.type){case"table":{let r=n;for(let s of r.header)t=t.concat(this.walkTokens(s.tokens,e));for(let s of r.rows)for(let o of s)t=t.concat(this.walkTokens(o.tokens,e));break}case"list":{let r=n;t=t.concat(this.walkTokens(r.items,e));break}default:{let r=n;this.defaults.extensions?.childTokens?.[r.type]?this.defaults.extensions.childTokens[r.type].forEach(s=>{let o=r[s].flat(1/0);t=t.concat(this.walkTokens(o,e))}):r.tokens&&(t=t.concat(this.walkTokens(r.tokens,e)))}}return t}use(...i){let e=this.defaults.extensions||{renderers:{},childTokens:{}};return i.forEach(t=>{let n={...t};if(n.async=this.defaults.async||n.async||!1,t.extensions&&(t.extensions.forEach(r=>{if(!r.name)throw new Error("extension name required");if("renderer"in r){let s=e.renderers[r.name];s?e.renderers[r.name]=function(...o){let l=r.renderer.apply(this,o);return l===!1&&(l=s.apply(this,o)),l}:e.renderers[r.name]=r.renderer}if("tokenizer"in r){if(!r.level||r.level!=="block"&&r.level!=="inline")throw new Error("extension level must be 'block' or 'inline'");let s=e[r.level];s?s.unshift(r.tokenizer):e[r.level]=[r.tokenizer],r.start&&(r.level==="block"?e.startBlock?e.startBlock.push(r.start):e.startBlock=[r.start]:r.level==="inline"&&(e.startInline?e.startInline.push(r.start):e.startInline=[r.start]))}"childTokens"in r&&r.childTokens&&(e.childTokens[r.name]=r.childTokens)}),n.extensions=e),t.renderer){let r=this.defaults.renderer||new xs(this.defaults);for(let s in t.renderer){if(!(s in r))throw new Error(`renderer '${s}' does not exist`);if(["options","parser"].includes(s))continue;let o=s,l=t.renderer[o],a=r[o];r[o]=(...h)=>{let c=l.apply(r,h);return c===!1&&(c=a.apply(r,h)),c||""}}n.renderer=r}if(t.tokenizer){let r=this.defaults.tokenizer||new ys(this.defaults);for(let s in t.tokenizer){if(!(s in r))throw new Error(`tokenizer '${s}' does not exist`);if(["options","rules","lexer"].includes(s))continue;let o=s,l=t.tokenizer[o],a=r[o];r[o]=(...h)=>{let c=l.apply(r,h);return c===!1&&(c=a.apply(r,h)),c}}n.tokenizer=r}if(t.hooks){let r=this.defaults.hooks||new er;for(let s in t.hooks){if(!(s in r))throw new Error(`hook '${s}' does not exist`);if(["options","block"].includes(s))continue;let o=s,l=t.hooks[o],a=r[o];er.passThroughHooks.has(s)?r[o]=h=>{if(this.defaults.async&&er.passThroughHooksRespectAsync.has(s))return(async()=>{let u=await l.call(r,h);return a.call(r,u)})();let c=l.call(r,h);return a.call(r,c)}:r[o]=(...h)=>{if(this.defaults.async)return(async()=>{let u=await l.apply(r,h);return u===!1&&(u=await a.apply(r,h)),u})();let c=l.apply(r,h);return c===!1&&(c=a.apply(r,h)),c}}n.hooks=r}if(t.walkTokens){let r=this.defaults.walkTokens,s=t.walkTokens;n.walkTokens=function(o){let l=[];return l.push(s.call(this,o)),r&&(l=l.concat(r.call(this,o))),l}}this.defaults={...this.defaults,...n}}),this}setOptions(i){return this.defaults={...this.defaults,...i},this}lexer(i,e){return dt.lex(i,e??this.defaults)}parser(i,e){return pt.parse(i,e??this.defaults)}parseMarkdown(i){return(e,t)=>{let n={...t},r={...this.defaults,...n},s=this.onError(!!r.silent,!!r.async);if(this.defaults.async===!0&&n.async===!1)return s(new Error("marked(): The async option was set to true by an extension. Remove async: false from the parse options object to return a Promise."));if(typeof e>"u"||e===null)return s(new Error("marked(): input parameter is undefined or null"));if(typeof e!="string")return s(new Error("marked(): input parameter is of type "+Object.prototype.toString.call(e)+", string expected"));if(r.hooks&&(r.hooks.options=r,r.hooks.block=i),r.async)return(async()=>{let o=r.hooks?await r.hooks.preprocess(e):e,l=await(r.hooks?await r.hooks.provideLexer(i):i?dt.lex:dt.lexInline)(o,r),a=r.hooks?await r.hooks.processAllTokens(l):l;r.walkTokens&&await Promise.all(this.walkTokens(a,r.walkTokens));let h=await(r.hooks?await r.hooks.provideParser(i):i?pt.parse:pt.parseInline)(a,r);return r.hooks?await r.hooks.postprocess(h):h})().catch(s);try{r.hooks&&(e=r.hooks.preprocess(e));let o=(r.hooks?r.hooks.provideLexer(i):i?dt.lex:dt.lexInline)(e,r);r.hooks&&(o=r.hooks.processAllTokens(o)),r.walkTokens&&this.walkTokens(o,r.walkTokens);let l=(r.hooks?r.hooks.provideParser(i):i?pt.parse:pt.parseInline)(o,r);return r.hooks&&(l=r.hooks.postprocess(l)),l}catch(o){return s(o)}}}onError(i,e){return t=>{if(t.message+=`
-Please report this to https://github.com/markedjs/marked.`,i){let n="<p>An error occurred:</p><pre>"+At(t.message+"",!0)+"</pre>";return e?Promise.resolve(n):n}if(e)return Promise.reject(t);throw t}}},dn=new Hk;le.options=le.setOptions=function(i){return dn.setOptions(i),le.defaults=dn.defaults,Wk(le.defaults),le};le.getDefaults=Vl;le.defaults=Ti;le.use=Kk;le.walkTokens=function(i,e){return dn.walkTokens(i,e)};le.parseInline=dn.parseInline;le.Parser=pt;le.parser=pt.parse;le.Renderer=xs;le.TextRenderer=Yl;le.Lexer=dt;le.lexer=dt.lex;le.Tokenizer=ys;le.Hooks=er;le.parse=le;uZ=le.options,fZ=le.setOptions,OZ=le.walkTokens,dZ=le.parseInline,pZ=le,gZ=pt.parse,mZ=dt.lex});var{EditorView:$s,keymap:SZ,highlightActiveLine:QZ,lineNumbers:kZ,drawSelection:bZ,rectangularSelection:yZ,crosshairCursor:xZ}=jt(),{EditorState:If,Compartment:rb}=zt(),{defaultKeymap:wZ,historyKeymap:PZ,history:$Z,indentWithTab:vZ}=_m(),{syntaxHighlighting:U2,defaultHighlightStyle:F2,bracketMatching:TZ,indentOnInput:CZ,foldGutter:RZ,foldKeymap:XZ,StreamLanguage:pn}=bt(),{closeBrackets:ZZ,closeBracketsKeymap:AZ}=Jr(),{javascript:Bl}=Tu(),{json:EZ}=j0(),{html:_Z}=Uu(),{css:zZ}=Vu(),{python:qZ}=JS(),{markdown:MZ}=KQ(),Il=ck(),LZ=pk(),jZ=gk(),WZ=bk(),{oneDark:VZ}=Ak(),{marked:sb}=(eb(),fb(Jk));sb.use({gfm:!0,breaks:!0});var tb=new rb,ib=new rb;function nb(i){let e=String(i||"").split(".").pop().toLowerCase();return["js","mjs","cjs"].includes(e)?Bl():e==="jsx"?Bl({jsx:!0}):e==="ts"?Bl({typescript:!0}):e==="tsx"?Bl({typescript:!0,jsx:!0}):e==="json"?EZ():["html","htm","xml","svg"].includes(e)?_Z():e==="css"?zZ():e==="py"?qZ():["md","markdown"].includes(e)?MZ():["c","h","cpp","cc","hpp"].includes(e)?pn.define(Il.cpp):e==="java"?pn.define(Il.java):e==="kt"||e==="kts"?pn.define(Il.kotlin):e==="cs"?pn.define(Il.csharp):["sh","bash","zsh"].includes(e)?pn.define(LZ.shell):["yml","yaml"].includes(e)?pn.define(jZ.yaml):e==="go"?pn.define(WZ.go):[]}var DZ=[kZ(),QZ(),bZ(),yZ(),xZ(),$Z(),RZ(),CZ(),TZ(),ZZ(),VZ,$s.theme({"&":{height:"100%",fontSize:"12px",backgroundColor:"var(--dsw-alias-bg-layer-1, #1a1a1a)",color:"var(--dsw-alias-label-primary, #abb2bf)"},"&.cm-focused":{outline:"none",backgroundColor:"var(--dsw-alias-bg-layer-1, #1a1a1a)"},".cm-scroller":{fontFamily:"ui-monospace,Menlo,monospace",lineHeight:"1.6",overflow:"auto",backgroundColor:"transparent"},".cm-content":{caretColor:"var(--dsw-alias-label-primary, #fff)",backgroundColor:"transparent"},".cm-line":{backgroundColor:"transparent"},".cm-gutters":{backgroundColor:"transparent",border:"none",borderRight:"1px solid var(--dsw-alias-border-l1, #333)",color:"var(--dsw-alias-label-tertiary, #888)"},".cm-activeLine":{background:"var(--dsw-alias-interactive-bg-hover, rgba(255,255,255,.06))"},".cm-activeLineGutter":{backgroundColor:"transparent",color:"var(--dsw-alias-state-business-primary, #61afef)"},".cm-selectionBackground":{background:"var(--dsw-alias-interactive-bg-active, rgba(99,132,255,.24))"},".cm-cursor, .cm-dropCursor":{color:"var(--dsw-alias-label-primary, #fff)",borderLeftColor:"var(--dsw-alias-label-primary, #fff)"}}),SZ.of([...wZ,...PZ,...XZ,...AZ,vZ])];function YZ(i,e){let t=e&&typeof e.value=="string"?e.value:"",n=e&&e.language?e.language:"",r=!!(e&&e.readOnly),s=e&&typeof e.onChange=="function"?e.onChange:null,o=If.create({doc:t,extensions:[...DZ,tb.of(nb(n)),ib.of([$s.editable.of(!r),If.readOnly.of(r)]),$s.updateListener.of(a=>{a.docChanged&&s&&s(a.state.doc.toString())})]}),l=new $s({state:o,parent:i});return{destroy(){try{l.destroy()}catch{}},setReadOnly(a){try{l.dispatch({effects:ib.reconfigure([$s.editable.of(!a),If.readOnly.of(a)])})}catch{}},setLanguage(a){try{l.dispatch({effects:tb.reconfigure(nb(a))})}catch{}},setValue(a){let h=a==null?"":String(a);try{h!==l.state.doc.toString()&&l.dispatch({changes:{from:0,to:l.state.doc.length,insert:h}})}catch{}},focus(){try{l.focus()}catch{}}}}function BZ(i){let e;try{e=sb.parse(String(i??""))}catch{e="<pre>"+String(i??"")+"</pre>"}return String(e).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,"").replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi,"").replace(/\son\w+\s*=\s*("[^"]*"|'[^']*')/gi,"").replace(/javascript:/gi,"")}window.DshCodeMirror={create:YZ,renderMarkdown:BZ};})();
+Please report this to https://github.com/markedjs/marked.`,i){let n="<p>An error occurred:</p><pre>"+At(t.message+"",!0)+"</pre>";return e?Promise.resolve(n):n}if(e)return Promise.reject(t);throw t}}},dn=new Hk;le.options=le.setOptions=function(i){return dn.setOptions(i),le.defaults=dn.defaults,Wk(le.defaults),le};le.getDefaults=Vl;le.defaults=Ti;le.use=Kk;le.walkTokens=function(i,e){return dn.walkTokens(i,e)};le.parseInline=dn.parseInline;le.Parser=pt;le.parser=pt.parse;le.Renderer=xs;le.TextRenderer=Yl;le.Lexer=dt;le.lexer=dt.lex;le.Tokenizer=ys;le.Hooks=er;le.parse=le;uZ=le.options,fZ=le.setOptions,OZ=le.walkTokens,dZ=le.parseInline,pZ=le,gZ=pt.parse,mZ=dt.lex});var{EditorView:$s,keymap:SZ,highlightActiveLine:QZ,lineNumbers:kZ,drawSelection:bZ,rectangularSelection:yZ,crosshairCursor:xZ}=jt(),{EditorState:If,Compartment:rb}=zt(),{defaultKeymap:wZ,historyKeymap:PZ,history:$Z,indentWithTab:vZ}=_m(),{syntaxHighlighting:U2,defaultHighlightStyle:F2,bracketMatching:TZ,indentOnInput:CZ,foldGutter:RZ,foldKeymap:XZ,StreamLanguage:pn}=bt(),{closeBrackets:ZZ,closeBracketsKeymap:AZ}=Jr(),{javascript:Bl}=Tu(),{json:EZ}=j0(),{html:_Z}=Uu(),{css:zZ}=Vu(),{python:qZ}=JS(),{markdown:MZ}=KQ(),Il=ck(),LZ=pk(),jZ=gk(),WZ=bk(),{oneDark:VZ}=Ak(),{marked:sb}=(eb(),fb(Jk));sb.use({gfm:!0,breaks:!0});var tb=new rb,ib=new rb;function nb(i){let e=String(i||"").split(".").pop().toLowerCase();return["js","mjs","cjs"].includes(e)?Bl():e==="jsx"?Bl({jsx:!0}):e==="ts"?Bl({typescript:!0}):e==="tsx"?Bl({typescript:!0,jsx:!0}):e==="json"?EZ():["html","htm","xml","svg"].includes(e)?_Z():e==="css"?zZ():e==="py"?qZ():["md","markdown"].includes(e)?MZ():["c","h","cpp","cc","hpp"].includes(e)?pn.define(Il.cpp):e==="java"?pn.define(Il.java):e==="kt"||e==="kts"?pn.define(Il.kotlin):e==="cs"?pn.define(Il.csharp):["sh","bash","zsh"].includes(e)?pn.define(LZ.shell):["yml","yaml"].includes(e)?pn.define(jZ.yaml):e==="go"?pn.define(WZ.go):[]}var DZ=[kZ(),QZ(),bZ(),yZ(),xZ(),$Z(),RZ(),CZ(),TZ(),ZZ(),VZ,$s.theme({"&":{height:"100%",fontSize:"12px",backgroundColor:"var(--dsw-alias-bg-layer-1, #1a1a1a)",color:"var(--dsw-alias-label-primary, #abb2bf)"},"&.cm-focused":{outline:"none",backgroundColor:"var(--dsw-alias-bg-layer-1, #1a1a1a)"},".cm-scroller":{fontFamily:"ui-monospace,Menlo,monospace",lineHeight:"1.6",overflow:"auto",backgroundColor:"transparent"},".cm-content":{caretColor:"var(--dsw-alias-label-primary, #fff)",backgroundColor:"transparent"},".cm-line":{backgroundColor:"transparent"},".cm-gutters":{backgroundColor:"transparent",border:"none",borderRight:"1px solid var(--dsw-alias-border-l1, #333)",color:"var(--dsw-alias-label-tertiary, #888)"},".cm-activeLine":{background:"var(--dsw-alias-interactive-bg-hover, rgba(255,255,255,.06))"},".cm-activeLineGutter":{backgroundColor:"transparent",color:"var(--dsw-alias-state-business-primary, #61afef)"},".cm-selectionBackground":{background:"var(--dsw-alias-interactive-bg-active, rgba(99,132,255,.24))"},".cm-cursor, .cm-dropCursor":{color:"var(--dsw-alias-label-primary, #fff)",borderLeftColor:"var(--dsw-alias-label-primary, #fff)"}}),SZ.of([...wZ,...PZ,...XZ,...AZ,vZ])];function YZ(i,e){let t=e&&typeof e.value=="string"?e.value:"",n=e&&e.language?e.language:"",r=!!(e&&e.readOnly),s=e&&typeof e.onChange=="function"?e.onChange:null,o=If.create({doc:t,extensions:[...DZ,tb.of(nb(n)),ib.of([$s.editable.of(!r),If.readOnly.of(r)]),$s.updateListener.of(a=>{a.docChanged&&s&&s(a.state.doc.toString())})]}),l=new $s({state:o,parent:i});return{destroy(){try{l.destroy()}catch{}},setReadOnly(a){try{l.dispatch({effects:ib.reconfigure([$s.editable.of(!a),If.readOnly.of(a)])})}catch{}},setLanguage(a){try{l.dispatch({effects:tb.reconfigure(nb(a))})}catch{}},setValue(a){let h=a==null?"":String(a);try{h!==l.state.doc.toString()&&l.dispatch({changes:{from:0,to:l.state.doc.length,insert:h}})}catch{}},focus(){try{l.focus()}catch{}}}}function BZ(i){let e;try{e=sb.parse(String(i??""))}catch{e="<pre>"+String(i??"")+"</pre>"}return String(e).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,"").replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi,"").replace(/\son\w+\s*=\s*("[^"]*"|'[^']*')/gi,"").replace(/javascript:/gi,"")}window.DshCodeMirror={create:YZ,renderMarkdown:BZ,merge:{state:zt(),view:jt(),commands:_m()}};})();
 
 // ---- original module starts ----
 window.__ModuleLoader__.load({
   id: "dsh-git-graph",
-  factory: (require) => {
+  factory: ((mergeCodeMirror) => (require) => {
     var module = { exports: {} };
     var exports = module.exports;
     Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
@@ -125,9 +125,62 @@ window.__ModuleLoader__.load({
 
     // ── styles (theme-variable driven, matching the app) ────────────────────
     const css = [
+      ".dshMergeDialog{width:min(96vw,1560px);height:min(88dvh,1000px);max-width:none;max-height:none;box-sizing:border-box;padding:0;border:1px solid var(--dsw-alias-border-l2);border-radius:14px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#20232a);overflow:hidden}",
+      ".dshMergeDialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto auto}",
+      ".dshMergeDialog::backdrop{background:#10182688}",
+      ".dshMergeHeader,.dshMergeFooter,.dshMergeToolbar{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1)}",
+      ".dshMergeHeader h2{margin:0;margin-inline-end:auto;font-size:16px}.dshMergeHeader span,.dshMergeToolbar span{font-size:12px;color:var(--dsw-alias-label-secondary)}",
+      ".dshMergeLayout{min-height:0;display:grid;grid-template-columns:minmax(180px,23%) minmax(0,1fr)}",
+      ".dshMergeFiles{overflow:auto;border-inline-end:1px solid var(--dsw-alias-border-l2);padding:8px}",
+      ".dshMergeFileHead{display:grid;grid-template-columns:minmax(0,1fr) 3.5em 3.5em;gap:4px;padding:6px 8px;font-size:12px;color:var(--dsw-alias-label-secondary)}",
+      ".dshMergeFiles summary{padding:8px;font-size:12px;overflow-wrap:anywhere;cursor:pointer}",
+      ".dshMergeFile{width:100%;display:grid;grid-template-columns:minmax(0,1fr) 3.5em 3.5em;gap:4px;align-items:start;padding:8px;border:0;border-radius:6px;background:transparent;color:inherit;text-align:left;cursor:pointer;font-size:12px}",
+      ".dshMergeFile[aria-current=true],.dshMergeFile:hover{background:var(--dsw-alias-bg-layer-2,#eaf0fa)}.dshMergeFilename{overflow-wrap:anywhere}",
+      ".dshMergeMain{min-height:0;min-width:0;display:flex;flex-direction:column}.dshMergeToolbar strong{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+      ".dshMergeScroll{min-height:0;overflow:auto;flex:1}.dshMergeCode{min-width:510px}",
+      ".dshMergeEditor{border:0;min-width:0;margin:0;padding:0}",
+      ".dshMergeCodeHead,.dshMergeCodeBody{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}",
+      ".dshMergeCodeBody{position:relative}",
+      ".dshMergeConnections{position:absolute;top:0;width:48px;height:100%;overflow:visible;pointer-events:none}",
+      ".dshMergeConnections[data-side=ours]{left:calc(100% / 3 - 48px)}.dshMergeConnections[data-side=theirs]{left:calc(200% / 3)}",
+      ".dshDiffConnection{fill:var(--dsh-git-modified-bg)}.dshDiffConnection[data-change=deleted]{fill:var(--dsh-git-deleted-bg)}",
+      ".dshDiffConnection[data-change=added]{fill:var(--dsh-git-inserted-bg)}.dshDiffConnection[data-change=conflict]{fill:var(--dsh-git-conflict-bg)}",
+      ".dshMergeDeletionBoundary{height:0;position:relative;pointer-events:none}.dshMergeDeletionBoundary::after{content:'';position:absolute;inset-inline:0;height:2px;background:var(--dsh-git-deleted-bg)}",
+      ".dshMergeColumn[data-side=ours]{grid-column:1;grid-row:1}.dshMergeColumn[data-side=theirs]{grid-column:3;grid-row:1;border-inline-end:0}",
+      ".dshMergeResult{grid-column:2;grid-row:1;min-width:0;border-inline-end:1px solid var(--dsw-alias-border-l2);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#3559c7) 5%,transparent)}",
+      ".dshMergeCodeHead{position:sticky;top:0;z-index:2;background:var(--dsw-alias-bg-layer-1,#f7f8fa);border-bottom:1px solid var(--dsw-alias-border-l2);font-size:12px}.dshMergeCodeHead strong{padding:8px 12px}",
+      ".dshMergeCell{min-width:0;border-inline-end:1px solid var(--dsw-alias-border-l2)}.dshMergeCell:last-child{border-inline-end:0}",
+      ".dshMergeSide{display:grid;grid-template-columns:minmax(0,1fr) 48px}.dshMergeSideRight{grid-template-columns:48px minmax(0,1fr)}.dshMergeSide>.dshMergeLines{align-self:start;scrollbar-width:none}",
+      ".dshMergeGutter{display:flex;align-items:flex-start;justify-content:center;border-inline-start:1px solid var(--dsw-alias-border-l2)}.dshMergeSideRight .dshMergeGutter{border-inline-start:0;border-inline-end:1px solid var(--dsw-alias-border-l2)}",
+      ".dshMergeGutter .dshMergeButton{position:relative;z-index:1;display:grid;place-items:center;width:23px;height:22px;padding:0;border:0;border-radius:4px;background:transparent;font-size:14px;line-height:1;color:var(--dsw-alias-label-primary,#20232a)}",
+      ".dshMergeGutter .dshMergeButton:hover{background:var(--dsw-alias-bg-layer-2,#eaf0fa)}",
+      ".dshMergeGutter .dshMergeButton:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#3559c7);outline-offset:-2px}",
+      ".dshMergeCurrent{outline:2px solid var(--dsw-alias-state-business-primary,#3559c7);outline-offset:-2px}",
+      ".dshMergeLines{overflow-x:auto}",
+      ".dshMergeLines .dshMergeLine{position:relative;inset:auto}",
+      ".dshMergeLines .dshGitCompareNumber{position:sticky;left:0;z-index:1}",
+      ".dshMergeResult .cm-editor,.dshMergeResult .cm-scroller{font:inherit;line-height:22px}",
+      ".dshMergeResult .cm-scroller{overflow-x:auto}",
+      ".dshMergeResult .cm-content{padding:0;tab-size:4;caret-color:var(--dsw-alias-label-primary)}",
+      ".dshMergeResult .cm-line{position:relative;padding:0 12px 0 8px}.dshMergeResult .cm-line [class^=tok-]{font-weight:inherit;font-style:inherit}",
+      ".dshMergeResult .cm-gutters{min-width:44px;box-sizing:border-box;border:0;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary)}",
+      ".dshMergeResult .cm-lineNumbers{width:44px}.dshMergeResult .cm-lineNumbers .cm-gutterElement{padding:0 7px 0 3px}",
+      ".dshMergeResult .cm-line[data-change]{background:var(--dsh-git-line-bg)}.dshMergeResult .cm-line[data-change=changed]{--dsh-git-line-bg:var(--dsh-git-modified-bg)}",
+      ".dshMergeResult .cm-line[data-change=added]{--dsh-git-line-bg:var(--dsh-git-inserted-bg)}.dshMergeResult .cm-line[data-change=conflict]{--dsh-git-line-bg:var(--dsh-git-conflict-bg)}",
+      ".dshMergeResult [data-change=deleted]{--dsh-git-line-bg:var(--dsh-git-deleted-bg);background:var(--dsh-git-line-bg)}",
+      ".dshMergeResult .cm-line[data-current]{box-shadow:inset 0 0 0 1px var(--dsw-alias-state-business-primary,#3478f6)}",
+      ".dshMergeResult .cm-line[data-deleted-before]::before,.dshMergeResult .cm-line[data-deleted-after]::after{content:'';position:absolute;inset-inline:0;height:2px;background:var(--dsh-git-line-bg,var(--dsh-git-deleted-bg));pointer-events:none}",
+      ".dshMergeResult .cm-line[data-deleted-before]::before{top:0}.dshMergeResult .cm-line[data-deleted-after]::after{bottom:0}",
+      ".dshMergeButton{border:1px solid var(--dsw-alias-border-l2,#bbc3ce);background:var(--dsw-alias-bg-base,#fff);color:inherit;border-radius:6px;padding:5px 9px;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}.dshMergeButton:disabled{opacity:.45;cursor:default}",
+      ".dshMergePrimary{background:var(--dsw-alias-state-business-primary,#3559c7);color:var(--dsw-alias-label-inverse,#fff);border-color:transparent}",
+      ".dshMergeOptions{display:flex;flex-wrap:wrap;align-items:flex-start;gap:15px;padding:16px}.dshMergeOption{flex:1 1 200px;display:grid;justify-items:start;gap:12px}.dshMergeOption img{width:100%;height:min(36vh,350px);object-fit:contain}",
+      ".dshMergeMessage{padding:10px 14px;overflow-wrap:anywhere}.dshMergeOptions .dshMergeMessage{margin:0;padding:0;width:100%}.dshMergeMode{display:flex;gap:8px;padding:8px}",
+      ".dshMergeFooter{justify-content:flex-end;border-bottom:0;border-top:1px solid var(--dsw-alias-border-l2)}",
+      "@media(max-width:700px){.dshMergeDialog{width:98vw;height:94dvh}.dshMergeLayout{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(46px,24%) minmax(0,1fr)}.dshMergeFiles{border-inline-end:0;border-bottom:1px solid var(--dsw-alias-border-l2)}.dshMergeToolbar{flex-wrap:wrap;gap:5px;padding-inline:7px}.dshMergeToolbar strong{flex-basis:100%}}",
       // full-screen overlay panel
       ".dshGitOverlay{position:fixed;inset:0;z-index:1200;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}",
-      ".dshGitTop{flex:none;display:flex;align-items:center;gap:8px;height:48px;padding:0 16px;border-bottom:1px solid var(--dsw-alias-border-l2)}",
+      ".dshGitTop{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:48px;padding:4px 16px;border-bottom:1px solid var(--dsw-alias-border-l2)}",
+      ".dshGitTopActions{display:inline-flex;flex:none;align-items:center;gap:6px}",
       ".dshGitTopWrap{position:relative}",
       ".dshGitBranchBtn{cursor:pointer;user-select:none;display:inline-flex;align-items:center;gap:5px}",
       ".dshGitBranchBtn:hover{border-color:var(--dsw-alias-state-business-primary)}",
@@ -143,8 +196,6 @@ window.__ModuleLoader__.load({
       // 配色（弱化三级色 + 正常字形），否则弹层每个分组开头出现一行「空白」。
       ".dshGitBranchSelect optgroup{color:var(--dsw-alias-label-tertiary);background-color:var(--dsw-alias-bg-base);font-style:normal;font-weight:600}",
       ".dshGitBranchMenu{display:none !important}",
-      ".dshGitCommitOps{display:flex;align-items:center;gap:6px;flex:none}",
-      ".dshGitForkInput{width:128px;height:28px;font-size:12px}",
       ".dshGitTopMenu{left:auto;right:10px;top:calc(100% - 1px);width:320px;min-width:0;max-width:340px}",
       ".dshGitTopTitle{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600;color:var(--dsw-alias-label-primary);min-width:0}",
       ".dshGitBranch{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--dsw-alias-state-success-primary);flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap}",
@@ -157,15 +208,46 @@ window.__ModuleLoader__.load({
       ".dshGitCol{display:flex;flex-direction:column;min-width:0;min-height:0;border-right:1px solid var(--dsw-alias-border-l2)}",
       ".dshGitHistoryBand{flex:0 0 auto;max-height:42%;min-height:96px;display:flex;flex-direction:column;border-bottom:1px solid var(--dsw-alias-border-l2);overflow:hidden}",
       ".dshGitLowerSplit{flex:1;min-height:0;display:flex;flex-direction:row;min-width:0}",
-      ".dshGitCommitBar{flex:none;display:flex;flex-direction:row;align-items:center;gap:8px;padding:8px 12px;border-top:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);min-width:0}",
+      ".dshGitBody[data-changes-collapsed] .dshGitHistoryBand{flex:1;max-height:none;min-height:0}",
+      ".dshGitLowerSplit[hidden]{display:none}",
+      ".dshGitChangesToolbar{display:flex;flex:none;justify-content:center}",
+      ".dshGitCol.dshGitFilesCol{flex:0 0 clamp(min(180px,44%),var(--dsh-git-files-width),max(44%,calc(100% - 246px)));border-right:none;box-sizing:border-box;container-type:size}",
+      ".dshGitWorktreeLists{flex:1;min-height:0;display:flex;flex-direction:column}",
+      ".dshGitWorktreeLists > .dshGitSection{flex:1;box-sizing:border-box;overflow:hidden;border-bottom:0}",
+      ".dshGitWorktreeLists > .dshGitStagedSection{flex:0 0 clamp(min(64px,48%),var(--dsh-git-staged-share),max(48%,calc(100% - 70px)))}",
+      ".dshGitSplitHandle{flex:0 0 6px;position:relative;touch-action:none;user-select:none}",
+      ".dshGitSplitHandle::before{content:'';position:absolute;background:var(--dsw-alias-border-l2)}",
+      ".dshGitSplitHandle:hover::before,.dshGitSplitHandle:focus-visible::before,.dshGitSplitHandle[data-dragging]::before{background:var(--dsw-alias-state-business-primary)}",
+      ".dshGitSplitHandleRows{cursor:ns-resize}",
+      ".dshGitSplitHandleRows::before{inset:2px 0 auto;height:1px}",
+      ".dshGitSplitHandleColumns{cursor:ew-resize}",
+      ".dshGitSplitHandleColumns::before{inset:0 auto 0 2px;width:1px}",
+      ".dshGitCommitBar{flex:none;display:flex;align-items:center;gap:8px;padding:8px 12px;border-top:1px solid var(--dsw-alias-border-l2);min-width:0}",
       ".dshGitCommitBar .dshGitInput{flex:1;min-width:0;font-size:12px}",
-      ".dshGitCommitBar .dshGitMsgInput{height:auto;min-height:30px;max-height:96px;resize:vertical;line-height:18px;padding:6px 8px;overflow-y:auto;box-sizing:border-box;font-family:inherit}",
+      ".dshGitCommitBar .dshGitMsgInput{height:auto;min-height:50px;max-height:clamp(50px,24vh,158px);max-height:clamp(50px,32cqh,158px);resize:vertical;line-height:18px;padding:6px 8px;overflow-y:auto;box-sizing:border-box;font-family:inherit}",
       ".dshGitIconBtn{width:30px;height:30px;flex:none;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);cursor:pointer;padding:0}",
       ".dshGitIconBtn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}",
       ".dshGitIconBtn:disabled{opacity:.4;cursor:not-allowed}",
       ".dshGitIconBtnPrimary{color:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary)}",
-      ".dshGitCommitMsg{display:flex;flex-direction:column;gap:2px;min-width:0;max-width:40%;max-height:80px;overflow:auto}",
-      ".dshGitCommitMsg .dshGitOut,.dshGitCommitMsg .dshGitErr{margin:0;font-size:11px;max-height:none}",
+      ".dshGitIconTip{position:relative;display:inline-flex;flex:none}",
+      ".dshGitIconTipDisabled{cursor:not-allowed}",
+      ".dshGitIconTip .dshGitIconBtn:disabled{pointer-events:none}",
+      ".dshGitIconTipText{position:absolute;inset-inline-end:0;bottom:calc(100% + 6px);z-index:1;width:max-content;max-width:240px;padding:4px 8px;border-radius:6px;background:var(--dsw-alias-tooltip-bg,#262626);color:var(--dsw-alias-tooltip-label,#fff);font-size:12px;line-height:18px;visibility:hidden;pointer-events:none}",
+      ".dshGitIconBtn:focus-visible + .dshGitIconTipText{visibility:visible}",
+      "@media (any-hover:hover){.dshGitIconTip:hover .dshGitIconTipText{visibility:visible}}",
+      ".dshGitMessageLog{flex:none;max-height:min(120px,25vh);overflow:auto;padding:6px 12px;border-top:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1)}",
+      ".dshGitMessageLog:empty{display:none}",
+      ".dshGitMessageLog .dshGitOut,.dshGitMessageLog .dshGitErr{margin:0;font-size:12px;max-height:none;overflow:visible;overflow-wrap:anywhere;word-break:normal}",
+      ".dshGitMessageLog > .dshGitOut + *,.dshGitMessageLog > .dshGitErr + *{margin-top:4px}",
+      ".dshGitMessagePanel{flex:none;min-height:0;display:flex;flex-direction:column;background:var(--dsw-alias-bg-layer-1)}",
+      ".dshGitMessagePanel:not([data-collapsed]){height:var(--dsh-git-message-height,auto);max-height:42%}",
+      ".dshGitMessagePanel[data-collapsed]{border-top:1px solid var(--dsw-alias-border-l2)}",
+      ".dshGitMessagePanel .dshGitMessageLog{flex:1 1 auto;min-height:0;max-height:var(--dsh-git-message-height,min(120px,25vh));border-top:0}",
+      ".dshGitMessagePanel .dshGitSplitHandle{flex-basis:8px}",
+      ".dshGitMessageToolbar{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding-inline:12px;color:var(--dsw-alias-label-secondary);font-size:12px}",
+      ".dshGitMessageNotice{color:var(--dsw-alias-state-error-primary)}",
+      ":is(.dshGitMessageToggle,.dshGitChangesToggle){display:grid;place-items:center;width:28px;height:24px;padding:0;border:0;border-radius:4px;background:transparent;color:inherit;cursor:pointer}",
+      ":is(.dshGitMessageToggle,.dshGitChangesToggle):is(:hover,:focus-visible){background:var(--dsw-alias-interactive-bg-hover)}",
       ".dshGitResizeHandle{flex:none;height:6px;cursor:ns-resize;position:relative}",
       ".dshGitResizeHandle::after{content:\"\";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:36px;height:3px;border-radius:2px;background:var(--dsw-alias-border-l2)}",
       ".dshGitResizeHandle:hover::after{background:var(--dsw-alias-state-business-primary)}",
@@ -218,54 +300,38 @@ window.__ModuleLoader__.load({
       ".dshGitErr{color:var(--dsw-alias-state-error-primary);font-size:12px;white-space:pre-wrap;word-break:break-all;max-height:120px;overflow:auto}",
       ".dshGitRow{display:flex;gap:8px;flex-wrap:wrap;align-items:center}",
       ".dshGitTextarea{width:100%;box-sizing:border-box;resize:vertical;min-height:64px;padding:8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-family:inherit;font-size:13px}",
-      ".dshGitCommitBar .dshGitTextarea{min-height:34px;max-height:90px}",
-      ".dshGitCommitBar .dshGitRow{gap:8px}",
-      ".dshGitCommitBar .dshGitOut{margin:0;max-height:80px}",
-      ".dshGitCommitBar .dshGitErr{margin:0;max-height:80px}",
       ".dshGitTextarea:focus{outline:none;border-color:var(--dsw-alias-state-business-primary)}",
       ".dshGitInput{box-sizing:border-box;width:100%;height:30px;padding:0 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-family:inherit;font-size:12px}",
       ".dshGitInput:focus{outline:none;border-color:var(--dsw-alias-state-business-primary)}",
-      ".dshGitDiff{overflow:auto;flex:1;min-height:0;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1);font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.6}",
-      ".dshGitDiffOuter{display:flex;flex-direction:column;flex:1;min-height:0}",
-      ".dshGitDiffLine{display:flex;align-items:flex-start;min-height:19px}",
-      ".dshGitLn{flex:none;width:44px;box-sizing:border-box;padding:0 10px 0 6px;text-align:right;color:var(--dsw-alias-label-tertiary);opacity:.75;user-select:none}",
-      ".dshGitContent{flex:1;min-width:0;white-space:pre-wrap;word-break:break-all;color:var(--dsw-alias-label-secondary)}",
-      ".dshGitDiffMeta .dshGitContent{color:var(--dsw-alias-label-tertiary)}",
-      // diff: per-file color blocks with line numbers
-      ".dshGitDiffFile{border-bottom:1px solid var(--dsw-alias-border-l1)}",
-      ".dshGitDiffFile:last-child{border-bottom:none}",
-      ".dshGitDiffFileHead{display:flex;align-items:center;gap:6px;padding:5px 8px;background:var(--dsw-alias-bg-layer-2);border-bottom:1px solid var(--dsw-alias-border-l1);position:sticky;top:0;z-index:1}",
-      ".dshGitDiffFileDot{flex:none;font-size:8px;color:var(--dsw-alias-state-business-primary)}",
-      ".dshGitDiffFileName{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,Menlo,monospace;font-size:12px;font-weight:600;color:var(--dsw-alias-label-primary)}",
-      ".dshGitDiffFileBadge{flex:none;font-size:10px;line-height:1;padding:2px 5px;border-radius:4px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-interactive-bg-hover)}",
-      ".dshGitDiffFileBadgeNew{color:color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 62%,var(--dsw-alias-label-primary,#111827));background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 14%,transparent)}",
-      ".dshGitDiffFileBadgeDel{color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#e5484d) 62%,var(--dsw-alias-label-primary,#111827));background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#e5484d) 14%,transparent)}",
-      ".dshGitDiffRow{display:flex;align-items:flex-start;min-height:19px}",
-      ".dshGitGutter{flex:none;width:34px;box-sizing:border-box;padding:0 8px 0 2px;text-align:right;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:19px;opacity:.8;user-select:none}",
-      ".dshGitDiffRowAdd{background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 14%,transparent)}",
-      ".dshGitDiffRowDel{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#e5484d) 14%,transparent)}",
-      ".dshGitDiffRowAdd .dshGitContent{color:color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 65%,var(--dsw-alias-label-primary,#111827))}",
-      ".dshGitDiffRowDel .dshGitContent{color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#e5484d) 65%,var(--dsw-alias-label-primary,#111827))}",
-      ".dshGitDiffRowHunk{background:var(--dsw-alias-bg-layer-2);border-top:1px solid var(--dsw-alias-border-l1);border-bottom:1px solid var(--dsw-alias-border-l1)}",
-      ".dshGitDiffRowHunk .dshGitContent{color:var(--dsw-alias-state-business-primary);font-weight:600;padding-left:8px}",
       ".dshGitDiffLoading{position:sticky;top:0;z-index:5;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;padding:4px 10px;border-bottom:1px solid var(--dsw-alias-border-l1);font-family:ui-monospace,Menlo,monospace}",
-      // Virtual-scroll diff: fixed-height rows, single-line content with
-      // ellipsis so long lines and 30k-row diffs scroll smoothly.
-      // Virtual-scroll diff: fixed-height rows pinned to the container width.
-      // Virtual-scroll diff: the row width is driven by its content
-      // (max-content) so long lines stay readable and the add/delete color
-      // block stretches across the FULL row width; the container scrolls
-      // horizontally when a line is wider than the pane. `flex:none` on the
-      // content keeps the width computation exact (flex:1 inside a
-      // max-content flex row would compress the text and clip line numbers).
-      ".dshGitDiffVirtual .dshGitDiffRow{align-items:stretch;width:100%}",
-      ".dshGitDiffVirtual .dshGitContent{flex:none;white-space:pre;overflow:visible;line-height:19px}",
-      ".dshGitDiffVirtual .dshGitGutter{line-height:19px}",
-      ".dshGitDiffVirtual .dshGitDiffRowHunk .dshGitContent{line-height:19px}",
-      ".dshGitDiffVFile{background:var(--dsw-alias-bg-layer-2);border-bottom:1px solid var(--dsw-alias-border-l1);align-items:center;gap:6px;padding:0 8px;flex:none}",
-      ".dshGitDiffVFile .dshGitDiffFileDot{line-height:19px}",
-      ".dshGitDiffVFile .dshGitDiffFileName{color:var(--dsw-alias-label-primary);font-weight:600;line-height:19px}",
-      ".dshGitDiffVFile .dshGitDiffFileBadge{line-height:14px}",
+      ".dshGitCompare{display:flex;flex:1;min-height:0;min-width:0;flex-direction:column;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;overflow:hidden;background:var(--dsw-alias-bg-layer-1)}",
+      ".dshGitCompareToolbar{display:flex;align-items:center;gap:6px;padding:4px 8px;min-height:34px;flex:none}",
+      ".dshGitComparePath{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:12px ui-monospace,Menlo,monospace;color:var(--dsw-alias-label-primary)}",
+      ".dshGitCompareLabels,.dshGitCompareBody{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}",
+      ".dshGitCompareLabels{column-gap:32px;flex:none;background:var(--dsw-alias-bg-layer-2);border-block:1px solid var(--dsw-alias-border-l1);font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary)}",
+      ".dshGitCompareLabels>span{padding:5px 8px}",
+      ".dshGitCompareBody{flex:1;min-height:0;grid-template-columns:minmax(0,1fr) 32px minmax(0,1fr)}",
+      ".dshGitCompareConnections{width:100%;pointer-events:none;background:var(--dsw-alias-bg-layer-1)}",
+      ".dshGitCompareConnections [data-current]{stroke:var(--dsw-alias-state-business-primary,#3478f6);stroke-width:1}",
+      ".dshGitComparePane{min-width:0;min-height:0;overflow:scroll;overscroll-behavior:contain;outline-offset:-2px}",
+      ".dshGitCompareRows{position:relative;font:12px/22px ui-monospace,Menlo,monospace;tab-size:4}",
+      ".dshGitCompareLine,.dshGitCompareGap{position:absolute;inset-inline-start:0;min-width:100%;width:max-content;height:22px;display:flex;align-items:stretch;white-space:pre}",
+      ".dshGitCompareNumber{flex:none;box-sizing:border-box;width:44px;padding:0 7px 0 3px;text-align:right;user-select:none;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-2)}",
+      ".dshGitCompareCode{padding:0 12px 0 8px;color:var(--dsw-alias-label-primary)}",
+      ".dshGitCompare,.dshMergeCode{--dsh-git-modified-bg:#e6eef9;--dsh-git-deleted-bg:#ededee;--dsh-git-inserted-bg:#dcefdc;--dsh-git-conflict-bg:#f9e2e4}",
+      "body[data-ds-dark-theme] :is(.dshGitCompare,.dshMergeCode){--dsh-git-modified-bg:#2b3a4a;--dsh-git-deleted-bg:#303030;--dsh-git-inserted-bg:#2a4a2a;--dsh-git-conflict-bg:#4a2a2a}",
+      ".dshGitCompareLine[data-change=added]{--dsh-git-line-bg:var(--dsh-git-inserted-bg)}",
+      ".dshGitCompareLine[data-change=deleted]{--dsh-git-line-bg:var(--dsh-git-deleted-bg)}",
+      ".dshGitCompareLine[data-change=changed]{--dsh-git-line-bg:var(--dsh-git-modified-bg)}",
+      ".dshMergeConflict .dshMergeLine[data-change]{--dsh-git-line-bg:var(--dsh-git-conflict-bg)}",
+      ".dshGitCompareLine{background:var(--dsh-git-line-bg,transparent)}.dshGitCompareLine .dshGitCompareNumber{background:var(--dsh-git-line-bg,var(--dsw-alias-bg-layer-2))}",
+      ".dshGitCompareLine[data-current]{box-shadow:inset 0 0 0 1px var(--dsw-alias-state-business-primary,#3478f6)}",
+      ".dshGitCompareInline{background:color-mix(in srgb,var(--dsh-git-line-bg,var(--dsh-git-modified-bg)) 78%,var(--dsw-alias-label-primary,#20232a));border-radius:2px}",
+      ".dshMergeCode{--dsh-git-conflict-inline-bg:#efb4ba}",
+      "body[data-ds-dark-theme] .dshMergeCode{--dsh-git-conflict-inline-bg:#813e46}",
+      ".dshMergeConflict .dshGitCompareInline,.dshMergeResult .cm-line[data-change=conflict] .dshGitCompareInline{background:var(--dsh-git-conflict-inline-bg)}",
+      ".dshGitCompareGap{justify-content:center;background:var(--dsw-alias-bg-layer-2);border-block:1px solid var(--dsw-alias-border-l1);box-sizing:border-box}",
+      ".dshGitCompareGap button{border:0;background:transparent;color:var(--dsw-alias-state-business-primary);font:inherit;cursor:pointer;padding:0 6px}",
       // branch manager
       ".dshGitBranchItem{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;padding:6px 8px;border:none;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary);font-family:ui-monospace,Menlo,monospace;font-size:12px;cursor:pointer;text-align:left}",
       ".dshGitBranchItem:hover{background:var(--dsw-alias-interactive-bg-hover)}",
@@ -284,6 +350,9 @@ window.__ModuleLoader__.load({
       ".dshGitMenu{position:absolute;right:0;top:calc(100% + 4px);z-index:50;min-width:140px;padding:6px;display:flex;flex-direction:column;gap:2px;background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.18)}",
       ".dshGitMenuItem{display:flex;align-items:center;width:100%;box-sizing:border-box;text-align:left;padding:8px 12px;border:none;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer;font-size:13px;line-height:1.5;font-family:inherit;white-space:nowrap}",
       ".dshGitMenuItem:hover{background:var(--dsw-alias-interactive-bg-hover)}",
+      ".dshGitCommitMenu{position:fixed;right:auto;width:220px;box-sizing:border-box;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);overflow-y:auto}",
+      ".dshGitCommitMenu .dshGitMenuItem:disabled{opacity:.45;cursor:default;background:transparent}",
+      ".dshGitCommitMenu select{width:100%;max-width:100%}",
       ".dshGitMenuItemDanger{color:var(--dsw-alias-state-error-primary)}",
       ".dshGitMenuItemDanger:hover{color:var(--dsw-alias-state-error-primary);background:var(--dsw-alias-interactive-bg-hover)}",
       ".dshGitBranchBox{margin-top:6px;padding:4px;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-2);max-height:240px;overflow:auto}",
@@ -333,23 +402,22 @@ window.__ModuleLoader__.load({
       ".dshGitTopTitle{font-size:15px}",
       ".dshGitBranchMenu{position:fixed;top:50%;transform:translateY(-50%);left:12px;right:12px;width:auto;max-height:64vh;overflow:auto}",
       ".dshGitBody{gap:6px}",
-      ".dshGitHistoryBand{height:178px !important}",
+      ".dshGitBody:not([data-changes-collapsed]) .dshGitHistoryBand{height:178px !important}",
       ".dshGitResizeHandle{display:none}",
       ".dshGitLowerSplit{flex-direction:column;overflow-y:auto}",
       ".dshGitLowerSplit > .dshGitCol{width:100% !important;flex:0 0 auto !important;max-height:44vh;border-right:none;border-bottom:1px solid var(--dsw-alias-border-l2)}",
       ".dshGitLowerSplit > .dshGitCol > .dshGitSection{min-height:0}",
-      ".dshGitDiff{overflow-x:auto}",
-      ".dshGitDiffLine{font-size:11px}",
-      ".dshGitLn{width:32px}",
+      ".dshGitLowerSplit > .dshGitFilesCol{height:44vh}",
+      ".dshGitSplitHandleColumns{display:none}",
       ".dshGitIconBtn{width:36px;height:36px}",
       ".dshGitInput{width:120px}",
       ".dshGitSection{padding:8px 10px}",
-      ".dshGitCommitBar{flex-wrap:wrap;padding-bottom:calc(8px + env(safe-area-inset-bottom, 0px))}",
-      ".dshGitCommitBar .dshGitMsgInput{flex:1 1 100%;width:100%;min-height:40px}",
-      ".dshGitCommitBar .dshGitIconBtn{flex:none}",
-      ".dshGitCommitBar .dshGitCommitMsg{flex:1 1 100%;max-width:none;max-height:72px}",
-      ".dshGitCommitBar .dshGitOut,.dshGitCommitBar .dshGitErr{max-height:60px;font-size:11px}",
-      ".dshGitCommitBar{gap:6px}",
+      ".dshGitCommitBar{gap:6px;padding-inline:10px}",
+      ".dshGitMessageLog{padding-bottom:calc(6px + env(safe-area-inset-bottom, 0px))}",
+      ".dshGitMessagePanel .dshGitSplitHandle{flex-basis:14px}",
+      ".dshGitMessagePanel[data-collapsed]{padding-bottom:env(safe-area-inset-bottom, 0px)}",
+      ":is(.dshGitMessageToggle,.dshGitChangesToggle){width:36px;height:32px}",
+      ".dshGitIconTipText{max-width:min(240px,calc(100vw - 40px))}",
       "}",
       ".dshGitView{width:100%;flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column}",
       // While the Git view is the active conversation view, hide the composer
@@ -400,14 +468,14 @@ window.__ModuleLoader__.load({
       ".dshFsCmpane .tok-f{color:var(--dsw-alias-state-info-primary,var(--dsw-alias-state-business-primary))}",
       ".dshFsPre{flex:1;min-height:0;margin:0;padding:12px;overflow:auto;font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.6;white-space:pre;tab-size:2;color:var(--dsw-alias-label-primary)}",
       ".dshFsStatus{flex:none;padding:4px 12px;border-top:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-tertiary);font-size:11px;background:var(--dsw-alias-bg-layer-2)}",
-      ".dshFsPre .tok-k{color:var(--dsw-alias-state-business-primary);font-weight:500}",
-      ".dshFsPre .tok-k2{color:var(--dsw-alias-state-info-primary,var(--dsw-alias-state-business-primary))}",
-      ".dshFsPre .tok-t{color:var(--dsw-alias-state-info-primary,var(--dsw-alias-state-business-primary))}",
-      ".dshFsPre .tok-s{color:var(--dsw-alias-state-success-primary)}",
-      ".dshFsPre .tok-n{color:var(--dsw-alias-state-warn-primary)}",
-      ".dshFsPre .tok-c{color:var(--dsw-alias-label-tertiary);font-style:italic}",
-      ".dshFsPre .tok-f{color:var(--dsw-alias-state-info-primary,var(--dsw-alias-state-business-primary))}",
-      ".dshFsPre .tok-p{color:var(--dsw-alias-label-primary)}",
+      ":is(.dshFsPre,.dshGitCompareCode,.dshGitBlameCode,.dshMergeResult) .tok-k{color:var(--dsw-alias-state-business-primary);font-weight:500}",
+      ":is(.dshFsPre,.dshGitCompareCode,.dshGitBlameCode,.dshMergeResult) .tok-k2{color:var(--dsw-alias-state-info-primary,var(--dsw-alias-state-business-primary))}",
+      ":is(.dshFsPre,.dshGitCompareCode,.dshGitBlameCode,.dshMergeResult) .tok-t{color:var(--dsw-alias-state-info-primary,var(--dsw-alias-state-business-primary))}",
+      ":is(.dshFsPre,.dshGitCompareCode,.dshGitBlameCode,.dshMergeResult) .tok-s{color:var(--dsw-alias-state-success-primary)}",
+      ":is(.dshFsPre,.dshGitCompareCode,.dshGitBlameCode,.dshMergeResult) .tok-n{color:var(--dsw-alias-state-warn-primary)}",
+      ":is(.dshFsPre,.dshGitCompareCode,.dshGitBlameCode,.dshMergeResult) .tok-c{color:var(--dsw-alias-label-tertiary);font-style:italic}",
+      ":is(.dshFsPre,.dshGitCompareCode,.dshGitBlameCode,.dshMergeResult) .tok-f{color:var(--dsw-alias-state-info-primary,var(--dsw-alias-state-business-primary))}",
+      ":is(.dshFsPre,.dshGitCompareCode,.dshGitBlameCode,.dshMergeResult) .tok-p{color:var(--dsw-alias-label-primary)}",
       ".dshFsMd{flex:1;min-height:0;overflow:auto;padding:20px 24px;font-size:13px;line-height:1.7;color:var(--dsw-alias-label-primary)}",
       ".dshFsMd h1,.dshFsMd h2,.dshFsMd h3,.dshFsMd h4,.dshFsMd h5,.dshFsMd h6{margin:1.2em 0 .5em;font-weight:600;line-height:1.3;color:var(--dsw-alias-label-primary)}",
       ".dshFsMd h1{font-size:1.6em;border-bottom:1px solid var(--dsw-alias-border-l1);padding-bottom:.2em}",
@@ -443,15 +511,29 @@ window.__ModuleLoader__.load({
     }
 
     // ── API ─────────────────────────────────────────────────────────────────
-    async function gitCall(op, payload) {
+    const GIT_GRAPH_ENDPOINT = "/dsh-git-graph/git";
+    async function gitCall(op, payload, endpoint = "/git") {
+      let responseBody;
       try {
-        const res = await fetch("/git", {
+        const res = await fetch(endpoint, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(Object.assign({ op }, payload || {})),
         });
-        return await res.json();
+        responseBody = await res.text();
+        const result = JSON.parse(responseBody);
+        if (!res.ok || !result.ok) {
+          const message = result.error?.message || "Git 请求失败";
+          console.error("[dsh-git-graph] Git 请求失败", { endpoint, op, payload, status: res.status, result }, new Error(message));
+          // 只有明确拒绝该操作时才重试，避免重复执行结果不明的写操作。
+          if (endpoint === "/git" && res.status === 400 && result.error?.code === "bad-op") {
+            return gitCall(op, payload, GIT_GRAPH_ENDPOINT);
+          }
+          if (result.ok) return { ok: false, error: { code: "http-error", message } };
+        }
+        return result;
       } catch (error) {
+        console.error("[dsh-git-graph] Git 请求异常", { endpoint, op, payload, responseBody }, error);
         return { ok: false, error: { code: "network", message: String(error?.message ?? error) } };
       }
     }
@@ -470,188 +552,1096 @@ window.__ModuleLoader__.load({
       }
     }
 
-    // ── diff / file viewer ──────────────────────────────────────────────────
-    // Parse a unified-diff blob into per-file groups so the diff renders
-    // grouped by file, with hunk-aware line numbers and color blocks.
-    function parseDiffText(text) {
-      const files = [];
-      let cur = null;
-      for (const line of text.split("\n")) {
-        if (line.startsWith("diff --git")) {
-          if (cur) files.push(cur);
-          const m = line.match(/^diff --git a\/(.*?) b\/(.*)$/);
-          cur = { oldName: m ? m[1] : line.slice("diff --git ".length), newName: m ? m[2] : "", meta: [], hunks: [] };
-          continue;
+    // 复用 dsh-better-sidebar 的语法扫描、Git 补丁解析和行内差异。
+    // 源码版本 3116c5f34f2a6d439efc7deca474c8474c7b0f9a，MIT 许可见 better-sidebar.NOTICE。
+    const BetterSidebarCompare = (() => {
+      var __defProp = Object.defineProperty;
+      var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+      var __getOwnPropNames = Object.getOwnPropertyNames;
+      var __hasOwnProp = Object.prototype.hasOwnProperty;
+      var __export = (target, all) => {
+        for (var name in all)
+          __defProp(target, name, { get: all[name], enumerable: true });
+      };
+      var __copyProps = (to, from, except, desc) => {
+        if (from && typeof from === "object" || typeof from === "function") {
+          for (let key of __getOwnPropNames(from))
+            if (!__hasOwnProp.call(to, key) && key !== except)
+              __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
         }
-        if (!cur) continue; // preamble before the first diff (commit header / stat)
-        if (line.startsWith("@@")) {
-          const m = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/);
-          const h = m
-            ? { ok: true, oldStart: Number(m[1]), oldCount: Number(m[2] ?? 1), newStart: Number(m[3]), newCount: Number(m[4] ?? 1), old: Number(m[1]), new: Number(m[3]), lines: [] }
-            : { ok: false, oldStart: 0, oldCount: 0, newStart: 0, newCount: 0, old: 0, new: 0, lines: [] };
-          cur.hunks.push(h);
-          h.lines.push({ t: "hunk", oldLn: null, newLn: null, content: m ? (m[5] || "").replace(/^\s/, "") : line });
-          continue;
-        }
-        if (cur.hunks.length === 0) {
-          if (line !== "") cur.meta.push(line);
-          continue;
-        }
-        if (line === "") continue; // trailing blank line, not part of a hunk
-        const h = cur.hunks[cur.hunks.length - 1];
-        if (line.startsWith("+") && !line.startsWith("+++")) {
-          h.lines.push({ t: "add", oldLn: null, newLn: h.new, content: line });
-          h.new += 1;
-        } else if (line.startsWith("-") && !line.startsWith("---")) {
-          h.lines.push({ t: "del", oldLn: h.old, newLn: null, content: line });
-          h.old += 1;
-        } else {
-          h.lines.push({ t: "ctx", oldLn: h.old, newLn: h.new, content: line.slice(1) });
-          h.old += 1;
-          h.new += 1;
-        }
-      }
-      if (cur) files.push(cur);
-      return files;
-    }
+        return to;
+      };
+      var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-    const DIFF_ROW_H = 19;
-    const DIFF_OVERSCAN = 24;
+      // ../../../../private/tmp/dsh-git-sidebar-entry.sKQM5B.ts
+      var dsh_git_sidebar_entry_sKQM5B_exports = {};
+      __export(dsh_git_sidebar_entry_sKQM5B_exports, {
+        diffInline: () => diffInline,
+        langOfPath: () => langOfPath,
+        parseUnifiedDiff: () => parseUnifiedDiff,
+        scanLine: () => scanLine
+      });
 
-    function DiffView({ text }) {
-      if (!text) return jsx("div", { className: "dshGitEmpty", children: "无差异" });
-      const files = react.useMemo(() => parseDiffText(text), [text]);
-      if (files.length === 0) return jsx("div", { className: "dshGitEmpty", children: "无差异" });
-      // Flatten into fixed-height render units (file header / hunk header /
-      // diff line). A virtual window then renders ONLY the visible rows, so a
-      // 100-file / 30k-line diff scrolls smoothly instead of mounting every
-      // row (SourceTree-style: one file's diff at a time, virtualized rows).
-      const units = react.useMemo(() => {
-        const out = [];
-        // Track the widest row (in display columns; wide CJK chars count as 2)
-        // so every row box stretches to the SAME width as the longest line —
-        // the whole diff reads as one uniform code block with scrolling.
-        let maxW = 0;
-        const note = (s) => {
-          let w = 0;
-          for (const ch of s) w += /[\u4e00-\u9fff\uff00-\uffef\u3000-\u303f]/.test(ch) ? 2 : 1;
-          if (w > maxW) maxW = w;
+      // dsh-better-sidebar/src/client/diff/highlight.ts
+      var LETTER = /[A-Za-z_$]/u;
+      var WORD = /[\w$]/u;
+      var WHITESPACE = /^\s/u;
+      var ANYWORD = { wordStart: LETTER, wordBody: WORD };
+      var kw = (words) => new Set(words.split(/\s+/));
+      function C_FAMILY(words) {
+        return {
+          lineComments: ["//"],
+          blockComment: ["/*", "*/"],
+          strings: ['"', "'", "`"],
+          keywords: kw(words),
+          constants: kw("true false null NULL nullptr TRUE FALSE"),
+          macro: true,
+          ...ANYWORD
         };
-        for (const f of files) {
-          const binary = f.meta.some((l) => l.startsWith("Binary files"));
-          const renamed = f.oldName !== f.newName && f.oldName !== "/dev/null" && f.newName !== "/dev/null";
-          out.push({ kind: "file", f, binary, renamed });
-          note(f.newName || f.oldName);
-          if (!binary && f.hunks.length > 0) {
-            for (const h of f.hunks) {
-              out.push({ kind: "hunk", h });
-              note(h.ok && h.lines[0].content ? h.lines[0].content : "");
-              for (const l of h.lines.slice(1)) { out.push({ kind: "line", l }); note(l.content); }
+      }
+      function HASH_FAMILY(words, constants = "") {
+        return {
+          lineComments: ["#"],
+          strings: ['"', "'"],
+          keywords: kw(words),
+          constants: kw(constants.length > 0 ? constants : "True False None true false null"),
+          macro: false,
+          ...ANYWORD
+        };
+      }
+      var CONFIG_LANG = {
+        lineComments: ["#"],
+        strings: ['"', "'"],
+        keywords: /* @__PURE__ */ new Set(),
+        constants: /* @__PURE__ */ new Set(),
+        macro: false,
+        wordStart: LETTER,
+        wordBody: WORD
+      };
+      var SQL_LANG = {
+        lineComments: ["--", "#"],
+        strings: ["'"],
+        keywords: kw(`select from where insert into values update set delete create table drop alter add column
+        primary key foreign references index view join inner left right outer on as order by group having
+        limit offset distinct union all and or not in exists between like is null asc desc count sum avg
+        min max case when then else end begin commit rollback transaction default constraint unique`),
+        constants: kw("true false null"),
+        macro: false,
+        ...ANYWORD
+      };
+      var CMD_LANG = {
+        lineComments: ["::"],
+        strings: ['"'],
+        keywords: kw(`rem if else for in do goto call exit echo set setlocal endlocal shift
+        exist defined errorlevel not equ neq lss leq gtr geq nul con defined enabledelayedexpansion`),
+        constants: /* @__PURE__ */ new Set(),
+        macro: false,
+        wordStart: LETTER,
+        wordBody: WORD
+      };
+      var PS_LANG = {
+        lineComments: ["#"],
+        blockComment: ["<#", "#>"],
+        strings: ['"', "'"],
+        keywords: kw(`function param begin process end if elseif else foreach for while do until switch
+        try catch finally throw return break continue filter in workflow class enum interface
+        dynamicparam data checkpoint systemlanguage default expand`),
+        constants: kw("true false null"),
+        macro: false,
+        ...ANYWORD
+      };
+      var MD_LANG = {
+        lineComments: [],
+        strings: [],
+        keywords: /* @__PURE__ */ new Set(),
+        constants: /* @__PURE__ */ new Set(),
+        macro: false,
+        wordStart: LETTER,
+        wordBody: WORD
+      };
+      var JS_WORDS = `async await break case catch class const continue debugger default delete do else
+      export extends false finally for from function get if implements import in instanceof interface
+      let new null of return set static super switch this throw true try typeof undefined var void
+      while with yield`;
+      var TS_WORDS = `abstract any as asserts async await boolean break case catch class const constructor
+      continue debugger declare default delete do else enum export extends false finally for from
+      function get if implements import in infer instanceof interface is keyof let module namespace
+      never new null number object of override private protected public readonly return satisfies set
+      static string super switch symbol this throw true try type typeof undefined union unknown var
+      void while with yield`;
+      var CSS_LANG = {
+        lineComments: [],
+        blockComment: ["/*", "*/"],
+        strings: ['"', "'"],
+        keywords: kw(`media import charset keyframes font-face supports page namespace layer scope container
+        property value at-rule when and not only from to important
+        background background-color background-image background-position background-size
+        border border-radius border-color border-width border-style bottom box-shadow box-sizing
+        color content cursor clip clip-path clear display direction
+        flex flex-direction flex-wrap flex-flow flex-grow flex-shrink flex-basis
+        font font-family font-size font-style font-weight float fill
+        grid grid-area grid-template grid-template-columns grid-template-rows grid-gap gap
+        height left letter-spacing line-height list-style margin margin-top margin-right
+        margin-bottom margin-left max-height max-width min-height min-width opacity order
+        outline overflow padding padding-top padding-right padding-bottom padding-left
+        position pointer-events right rotate scale translate transform transform-origin
+        text-align text-decoration text-transform top transition transition-property
+        user-select vertical-align visibility white-space width word-break word-spacing z-index
+        align-items align-content align-self justify-content justify-items justify-self
+        aspect-ratio inset object-fit object-position resize scroll-behavior filter backdrop-filter
+        animation animation-name animation-duration animation-timing-function animation-delay
+        will-change
+        html body p a div span li ul ol table tr td th form input button label select textarea img
+        section header footer main nav article aside h1 h2 h3 h4 h5 h6 i b em strong small pre code
+        inherit initial unset auto none fixed absolute relative sticky static flex block inline
+        inline-block inline-flex grid hidden visible bold normal root var calc env`),
+        constants: /* @__PURE__ */ new Set(),
+        macro: false,
+        wordStart: /[A-Za-z-]/u,
+        wordBody: /[A-Za-z0-9-]/u
+      };
+      var MARKUP_LANG = {
+        lineComments: [],
+        blockComment: ["<!--", "-->"],
+        strings: ['"', "'"],
+        keywords: kw(`html head body title meta link script style template slot
+        div span p a img ul ol li table thead tbody tr th td form input button label select
+        option textarea header footer main nav section article aside figure figcaption
+        h1 h2 h3 h4 h5 h6 strong em b i u s small br hr pre code blockquote
+        svg path circle rect line polyline polygon g defs use text symbol
+        xml doctype class id href src type value name content charset async defer
+        vue component props setup script-style export import v-if v-for v-bind v-on`),
+        constants: /* @__PURE__ */ new Set(),
+        macro: false,
+        wordStart: LETTER,
+        wordBody: WORD
+      };
+      var LANGS = {
+        ts: C_FAMILY(TS_WORDS),
+        tsx: C_FAMILY(TS_WORDS),
+        js: C_FAMILY(JS_WORDS),
+        jsx: C_FAMILY(JS_WORDS),
+        json: CONFIG_LANG,
+        py: HASH_FAMILY(`and as assert async await break class continue def del elif else except finally
+        for from global if import in is lambda nonlocal not or pass raise return try while with yield
+        match case`, "True False None self cls NotImplemented __name__ __main__"),
+        go: C_FAMILY(`break case chan const continue default defer else fallthrough for func go goto if
+        import interface map package range return select struct switch type var nil iota make new len
+        cap append copy close delete panic print println recover`),
+        rs: C_FAMILY(`as async await break const continue crate dyn else enum extern false fn for if impl
+        in let loop match mod move mut pub ref return self Self static struct super trait true type
+        unsafe use where while`),
+        java: C_FAMILY(`abstract assert boolean break byte case catch char class const continue default do
+        double else enum extends final finally float for goto if implements import instanceof int
+        interface long native new package private protected public return short static strictfp super
+        switch synchronized this throw throws transient try void volatile while var record sealed
+        permits yield`),
+        c: C_FAMILY(`auto break case char const continue default do double else enum extern float for
+        goto if inline int long register restrict return short signed sizeof static struct switch
+        typedef union unsigned void volatile while _Bool _Complex _Atomic`),
+        cpp: C_FAMILY(`alignas alignof and auto break case catch char class co_await co_return co_yield
+        concept const consteval constexpr constinit const_cast continue decltype default delete
+        do double dynamic_cast else enum explicit export extern false final float for friend goto if
+        inline int long mutable namespace new noexcept not nullptr operator or override private
+        protected public register reinterpret_cast requires return short signed sizeof static
+        static_assert static_cast struct switch template this thread_local throw true try typedef
+        typeid typename union unsigned using virtual void volatile wchar_t while`),
+        cs: C_FAMILY(`abstract as async await base bool break byte case catch char checked class const
+        continue decimal default delegate do double dynamic else enum event explicit extern false
+        finally fixed float for foreach get goto if implicit in init int interface internal is lock
+        long namespace new null not null forgiving object operator out override params partial
+        private protected public readonly record ref return sbyte sealed set short sizeof stackalloc
+        static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort
+        using var virtual void volatile when where while with yield`),
+        kt: C_FAMILY(`as break by catch class companion const constructor continue crossinline data do
+        dynamic else enum external false final finally for fun get if import in infix init inline
+        interface internal is lateinit lazy null object open operator out override package private
+        protected public reified return sealed set super suspend tailrec this throw true try typealias
+        val var vararg when where while`),
+        swift: C_FAMILY(`actor as associatedtype async await break case catch class continue
+        convenience default defer deinit didSet do dynamic else enum extension fallthrough false
+        final for func get guard if import in indirect infix init inout internal is lazy let nil
+        nonmutating open operator optional override postfix precedencegroup prefix private protocol
+        public repeat required rethrows return self set some static struct subscript super switch
+        throw throws true try typealias unowned var weak where while willSet`),
+        php: C_FAMILY(`abstract and array as break callable case catch class clone const continue declare
+        default do echo else elseif empty enddeclare endfor endforeach endif endswitch endwhile enum
+        extends final finally fn for foreach function global goto if implements include
+        include_once instanceof insteadof interface isset list match namespace new or print private
+        protected public readonly require require_once return static switch throw trait try unset use
+        var while xor yield true false null int string bool float void mixed never self parent`),
+        sh: HASH_FAMILY(`if then else elif fi for while until do done case esac function in select time
+        coproc return break continue local export readonly declare typeset unset shift eval exec trap
+        exit source alias set`, "true false"),
+        bash: HASH_FAMILY(`if then else elif fi for while until do done case esac function in select time
+        coproc return break continue local export readonly declare typeset unset shift eval exec trap
+        exit source alias set`, "true false"),
+        zsh: HASH_FAMILY(`if then else elif fi for while until do done case esac function in select time
+        coproc return break continue local export readonly declare typeset unset shift eval exec trap
+        exit source alias set`, "true false"),
+        yaml: CONFIG_LANG,
+        yml: CONFIG_LANG,
+        toml: CONFIG_LANG,
+        ini: CONFIG_LANG,
+        sql: SQL_LANG,
+        cmd: CMD_LANG,
+        bat: CMD_LANG,
+        ps1: PS_LANG,
+        psm1: PS_LANG,
+        psd1: PS_LANG,
+        md: MD_LANG,
+        markdown: MD_LANG,
+        mdx: MD_LANG,
+        mjs: C_FAMILY(JS_WORDS),
+        cjs: C_FAMILY(JS_WORDS),
+        mts: C_FAMILY(TS_WORDS),
+        cts: C_FAMILY(TS_WORDS),
+        jsonc: CONFIG_LANG,
+        json5: CONFIG_LANG,
+        // Newline-delimited JSON diffs with the JSON config highlighter: the diff
+        // renderer works line by line already, so the JSONL editor's own per-line
+        // tokenizer would add nothing here.
+        jsonl: CONFIG_LANG,
+        ndjson: CONFIG_LANG,
+        html: MARKUP_LANG,
+        htm: MARKUP_LANG,
+        xml: MARKUP_LANG,
+        svg: MARKUP_LANG,
+        vue: MARKUP_LANG,
+        css: CSS_LANG,
+        scss: CSS_LANG,
+        less: CSS_LANG,
+        graphql: HASH_FAMILY("query mutation fragment on directive enum input interface scalar schema type implements"),
+        gql: HASH_FAMILY("query mutation fragment on directive enum input interface scalar schema type implements"),
+        lua: HASH_FAMILY(`and break do else elseif end false for function goto if in local nil not or
+        repeat return then true until while`)
+      };
+      function langOfPath(path) {
+        const base = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+        const dot = base.lastIndexOf(".");
+        if (dot <= 0)
+          return void 0;
+        const ext = base.slice(dot + 1).toLowerCase();
+        return Object.hasOwn(LANGS, ext) ? ext : void 0;
+      }
+      function scanLine(line, lang, inBlock = false) {
+        if (line.length === 0)
+          return { tokens: [], inBlock };
+        const cfg = lang !== void 0 ? LANGS[lang] : void 0;
+        if (cfg === void 0 || cfg.lineComments.length === 0 && cfg.keywords.size === 0) {
+          return {
+            tokens: [
+              { text: line, type: "plain" }
+            ],
+            inBlock: false
+          };
+        }
+        let inComment = inBlock && cfg.blockComment !== void 0;
+        const tokens = [];
+        const push = (text, type) => {
+          if (text.length === 0)
+            return;
+          const last = tokens[tokens.length - 1];
+          if (last !== void 0 && last.type === type)
+            tokens[tokens.length - 1] = { text: last.text + text, type };
+          else tokens.push({ text, type });
+        };
+        let i = 0;
+        const atLineComment = () => {
+          for (const lead of cfg.lineComments) {
+            if (line.startsWith(lead, i))
+              return lead;
+          }
+          return void 0;
+        };
+        const atBlockOpen = () => cfg.blockComment !== void 0 && line.startsWith(cfg.blockComment[0], i) ? cfg.blockComment[0] : void 0;
+        const readString = () => {
+          const quote = line[i];
+          i += 1;
+          while (i < line.length && line[i] !== quote) {
+            if (line[i] === "\\")
+              i += 1;
+            i += 1;
+          }
+          i = Math.min(i + 1, line.length);
+        };
+        while (i < line.length) {
+          if (inComment) {
+            const closeIdx = cfg.blockComment !== void 0 ? line.indexOf(cfg.blockComment[1], i) : -1;
+            if (closeIdx === -1) {
+              push(line.slice(i), "comment");
+              return { tokens, inBlock: true };
             }
-          } else if (!binary) {
-            out.push({ kind: "meta" });
+            const end = closeIdx + (cfg.blockComment?.[1].length ?? 0);
+            push(line.slice(i, end), "comment");
+            i = end;
+            inComment = false;
+            continue;
+          }
+          const ch = line[i];
+          if (WHITESPACE.test(ch)) {
+            push(ch, "plain");
+            i += 1;
+            continue;
+          }
+          const commentLead = atLineComment();
+          if (commentLead !== void 0) {
+            push(line.slice(i), "comment");
+            break;
+          }
+          const blockOpen = atBlockOpen();
+          if (blockOpen !== void 0 && cfg.blockComment !== void 0) {
+            const close = line.indexOf(cfg.blockComment[1], i + blockOpen.length);
+            const end = close === -1 ? line.length : close + cfg.blockComment[1].length;
+            push(line.slice(i, end), "comment");
+            i = end;
+            inComment = close === -1;
+            continue;
+          }
+          if (cfg.strings !== void 0 && cfg.strings.includes(ch)) {
+            const start = i;
+            readString();
+            push(line.slice(start, i), "string");
+            continue;
+          }
+          if (/\d/u.test(ch)) {
+            const m = /^(?:0[xXbo][0-9a-fA-F_]+|\d[0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)/u.exec(line.slice(i));
+            const len = m !== null ? m[0].length : 1;
+            push(line.slice(i, i + len), "number");
+            i += len;
+            continue;
+          }
+          if (cfg.wordStart.test(ch)) {
+            let j = i + 1;
+            while (j < line.length && cfg.wordBody.test(line[j])) j += 1;
+            const word = line.slice(i, j);
+            if ((lang === "cmd" || lang === "bat") && word.toLowerCase() === "rem") {
+              push(line.slice(i), "comment");
+              break;
+            }
+            let k = j;
+            while (k < line.length && (line[k] === " " || line[k] === "	")) k += 1;
+            if (cfg.constants.has(word))
+              push(word, "keyword");
+            else if (cfg.keywords.has(word))
+              push(word, "keyword");
+            else if (line[k] === "(")
+              push(word, "function");
+            else if (/^[A-Z]/u.test(word) && word.length > 1)
+              push(word, "type");
+            else push(word, "plain");
+            i = j;
+            continue;
+          }
+          if (cfg.macro && ch === "#" && (i === 0 || /\s/u.test(line[i - 1]))) {
+            let j = i + 1;
+            while (j < line.length && cfg.wordBody.test(line[j])) j += 1;
+            push(line.slice(i, j), "macro");
+            i = j;
+            continue;
+          }
+          push(ch, "plain");
+          i += 1;
+        }
+        return { tokens, inBlock: inComment };
+      }
+
+      // dsh-better-sidebar/src/client/diff/rows.ts
+      function diffInline(oldText, newText) {
+        const minLen = Math.min(oldText.length, newText.length);
+        let prefix = 0;
+        while (prefix < minLen && oldText[prefix] === newText[prefix]) prefix += 1;
+        let suffix = 0;
+        while (suffix < minLen - prefix && oldText[oldText.length - 1 - suffix] === newText[newText.length - 1 - suffix]) suffix += 1;
+        const oldMidStart = prefix;
+        const oldMidEnd = oldText.length - suffix;
+        const newMidStart = prefix;
+        const newMidEnd = newText.length - suffix;
+        const segments = (text, midStart, midEnd) => {
+          const out = [];
+          if (midStart > 0) {
+            out.push({
+              text: text.slice(0, midStart),
+              changed: false
+            });
+          }
+          const mid = text.slice(midStart, midEnd);
+          if (mid.length > 0)
+            out.push({ text: mid, changed: true });
+          if (midEnd < text.length) {
+            out.push({
+              text: text.slice(midEnd),
+              changed: false
+            });
+          }
+          return out;
+        };
+        return {
+          old: segments(oldText, oldMidStart, oldMidEnd),
+          next: segments(newText, newMidStart, newMidEnd)
+        };
+      }
+      function parseHunkHeader(line) {
+        const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/.exec(line);
+        if (match === null)
+          return null;
+        return {
+          oldStart: Number(match[1]),
+          newStart: Number(match[3]),
+          header: match[5] ?? ""
+        };
+      }
+      var QUOTED_PATH = '"(?:[^"\\\\]|\\\\.)*"';
+      var C_ESCAPES = {
+        "a": 7,
+        "b": 8,
+        "t": 9,
+        "n": 10,
+        "v": 11,
+        "f": 12,
+        "r": 13,
+        '"': 34,
+        "\\": 92
+      };
+      var pathEncoder = new TextEncoder();
+      var pathDecoder = new TextDecoder();
+      function decodeGitPath(raw) {
+        if (raw.length < 2 || !raw.startsWith('"') || !raw.endsWith('"'))
+          return raw;
+        const body = raw.slice(1, -1);
+        const bytes = [];
+        for (let i = 0; i < body.length; i += 1) {
+          const char = body[i];
+          if (char !== "\\") {
+            for (const byte of pathEncoder.encode(char)) bytes.push(byte);
+            continue;
+          }
+          const escaped = body[i + 1];
+          const simple = escaped === void 0 ? void 0 : C_ESCAPES[escaped];
+          if (simple !== void 0) {
+            bytes.push(simple);
+            i += 1;
+            continue;
+          }
+          const octal = /^[0-7]{1,3}/.exec(body.slice(i + 1));
+          if (octal !== null) {
+            bytes.push(Number.parseInt(octal[0], 8));
+            i += octal[0].length;
+            continue;
+          }
+          for (const byte of pathEncoder.encode(char)) bytes.push(byte);
+        }
+        return pathDecoder.decode(new Uint8Array(bytes));
+      }
+      function headerPath(raw) {
+        return decodeGitPath(raw.endsWith("	") ? raw.slice(0, -1) : raw);
+      }
+      function pathsFromGitHeader(rest) {
+        const quoted = new RegExp(`^(${QUOTED_PATH}) (${QUOTED_PATH})$`).exec(rest);
+        if (quoted !== null) {
+          return {
+            oldPath: decodeGitPath(quoted[1]),
+            newPath: decodeGitPath(quoted[2])
+          };
+        }
+        for (let at = rest.indexOf(" b/"); at !== -1; at = rest.indexOf(" b/", at + 1)) {
+          const oldPath = rest.slice(0, at);
+          const newPath = rest.slice(at + 1);
+          if (oldPath.startsWith("a/") && newPath.startsWith("b/") && oldPath.slice(2) === newPath.slice(2)) {
+            return { oldPath, newPath };
           }
         }
-        return { units: out, maxW };
-      }, [files]);
-      const { units: rows, maxW } = units;
-      // Monospace (12px) char width ~0.6em ≈ 7.2px; 2 gutters (34px each) +
-      // widest row + small pad. Row boxes stretch to this width so the green/
-      // red change block is one uniform code-block column, scrolling past it.
-      const diffWidth = 68 + maxW * 7.2 + 16;
-      const boxRef = react.useRef(null);
-      const [scrollTop, setScrollTop] = react.useState(0);
-      const [viewportH, setViewportH] = react.useState(0);
-      react.useLayoutEffect(() => {
-        const el = boxRef.current;
-        if (!el) return;
-        const update = () => setViewportH(el.clientHeight);
-        update();
-        if (typeof ResizeObserver !== "undefined") {
-          const ro = new ResizeObserver(update);
-          ro.observe(el);
-          return () => ro.disconnect();
+        return null;
+      }
+      function pathsFromBinaryLine(raw) {
+        const body = raw.slice("Binary files ".length).replace(/ differ$/, "");
+        const quoted = new RegExp(`^(${QUOTED_PATH}) and (${QUOTED_PATH})$`).exec(body);
+        if (quoted !== null) {
+          return {
+            oldPath: decodeGitPath(quoted[1]),
+            newPath: decodeGitPath(quoted[2])
+          };
         }
-        window.addEventListener("resize", update);
-        return () => window.removeEventListener("resize", update);
-      }, []);
-      const fmtCount = (n) => (n === 1 ? "" : "," + n);
-      const totalH = rows.length * DIFF_ROW_H;
-      const start = Math.max(0, Math.floor(scrollTop / DIFF_ROW_H) - DIFF_OVERSCAN);
-      const end = Math.min(rows.length, Math.ceil((scrollTop + viewportH) / DIFF_ROW_H) + DIFF_OVERSCAN);
-      const visible = rows.slice(start, end);
-      const rowClass = (u) => {
-        if (u.kind === "file") return "dshGitDiffRow dshGitDiffVFile";
-        if (u.kind === "hunk") return "dshGitDiffRow dshGitDiffRowHunk";
-        if (u.kind === "meta") return "dshGitDiffRow dshGitDiffMeta";
-        if (u.l.t === "add") return "dshGitDiffRow dshGitDiffRowAdd";
-        if (u.l.t === "del") return "dshGitDiffRow dshGitDiffRowDel";
-        return "dshGitDiffRow";
-      };
-      const rowContent = (u) => {
-        if (u.kind === "file") {
-          const f = u.f;
-          return [
-            jsx("span", { className: "dshGitDiffFileDot", children: "\u25CF" }),
-            jsx("span", { className: "dshGitDiffFileName", title: f.newName || f.oldName, children: (f.newName && f.newName !== "/dev/null" ? f.newName : f.oldName) }),
-            u.renamed ? jsx("span", { className: "dshGitDiffFileBadge", children: "重命名" }) : null,
-            f.oldName === "/dev/null" ? jsx("span", { className: "dshGitDiffFileBadge dshGitDiffFileBadgeNew", children: "新增" }) : null,
-            f.newName === "/dev/null" ? jsx("span", { className: "dshGitDiffFileBadge dshGitDiffFileBadgeDel", children: "删除" }) : null,
-            u.binary ? jsx("span", { className: "dshGitDiffFileBadge", children: "二进制" }) : null,
-          ];
+        for (let at = body.indexOf(" and "); at !== -1; at = body.indexOf(" and ", at + 1)) {
+          const oldPath = decodeGitPath(body.slice(0, at));
+          const newPath = decodeGitPath(body.slice(at + " and ".length));
+          const oldSide = oldPath === "/dev/null" || oldPath.startsWith("a/");
+          const newSide = newPath === "/dev/null" || newPath.startsWith("b/");
+          if (oldSide && newSide)
+            return { oldPath, newPath };
         }
-        if (u.kind === "hunk") {
-          const h = u.h;
-          const section = h.ok && h.lines[0].content ? " " + h.lines[0].content : "";
-          return jsx("span", { className: "dshGitContent", children: h.ok ? "@@ -" + h.oldStart + fmtCount(h.oldCount) + " +" + h.newStart + fmtCount(h.newCount) + " @@" + section : h.lines[0].content });
-        }
-        if (u.kind === "meta") {
-          return jsx("span", { className: "dshGitContent", children: "（无内容变更）" });
-        }
-        const l = u.l;
-        return [
-          jsx("span", { className: "dshGitGutter", children: l.oldLn ?? "" }),
-          jsx("span", { className: "dshGitGutter", children: l.newLn ?? "" }),
-          jsx("span", { className: "dshGitContent", children: l.content === "" ? " " : l.content }),
-        ];
-      };
-      return jsx("div", {
-        ref: boxRef,
-        className: "dshGitDiff dshGitDiffVirtual",
-        onScroll: (e) => setScrollTop(e.currentTarget.scrollTop),
-        children: jsx("div", {
-          style: { height: totalH, position: "relative", width: Math.max(diffWidth, 100), minWidth: "100%" },
-          children: visible.map((u, i) => {
-            const top = (start + i) * DIFF_ROW_H;
-            return jsx("div", {
-              key: "v" + (start + i),
-              className: rowClass(u),
-              style: { position: "absolute", top, left: 0, right: 0, height: DIFF_ROW_H },
-              children: rowContent(u),
+        return null;
+      }
+      function parseUnifiedDiff(text) {
+        const files = [];
+        let current = null;
+        let inHunk = false;
+        let hunk = null;
+        let oldNum = 0;
+        let newNum = 0;
+        const flushHunk = () => {
+          if (current !== null && hunk !== null)
+            current.hunks.push(hunk);
+          hunk = null;
+          inHunk = false;
+        };
+        for (const raw of text.split("\n")) {
+          if (raw.startsWith("diff --git ")) {
+            flushHunk();
+            current = {
+              oldPath: "",
+              newPath: "",
+              binary: false,
+              hunks: []
+            };
+            const headPaths = pathsFromGitHeader(raw.slice("diff --git ".length));
+            if (headPaths !== null) {
+              current.oldPath = headPaths.oldPath;
+              current.newPath = headPaths.newPath;
+            }
+            files.push(current);
+            continue;
+          }
+          if (current === null)
+            continue;
+          if (raw.startsWith("rename from ")) {
+            current.oldPath = decodeGitPath(raw.slice("rename from ".length));
+            continue;
+          }
+          if (raw.startsWith("rename to ")) {
+            current.newPath = decodeGitPath(raw.slice("rename to ".length));
+            continue;
+          }
+          if (raw.startsWith("Binary files ") || raw === "GIT binary patch") {
+            flushHunk();
+            current.binary = true;
+            if (raw.startsWith("Binary files ")) {
+              const binPaths = pathsFromBinaryLine(raw);
+              if (binPaths !== null) {
+                current.oldPath = binPaths.oldPath;
+                current.newPath = binPaths.newPath;
+              }
+            }
+            continue;
+          }
+          if (!inHunk && raw.startsWith("--- ")) {
+            flushHunk();
+            current.oldPath = headerPath(raw.slice(4));
+            continue;
+          }
+          if (!inHunk && raw.startsWith("+++ ")) {
+            current.newPath = headerPath(raw.slice(4));
+            continue;
+          }
+          const header = parseHunkHeader(raw);
+          if (header !== null) {
+            flushHunk();
+            hunk = {
+              oldStart: header.oldStart,
+              newStart: header.newStart,
+              header: header.header,
+              lines: []
+            };
+            oldNum = header.oldStart;
+            newNum = header.newStart;
+            inHunk = true;
+            continue;
+          }
+          if (!inHunk || hunk === null)
+            continue;
+          const marker = raw[0];
+          if (marker === "\\") {
+            hunk.lines.push({
+              kind: "meta",
+              text: raw.slice(1),
+              oldNum: null,
+              newNum: null
             });
-          }),
-        }),
+            continue;
+          }
+          if (marker === " ") {
+            hunk.lines.push({
+              kind: "ctx",
+              text: raw.slice(1),
+              oldNum,
+              newNum
+            });
+            oldNum += 1;
+            newNum += 1;
+          } else if (marker === "-") {
+            hunk.lines.push({
+              kind: "del",
+              text: raw.slice(1),
+              oldNum,
+              newNum: null
+            });
+            oldNum += 1;
+          } else if (marker === "+") {
+            hunk.lines.push({
+              kind: "add",
+              text: raw.slice(1),
+              oldNum: null,
+              newNum
+            });
+            newNum += 1;
+          } else {
+            flushHunk();
+          }
+        }
+        flushHunk();
+        return { files };
+      }
+      return __toCommonJS(dsh_git_sidebar_entry_sKQM5B_exports);
+    })();
+
+    // Git 补丁携带准确的行号和完整上下文。连续的增删行组成一个改动块。
+    function comparisonRows(text, unchanged) {
+      const rows = [];
+      const blocks = [];
+      if (unchanged !== undefined) {
+        const lines = unchanged ? unchanged.replace(/\n$/, "").split("\n") : [];
+        return { rows: lines.map((line, i) => {
+          const side = { number: i + 1, text: line.replace(/\r$/, "") };
+          return { left: side, right: side };
+        }), blocks, binary: false, metadataChanged: false };
+      }
+      const parsed = BetterSidebarCompare.parseUnifiedDiff(text);
+      for (const { hunks } of parsed.files) {
+        for (const hunk of hunks) {
+          let deleted = [];
+          let added = [];
+          let previousLines = [];
+          const flush = () => {
+            const count = Math.max(deleted.length, added.length);
+            if (!count) return;
+            const block = blocks.length;
+            blocks.push(rows.length);
+            for (let i = 0; i < count; i++) rows.push({ left: deleted[i], right: added[i], block });
+            deleted = [];
+            added = [];
+          };
+          for (const line of hunk.lines) {
+            const content = line.text.replace(/\r$/, "");
+            if (line.kind === "meta") {
+              for (const side of previousLines) side.noNewline = true;
+            } else if (line.kind === "ctx") {
+              flush();
+              const left = { number: line.oldNum, text: content };
+              const right = { number: line.newNum, text: content };
+              rows.push({ left, right });
+              previousLines = [left, right];
+            } else {
+              const side = { number: line.kind === "del" ? line.oldNum : line.newNum, text: content };
+              (line.kind === "del" ? deleted : added).push(side);
+              previousLines = [side];
+            }
+          }
+          flush();
+        }
+      }
+      return { rows, blocks, binary: parsed.files.some((file) => file.binary), metadataChanged: parsed.files.length > 0 };
+    }
+
+    function inlineRanges(segments) {
+      let offset = 0;
+      const ranges = [];
+      for (const segment of segments) {
+        const end = offset + segment.text.length;
+        if (segment.changed) ranges.push([offset, end]);
+        offset = end;
+      }
+      return ranges;
+    }
+
+    function inlineChanges(left, right) {
+      const { old, next } = BetterSidebarCompare.diffInline(left, right);
+      return [inlineRanges(old), inlineRanges(next)];
+    }
+
+    const SIDEBAR_TOKEN_CLASSES = {
+      comment: "c", string: "s", keyword: "k", number: "n",
+      type: "t", function: "f", macro: "k2",
+    };
+
+    function sidebarLanguage(file) {
+      const language = BetterSidebarCompare.langOfPath(file);
+      // 侧边栏的 Markdown 差异按纯文本显示。此处交给宿主的 Markdown 语法。
+      return language === "md" || language === "markdown" ? undefined : language;
+    }
+
+    const useHostCodeHighlighter = typeof primitives.useCodeHighlighter === "function" && typeof primitives.languageForPath === "function"
+      ? primitives.useCodeHighlighter
+      : () => undefined;
+
+    function useSourceColors(file, lines) {
+      const language = sidebarLanguage(file);
+      const hostLanguage = language ? undefined : primitives.languageForPath?.(file);
+      const highlighter = useHostCodeHighlighter(hostLanguage);
+      return react.useMemo(() => {
+        if (lines.length === 0 || lines.length > 20000 || lines.reduce((size, line) => size + line.length, 0) > 400000) return undefined;
+        if (language) {
+          let inBlock = false;
+          return lines.map((line) => {
+            const scanned = BetterSidebarCompare.scanLine(line, language, inBlock);
+            inBlock = scanned.inBlock;
+            return scanned.tokens.map((token) => ({ text: token.text, cls: SIDEBAR_TOKEN_CLASSES[token.type] }));
+          });
+        }
+        if (!highlighter) return undefined;
+        try {
+          return highlighter(lines.join("\n"));
+        } catch (error) {
+          console.error("[dsh-git-graph] 无法为文件着色", { file }, error);
+          return undefined;
+        }
+      }, [file, language, highlighter, lines]);
+    }
+
+    function comparisonTokens(line, highlighted, fallbackLanguage) {
+      if (highlighted?.map((token) => token.text).join("") === line) return highlighted;
+      if (!fallbackLanguage || line.length > 2000) return [{ text: line }];
+      return BetterSidebarCompare.scanLine(line, fallbackLanguage).tokens.map((token) => ({
+        text: token.text, cls: SIDEBAR_TOKEN_CLASSES[token.type],
+      }));
+    }
+
+    function renderColoredLine(line, highlighted, fallback, ranges = []) {
+      if (line === "") return " ";
+      const fragments = [];
+      let offset = 0;
+      let nextRange = 0;
+      for (const token of comparisonTokens(line, highlighted, fallback)) {
+        const end = offset + token.text.length;
+        const tokenStart = offset;
+        while (offset < end) {
+          const range = ranges[nextRange];
+          if (range && offset >= range[1]) {
+            nextRange++;
+            continue;
+          }
+          const changed = range && offset >= range[0];
+          const boundary = range ? Math.min(end, changed ? range[1] : range[0]) : end;
+          const content = token.text.slice(offset - tokenStart, boundary - tokenStart);
+          fragments.push(jsx("span", {
+            className: [token.cls && "tok-" + token.cls, changed && "dshGitCompareInline"].filter(Boolean).join(" ") || undefined,
+            style: token.style,
+            children: content,
+          }, offset));
+          offset = boundary;
+        }
+      }
+      return fragments;
+    }
+
+    const COMPARE_ROW_HEIGHT = 22;
+    const COMPARE_OVERSCAN = 20;
+
+    function diffConnectionPath(left, right, width) {
+      const bounds = ({ top, bottom }) => [top * COMPARE_ROW_HEIGHT, Math.max(bottom * COMPARE_ROW_HEIGHT, top * COMPARE_ROW_HEIGHT + 2)];
+      const [leftTop, leftBottom] = bounds(left);
+      const [rightTop, rightBottom] = bounds(right);
+      const half = width / 2;
+      return `M 0 ${leftTop} C ${half} ${leftTop}, ${half} ${rightTop}, ${width} ${rightTop} L ${width} ${rightBottom} C ${half} ${rightBottom}, ${half} ${leftBottom}, 0 ${leftBottom} Z`;
+    }
+
+    function comparisonLayout(rows, compact, expanded) {
+      const left = [];
+      const right = [];
+      const targets = [];
+      const addRow = (index) => {
+        const row = rows[index];
+        const entry = { row, index };
+        if (row.left) left.push(entry);
+        if (row.right) right.push(entry);
+      };
+      let cursor = 0;
+      while (cursor < rows.length) {
+        const { block } = rows[cursor];
+        if (block !== undefined) {
+          const leftTop = left.length;
+          const rightTop = right.length;
+          while (cursor < rows.length && rows[cursor].block === block) addRow(cursor++);
+          targets.push({
+            left: { top: leftTop, bottom: left.length },
+            right: { top: rightTop, bottom: right.length },
+            change: leftTop === left.length ? "added" : rightTop === right.length ? "deleted" : "changed",
+          });
+          continue;
+        }
+        const start = cursor;
+        while (cursor < rows.length && rows[cursor].block === undefined) cursor++;
+        const end = cursor;
+        const keepStart = start > 0 ? Math.min(start + 3, end) : start;
+        const keepEnd = end < rows.length ? Math.max(keepStart, end - 3) : end;
+        if (!compact || keepEnd - keepStart < 4 || expanded.has(start)) {
+          for (let i = start; i < end; i++) addRow(i);
+        } else {
+          for (let i = start; i < keepStart; i++) addRow(i);
+          const gap = { gap: start, count: keepEnd - keepStart };
+          left.push(gap);
+          right.push(gap);
+          for (let i = keepEnd; i < end; i++) addRow(i);
+        }
+      }
+      return { left, right, targets, height: Math.max(left.length, right.length) * COMPARE_ROW_HEIGHT };
+    }
+
+    function ComparisonConnections({ targets, scrollTop, viewHeight, active }) {
+      const firstRow = scrollTop / COMPARE_ROW_HEIGHT;
+      const lastRow = (scrollTop + viewHeight) / COMPARE_ROW_HEIGHT;
+      let start = 0;
+      let end = targets.length;
+      while (start < end) {
+        const middle = Math.floor((start + end) / 2);
+        const { left, right } = targets[middle];
+        if (Math.max(left.bottom, right.bottom) < firstRow) start = middle + 1;
+        else end = middle;
+      }
+      const paths = [];
+      for (let index = start; index < targets.length; index++) {
+        const { left, right, change } = targets[index];
+        if (Math.min(left.top, right.top) > lastRow) break;
+        paths.push(jsx("path", { className: "dshDiffConnection", d: diffConnectionPath(left, right, 32),
+          "data-change": change, "data-current": index === active || undefined,
+        }, index));
+      }
+      return jsx("svg", { className: "dshGitCompareConnections", viewBox: `0 ${scrollTop} 32 ${viewHeight}`,
+        height: viewHeight, "aria-hidden": true, children: paths,
       });
     }
 
-    function FileView({ text }) {
-      if (!text) return jsx("div", { className: "dshGitEmpty", children: "（空文件）" });
-      return jsx("div", { className: "dshGitFileView", children: text.split("\n").map((line, i) =>
-        jsx("div", { className: "dshGitFileViewLine", children: [
-          jsx("span", { className: "dshGitFileViewLn", children: String(i + 1) }),
-          jsx("span", { className: "dshGitFileViewContent", children: line === "" ? " " : line }),
-        ] }, i),
-      ) });
+    function SplitComparison({ file, result, leftLabel, rightLabel, compact }) {
+      const { rows, blocks, binary, metadataChanged } = react.useMemo(
+        () => comparisonRows(result.text ?? "", result.unchanged),
+        [result],
+      );
+      const leftPane = react.useRef(null);
+      const rightPane = react.useRef(null);
+      const [scrollTop, setScrollTop] = react.useState(0);
+      const [viewHeight, setViewHeight] = react.useState(0);
+      const [active, setActive] = react.useState(-1);
+      const [expanded, setExpanded] = react.useState(() => new Set());
+      const leftLines = react.useMemo(() => rows.flatMap((row) => row.left ? [row.left.text] : []), [rows]);
+      const rightLines = react.useMemo(() => rows.flatMap((row) => row.right ? [row.right.text] : []), [rows]);
+      const leftColors = useSourceColors(file, leftLines);
+      const rightColors = useSourceColors(file, rightLines);
+      const fallback = sidebarLanguage(file);
+      const view = react.useMemo(() => comparisonLayout(rows, compact, expanded), [rows, compact, expanded]);
+      const tokenRows = react.useMemo(() => {
+        let old = 0;
+        let next = 0;
+        return rows.map((row) => ({
+          left: row.left ? old++ : null,
+          right: row.right ? next++ : null,
+        }));
+      }, [rows]);
+      react.useLayoutEffect(() => {
+        const pane = leftPane.current;
+        if (!pane) return;
+        const update = () => setViewHeight(pane.clientHeight);
+        update();
+        if (typeof ResizeObserver === "undefined") {
+          window.addEventListener("resize", update);
+          return () => window.removeEventListener("resize", update);
+        }
+        const observer = new ResizeObserver(update);
+        observer.observe(pane);
+        return () => observer.disconnect();
+      }, [rows.length]);
+      const start = Math.max(0, Math.floor(scrollTop / COMPARE_ROW_HEIGHT) - COMPARE_OVERSCAN);
+      const end = Math.ceil((scrollTop + viewHeight) / COMPARE_ROW_HEIGHT) + COMPARE_OVERSCAN;
+      const jump = (delta) => {
+        const target = active < 0 ? (delta > 0 ? 0 : blocks.length - 1) : active + delta;
+        const range = view.targets[target];
+        if (!range || !leftPane.current || !rightPane.current) return;
+        const top = Math.max(0, (Math.min(range.left.top, range.right.top) - 2) * COMPARE_ROW_HEIGHT);
+        leftPane.current.scrollTop = top;
+        rightPane.current.scrollTop = leftPane.current.scrollTop;
+        setScrollTop(leftPane.current.scrollTop);
+        setActive(target);
+      };
+      const renderPane = (side, pane, other, colors, label) => jsx("div", {
+        className: "dshGitComparePane",
+        ref: pane,
+        tabIndex: 0,
+        "aria-label": label,
+        onScroll: (event) => {
+          const top = event.currentTarget.scrollTop;
+          if (other.current && other.current.scrollTop !== top) other.current.scrollTop = top;
+          setScrollTop(top);
+        },
+        children: jsx("div", {
+          className: "dshGitCompareRows",
+          style: { height: view.height },
+          children: view[side].slice(start, end).map((entry, i) => {
+            const top = (start + i) * COMPARE_ROW_HEIGHT;
+            if (!entry.row) {
+              return jsx("div", { className: "dshGitCompareGap", style: { top }, children: jsx("button", {
+                type: "button",
+                onClick: () => setExpanded((previous) => new Set([...previous, entry.gap])),
+                children: "展开 " + entry.count + " 行未改动内容",
+              }) }, "gap-" + entry.gap);
+            }
+            const row = entry.row;
+            const line = row[side];
+            const changed = row.block !== undefined;
+            const paired = row.left && row.right;
+            const type = changed ? (paired ? "changed" : side === "left" ? "deleted" : "added") : undefined;
+            const ranges = changed && paired ? inlineChanges(row.left.text, row.right.text) : undefined;
+            return jsxs("div", {
+              className: "dshGitCompareLine",
+              "data-change": type,
+              "data-current": changed && active === row.block ? true : undefined,
+              style: { top },
+              children: [
+                jsx("span", { className: "dshGitCompareNumber", title: line.noNewline ? "文件末尾无换行" : undefined, children: line.number }),
+                jsx("span", { className: "dshGitCompareCode", children: renderColoredLine(
+                  line.text, colors?.[tokenRows[entry.index][side]], fallback, ranges?.[side === "left" ? 0 : 1],
+                ) }),
+              ],
+            }, entry.index);
+          }),
+        }),
+      });
+
+      const notice = result.tooLarge ? "文件过大，无法加载完整对比"
+        : result.binary || binary ? "二进制文件无法逐行对比"
+        : rows.length === 0 && !result.truncated ? (metadataChanged ? "文件状态已变化，内容无差异" : "无内容差异")
+        : "";
+      return jsxs("div", { className: "dshGitCompare", children: [
+        jsxs("div", { className: "dshGitCompareToolbar", children: [
+          jsx("span", { className: "dshGitComparePath", title: file, children: file }),
+          jsx("span", { className: "dshGitHint", "aria-live": "polite", children: active < 0 ? blocks.length + " 处改动" : "第 " + (active + 1) + " 处，共 " + blocks.length + " 处" }),
+          ...[[-1, "↑", "上一处改动"], [1, "↓", "下一处改动"]].map(([delta, glyph, label]) => jsx("button", {
+            type: "button", className: "dshGitMiniBtn", title: label, "aria-label": label,
+            disabled: !blocks.length || (delta < 0 ? active === 0 : active === blocks.length - 1),
+            onClick: () => jump(delta), children: glyph,
+          }, delta)),
+        ] }),
+        jsxs("div", { className: "dshGitCompareLabels", children: [
+          jsx("span", { children: leftLabel }), jsx("span", { children: rightLabel }),
+        ] }),
+        result.truncated ? jsx("div", { className: "dshGitDiffLoading", children: "对比过大，仅显示前 2 MB 内的完整行" }) : null,
+        notice ? jsx("div", { className: "dshGitEmpty", children: notice }) : jsxs("div", {
+          className: "dshGitCompareBody",
+          children: [
+            renderPane("left", leftPane, rightPane, leftColors, leftLabel),
+            jsx(ComparisonConnections, { targets: view.targets, scrollTop, viewHeight, active }),
+            renderPane("right", rightPane, leftPane, rightColors, rightLabel),
+          ],
+        }),
+      ] });
     }
 
-    function BlameView({ lines }) {
-      if (!lines || lines.length === 0) return jsx("div", { className: "dshGitEmpty", children: "无 blame 数据" });
-      return jsx("div", { className: "dshGitBlame", children: lines.map((l, i) =>
-        jsx("div", { className: "dshGitBlameLine", children: [
-          jsx("span", { className: "dshGitBlameHash", title: "orig line " + l.originalLine, children: l.hash }),
-          jsx("span", { className: "dshGitBlameCode", children: l.content === "" ? " " : l.content }),
-        ] }, i),
-      ) });
+    function GitMessageLog({ messages, id, hidden, height }) {
+      const log = react.useRef(null);
+      const scroll = react.useRef({ follow: true, top: 0 });
+      react.useLayoutEffect(() => {
+        if (hidden || !log.current) return;
+        log.current.scrollTop = scroll.current.follow ? log.current.scrollHeight : scroll.current.top;
+      }, [messages, hidden, height]);
+      return jsx("div", {
+        ref: log,
+        id,
+        hidden,
+        className: "dshGitMessageLog",
+        role: "log",
+        "aria-label": "Git 消息",
+        tabIndex: messages.length ? 0 : undefined,
+        onScroll: (event) => {
+          if (hidden) return;
+          const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+          scroll.current = { follow: scrollHeight - scrollTop - clientHeight < 4, top: scrollTop };
+        },
+        children: messages.map(({ operation, text, failed, path }, index) => jsx(failed ? "div" : "pre", {
+          className: failed ? "dshGitErr" : "dshGitOut",
+          title: path,
+          children: operation + (failed ? "失败" : "成功") + (text ? " · " + text : ""),
+        }, index)),
+      });
+    }
+
+    function GitMessagePanel({ messages }) {
+      const id = react.useId();
+      const [height, setHeight] = react.useState(undefined);
+      const [collapsedAt, setCollapsedAt] = react.useState(null);
+      if (!messages.length) return null;
+
+      const collapsed = collapsedAt !== null;
+      const newError = collapsed && messages.slice(collapsedAt).some(({ failed }) => failed);
+      const toggleLabel = collapsed ? "展开 Git 消息" : "折叠 Git 消息";
+      return jsxs("div", {
+        className: "dshGitMessagePanel",
+        "data-collapsed": collapsed || undefined,
+        style: { "--dsh-git-message-height": height },
+        children: [
+          collapsed ? null : jsx(GitSplitHandle, { rows: true, messageLog: true, onResize: setHeight }),
+          jsxs("div", { className: "dshGitMessageToolbar", children: [
+            jsx("span", { className: "dshGitMessageNotice", role: "status", children: newError ? "有新错误" : "" }),
+            jsx("button", {
+              type: "button",
+              className: "dshGitMessageToggle",
+              title: toggleLabel,
+              "aria-label": toggleLabel,
+              "aria-expanded": !collapsed,
+              "aria-controls": id,
+              onClick: () => setCollapsedAt(collapsed ? null : messages.length),
+              children: jsx("svg", { width: 16, height: 16, viewBox: "0 0 16 16", fill: "none", "aria-hidden": true,
+                children: jsx("path", { d: collapsed ? "M4 10l4-4 4 4" : "M4 6l4 4 4-4", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round" }),
+              }),
+            }),
+          ] }),
+          jsx(GitMessageLog, { messages, id, hidden: collapsed, height }),
+        ],
+      });
+    }
+
+    function useGitFileResult(op, path, file, options, operation, reportMessage) {
+      const [result, setResult] = react.useState(null);
+      react.useEffect(() => {
+        if (!file) return;
+        let current = true;
+        gitCall(op, { path, file, ...options }, "/dsh-git-graph/compare").then((response) => {
+          if (!current) return;
+          setResult(response);
+          if (!response.ok) reportMessage(operation, response.error?.message || "请刷新后重试", true, path);
+        });
+        return () => { current = false; };
+      }, [op, path, file, options, operation, reportMessage]);
+      return result;
+    }
+
+    function FileComparison({ path, file, original, staged, untracked, base, target, leftLabel, rightLabel, reportMessage }) {
+      const op = target ? "historyFileDiff" : untracked ? "compareFile" : "diff";
+      const options = react.useMemo(() => ({ original, staged, base, target, againstHead: true, fullContext: true }), [original, staged, base, target]);
+      const response = useGitFileResult(op, path, file, options, "加载文件对比", reportMessage);
+      if (!response) return jsx("div", { className: "dshGitEmpty", children: "正在加载文件对比…" });
+      if (!response.ok) return null;
+      return jsx(SplitComparison, { file, result: response.value, leftLabel, rightLabel, compact: true });
+    }
+
+    function BlameView({ path, file, original, version, base, target, leftLabel, rightLabel, reportMessage }) {
+      const options = react.useMemo(() => ({ original, version, base, target }), [original, version, base, target]);
+      const response = useGitFileResult("blame", path, file, options, "加载逐行提交来源", reportMessage);
+      const lines = response?.ok ? response.value.lines : undefined;
+      const texts = react.useMemo(() => lines?.map((line) => line.content) ?? [], [lines]);
+      const colors = useSourceColors(file, texts);
+      const fallback = sidebarLanguage(file);
+      if (!response) return jsx("div", { className: "dshGitEmpty", children: "正在加载逐行提交来源…" });
+      if (!response.ok) return null;
+      const { deleted, binary, tooLarge } = response.value;
+      return jsxs(Fragment, { children: [
+        jsx("div", { className: "dshGitDiffLoading", children: deleted ? "删除前版本 · " + leftLabel : "版本 · " + rightLabel }),
+        !lines?.length
+          ? jsx("div", { className: "dshGitEmpty", children: binary ? "二进制文件无逐行来源" : tooLarge ? "文件过大，无法显示逐行来源" : "没有可显示的逐行提交来源" })
+          : jsx("div", { className: "dshGitBlame", children: lines.map((line, i) => jsxs("div", {
+              className: "dshGitBlameLine",
+              children: [
+                jsx("span", { className: "dshGitBlameHash", title: "提交时的行号 " + line.originalLine, children: /^0+$/.test(line.hash) ? "未提交" : line.hash }),
+                jsx("span", { className: "dshGitBlameCode", children: renderColoredLine(texts[i], colors?.[i], fallback) }),
+              ],
+            }, i)) }),
+      ] });
     }
 
     // ── status helpers ──────────────────────────────────────────────────────
@@ -686,7 +1676,895 @@ window.__ModuleLoader__.load({
       });
     }
 
+    const CONFLICT_KINDS = {
+      "rename/rename": "重命名冲突", "rename/delete": "重命名与删除", "modify/delete": "修改与删除",
+      path: "路径冲突", binary: "整文件冲突", symlink: "链接目标冲突",
+      submodule: "子模块指针冲突", type: "文件类型冲突", mode: "文件模式冲突",
+    };
+
+    function conflictButton(label, action, { disabled, primary, title, icon } = {}) {
+      return jsx("button", {
+        type: "button", className: "dshMergeButton" + (primary ? " dshMergePrimary" : ""),
+        onClick: action, disabled, title, "aria-label": label, children: icon ?? label,
+      });
+    }
+
+    function mergeDisplayLines(text) {
+      return text.replace(/\r\n?/g, "\n").match(/[^\n]*\n|[^\n]+$/g) ?? [];
+    }
+
+    function mergeInlineChanges(before, after) {
+      const tokenPattern = /\p{Script=Han}|(?:(?!\p{Script=Han})[\p{L}\p{M}\p{N}_])+|\s+|./gu;
+      const oldTokens = Array.from(before.matchAll(tokenPattern));
+      const newTokens = Array.from(after.matchAll(tokenPattern));
+      let start = 0;
+      let beforeEnd = oldTokens.length;
+      let afterEnd = newTokens.length;
+      while (start < beforeEnd && start < afterEnd && oldTokens[start][0] === newTokens[start][0]) start++;
+      while (start < beforeEnd && start < afterEnd && oldTokens[beforeEnd - 1][0] === newTokens[afterEnd - 1][0]) {
+        beforeEnd--;
+        afterEnd--;
+      }
+      const oldRanges = [];
+      const newRanges = [];
+      function mark(ranges, tokens, from, to) {
+        if (from < to) ranges.push([tokens[from].index, tokens[to - 1].index + tokens[to - 1][0].length]);
+      }
+
+      const width = afterEnd - start + 1;
+      const height = beforeEnd - start + 1;
+      if (width === 1 || height === 1 || width * height > 150_000) {
+        mark(oldRanges, oldTokens, start, beforeEnd);
+        mark(newRanges, newTokens, start, afterEnd);
+        return [oldRanges, newRanges];
+      }
+
+      // 保留两处独立编辑之间的相同文字。
+      const matches = new Uint32Array(width * height);
+      for (let i = height - 2; i >= 0; i--) {
+        for (let j = width - 2; j >= 0; j--) {
+          const cell = i * width + j;
+          matches[cell] = oldTokens[start + i][0] === newTokens[start + j][0]
+            ? 1 + matches[cell + width + 1]
+            : Math.max(matches[cell + width], matches[cell + 1]);
+        }
+      }
+
+      let i = 0;
+      let j = 0;
+      let oldStart = start;
+      let newStart = start;
+      while (start + i < beforeEnd && start + j < afterEnd) {
+        const cell = i * width + j;
+        if (oldTokens[start + i][0] === newTokens[start + j][0]) {
+          mark(oldRanges, oldTokens, oldStart, start + i);
+          mark(newRanges, newTokens, newStart, start + j);
+          oldStart = start + ++i;
+          newStart = start + ++j;
+        } else if (matches[cell + width] >= matches[cell + 1]) {
+          i++;
+        } else {
+          j++;
+        }
+      }
+      mark(oldRanges, oldTokens, oldStart, beforeEnd);
+      mark(newRanges, newTokens, newStart, afterEnd);
+      return [oldRanges, newRanges];
+    }
+
+    function mergeLineChanges(base, lines) {
+      const changes = new Map();
+      const deletions = new Map();
+      const changedBaseLines = new Set();
+      const deletedBaseLines = new Set();
+      const baseLineForRow = [];
+      let start = 0;
+      let baseEnd = base.length;
+      let lineEnd = lines.length;
+      while (start < baseEnd && start < lineEnd && base[start] === lines[start]) {
+        baseLineForRow[start] = start;
+        start++;
+      }
+      while (baseEnd > start && lineEnd > start && base[baseEnd - 1] === lines[lineEnd - 1]) {
+        baseEnd--;
+        lineEnd--;
+        baseLineForRow[lineEnd] = baseEnd;
+      }
+
+      function markRun(baseStart, baseStop, lineStart, lineStop) {
+        for (let i = baseStart; i < baseStop; i++) changedBaseLines.add(i);
+        const replaced = Math.min(baseStop - baseStart, lineStop - lineStart);
+        for (let i = lineStart; i < lineStop; i++) {
+          if (i - lineStart >= replaced) {
+            changes.set(i, { kind: "added" });
+            continue;
+          }
+          const baseLine = baseStart + i - lineStart;
+          const before = base[baseLine];
+          const kind = before.trim() && !lines[i].trim() ? "deleted" : "changed";
+          if (kind === "deleted") deletedBaseLines.add(baseLine);
+          baseLineForRow[i] = baseLine;
+          changes.set(i, { before, kind });
+        }
+        const removed = baseStop - baseStart - replaced;
+        if (removed) deletions.set(lineStop, removed);
+        for (let i = baseStart + replaced; i < baseStop; i++) deletedBaseLines.add(i);
+      }
+
+      const width = lineEnd - start + 1;
+      const height = baseEnd - start + 1;
+      // 大段替换沿用文件查看器的逐行配对，限制实时比较的内存开销。
+      if (width === 1 || height === 1 || width * height > 150_000) {
+        markRun(start, baseEnd, start, lineEnd);
+        return { changes, deletions, changedBaseLines, deletedBaseLines, baseLineForRow };
+      }
+
+      const matches = new Uint32Array(width * height);
+      for (let i = height - 2; i >= 0; i--) {
+        for (let j = width - 2; j >= 0; j--) {
+          const cell = i * width + j;
+          matches[cell] = base[start + i] === lines[start + j]
+            ? 1 + matches[cell + width + 1]
+            : Math.max(matches[cell + width], matches[cell + 1]);
+        }
+      }
+      let i = start;
+      let j = start;
+      let baseStart = start;
+      let lineStart = start;
+      while (i < baseEnd && j < lineEnd) {
+        const cell = (i - start) * width + j - start;
+        if (base[i] === lines[j]) {
+          markRun(baseStart, i, lineStart, j);
+          baseLineForRow[j] = i;
+          baseStart = ++i;
+          lineStart = ++j;
+        } else if (matches[cell + width] >= matches[cell + 1]) {
+          i++;
+        } else {
+          j++;
+        }
+      }
+      markRun(baseStart, baseEnd, lineStart, lineEnd);
+      return { changes, deletions, changedBaseLines, deletedBaseLines, baseLineForRow };
+    }
+
+    function useMergeColumn(file, blocks, bases, values) {
+      const column = react.useMemo(() => {
+        const fullLines = [];
+        let number = 0;
+        let offset = 0;
+        const parts = values.map((value, index) => {
+          const lines = mergeDisplayLines(value);
+          const { changes, deletions, changedBaseLines, deletedBaseLines, baseLineForRow } = mergeLineChanges(bases[index], lines);
+          const baseInlineRanges = new Map();
+          const rows = lines.map((line, i) => {
+            const text = line.replace(/\n$/, "");
+            const baseLine = baseLineForRow[i];
+            const change = changes.get(i);
+            let inlineRanges = [];
+            if (change?.kind === "changed") {
+              const before = change.before.replace(/\n$/, "");
+              const conflict = blocks[index].kind === "conflict";
+              const [beforeRanges, afterRanges] = conflict ? mergeInlineChanges(before, text) : inlineChanges(before, text);
+              if (conflict && beforeRanges.length) baseInlineRanges.set(baseLine, beforeRanges);
+              inlineRanges = afterRanges;
+            }
+            const row = { number, offset, text, baseLine, change, inlineRanges, deletedBefore: deletions.get(i) };
+            if (offset === 0) fullLines.push(text);
+            else fullLines[number] += text;
+            if (line.endsWith("\n")) {
+              number++;
+              offset = 0;
+            } else {
+              offset += text.length;
+            }
+            return row;
+          });
+          return { rows, baseInlineRanges, changedBaseLines, deletedBaseLines, deletedAfter: deletions.get(lines.length) };
+        });
+        return { fullLines, parts };
+      }, [blocks, bases, values]);
+      const colors = useSourceColors(file, column.fullLines);
+      return react.useMemo(() => ({ ...column, colors, fallback: sidebarLanguage(file) }), [column, colors, file]);
+    }
+
+    function mergeRowCode(row, column) {
+      const full = column.fullLines[row.number];
+      let tokens = column.colors?.[row.number];
+      if (row.offset !== 0 || row.text !== full) {
+        let start = 0;
+        const end = row.offset + row.text.length;
+        tokens = comparisonTokens(full, tokens, column.fallback).flatMap((token) => {
+          const from = Math.max(0, row.offset - start);
+          const to = Math.min(token.text.length, end - start);
+          start += token.text.length;
+          return from < to ? [{ ...token, text: token.text.slice(from, to) }] : [];
+        });
+      }
+      return renderColoredLine(row.text, tokens, column.fallback, row.inlineRanges);
+    }
+
+    const MergeCodeLines = react.memo(function MergeCodeLines({ column, index, conflict }) {
+      const { rows } = column.parts[index];
+      return jsx("div", { className: "dshMergeLines dshGitCompareRows" + (conflict ? " dshMergeConflict" : ""),
+        children: rows.map((row, i) => {
+          return jsxs("div", { className: "dshMergeLine dshGitCompareLine",
+            "data-change": row.change?.kind === "deleted" ? undefined : row.change?.kind,
+            children: [
+              jsx("span", { className: "dshGitCompareNumber", children: row.offset === 0 ? row.number + 1 : "" }),
+              jsx("span", { className: "dshGitCompareCode", children: mergeRowCode(row, column) }),
+            ],
+          }, i);
+        }),
+      });
+    });
+
+    const mergeSides = ["ours", "theirs"];
+    const { state: mergeEditorState, view: mergeEditorView, commands: mergeEditorCommands } = mergeCodeMirror;
+    const setMergeResult = mergeEditorState.StateEffect.define();
+    const setMergePaint = mergeEditorState.StateEffect.define();
+
+    function normalizeMergeText(text) {
+      return text.replace(/\r\n?/g, "\n");
+    }
+
+    function mergeTextOffsets(values) {
+      const offsets = [0];
+      for (const value of values) offsets.push(offsets.at(-1) + normalizeMergeText(value).length);
+      return offsets;
+    }
+
+    function editMergeValues(values, changes) {
+      const offsets = mergeTextOffsets(values);
+      const edits = values.map(() => []);
+      const defaultEol = values.join("").match(/\r\n|\n|\r/)?.[0] ?? "\n";
+      let index = 0;
+      changes.iterChanges((from, to, _from, _to, insertion) => {
+        while (index + 1 < values.length && offsets[index + 1] <= from) index++;
+        const eol = values[index].match(/\r\n|\n|\r/)?.[0] ?? defaultEol;
+        for (let part = index; part < values.length; part++) {
+          edits[part].push({
+            from: Math.max(0, from - offsets[part]),
+            to: Math.min(to, offsets[part + 1]) - offsets[part],
+            insert: part === index ? insertion.toString().replace(/\n/g, eol) : "",
+          });
+          if (offsets[part + 1] >= to) break;
+        }
+      });
+      return values.map((value, part) => {
+        if (!edits[part].length) return value;
+        const pairs = Array.from(value.matchAll(/\r\n/g), (match, i) => match.index - i);
+        let extra = 0;
+        function rawOffset(position) {
+          while (extra < pairs.length && pairs[extra] < position) extra++;
+          return position + extra;
+        }
+        let end = 0;
+        const pieces = [];
+        for (const edit of edits[part]) {
+          pieces.push(value.slice(end, rawOffset(edit.from)), edit.insert);
+          end = rawOffset(edit.to);
+        }
+        return pieces.join("") + value.slice(end);
+      });
+    }
+
+    const mergeResultField = mergeEditorState.StateField.define({
+      create: () => ({ values: [], handledSides: {}, mode: undefined }),
+      update(result, transaction) {
+        for (const effect of transaction.effects) if (effect.is(setMergeResult)) return effect.value;
+        return transaction.docChanged ? { ...result, values: editMergeValues(result.values, transaction.changes) } : result;
+      },
+    });
+
+    const mergePaintField = mergeEditorState.StateField.define({
+      create: () => mergeEditorView.Decoration.none,
+      update(paint, transaction) {
+        for (const effect of transaction.effects) if (effect.is(setMergePaint)) return effect.value;
+        return paint.map(transaction.changes);
+      },
+      provide: (field) => mergeEditorView.EditorView.decorations.from(field),
+    });
+
+    class MergeDeletionBoundary extends mergeEditorView.WidgetType {
+      get estimatedHeight() { return 0; }
+      toDOM(view) {
+        const node = view.dom.ownerDocument.createElement("div");
+        node.className = "dshMergeDeletionBoundary";
+        node.setAttribute("aria-hidden", "true");
+        return node;
+      }
+    }
+
+    function mergeSideIsPending(block, side, handled) {
+      return !handled?.[side] && (block.kind === "conflict" || block[side] !== block.base);
+    }
+
+    function mergeResultRanges(values) {
+      const offsets = mergeTextOffsets(values);
+      const doc = mergeEditorState.Text.of(values.map(normalizeMergeText).join("").split("\n"));
+      const rowsBefore = (position) => {
+        const line = doc.lineAt(position);
+        return line.number - (position === line.from ? 1 : 0);
+      };
+      return values.map((_, index) => {
+        const from = offsets[index];
+        const to = offsets[index + 1];
+        return { from, to, top: rowsBefore(from), bottom: rowsBefore(to) };
+      });
+    }
+
+    function MergeConnections({ side, blocks, column, resultColumn, ranges, result }) {
+      let rowsBefore = 0;
+      const paths = blocks.flatMap((block, index) => {
+        const part = column.parts[index];
+        const start = rowsBefore;
+        rowsBefore += part.rows.length;
+        const pendingConflict = block.kind === "conflict" && mergeSideIsPending(block, side, result.handledSides[index]);
+        if (!pendingConflict && block[side] === result.values[index]) return [];
+        const { top, bottom } = ranges[index];
+        const resultPart = resultColumn.parts[index];
+        const change = pendingConflict ? "conflict"
+          : part.deletedBaseLines.size || resultPart.deletedBaseLines.size ? "deleted"
+          : rowsBefore - start !== bottom - top ? "added" : "changed";
+        const sideRange = { top: start, bottom: rowsBefore };
+        const [left, right] = side === "ours" ? [sideRange, ranges[index]] : [ranges[index], sideRange];
+        return [jsx("path", { className: "dshDiffConnection", d: diffConnectionPath(left, right, 48), "data-change": change }, index)];
+      });
+      return jsx("svg", { className: "dshMergeConnections", "data-side": side, "aria-hidden": true, children: paths });
+    }
+
+    function paintMergeResult(doc, blocks, columns, ranges, result, current) {
+      const { Decoration } = mergeEditorView;
+      const decorations = [];
+      for (const [index, part] of ranges.entries()) {
+        const { rows, deletedAfter } = columns.result.parts[index];
+        if (!rows.length && deletedAfter) {
+          const line = doc.lineAt(part.from);
+          const before = part.from === line.from;
+          const position = before && part.from > 0 ? part.from - 1 : before ? 0 : line.to;
+          decorations.push(Decoration.widget({
+            block: true, side: position === 0 && part.from === 0 ? -1 : 1, widget: new MergeDeletionBoundary(),
+          }).range(position));
+        }
+        const conflict = blocks[index].kind === "conflict";
+        const pendingSides = mergeSides.filter((side) => mergeSideIsPending(blocks[index], side, result.handledSides[index]));
+        let position = part.from;
+        for (const [i, row] of rows.entries()) {
+          const line = doc.lineAt(position);
+          const marked = conflict && pendingSides.some((side) => columns[side].parts[index].changedBaseLines.has(row.baseLine));
+          const deleted = !row.change && pendingSides.some((side) => columns[side].parts[index].deletedBaseLines.has(row.baseLine));
+          const trailingDeletion = i === rows.length - 1 ? deletedAfter : undefined;
+          const changedResult = row.change || row.deletedBefore || trailingDeletion;
+          const change = marked || (conflict && pendingSides.length && changedResult)
+            ? "conflict" : deleted ? "deleted" : row.change?.kind;
+          const attributes = {};
+          if (change) attributes["data-change"] = change;
+          if (row.deletedBefore) attributes["data-deleted-before"] = row.deletedBefore;
+          if (trailingDeletion) attributes["data-deleted-after"] = trailingDeletion;
+          if (current === index) attributes["data-current"] = "true";
+          if (Object.keys(attributes).length) {
+            decorations.push(Decoration.line({ attributes }).range(line.from));
+          }
+          let inlineRanges = row.inlineRanges;
+          if (marked && !row.change) {
+            const pendingRanges = pendingSides.flatMap((side) => columns[side].parts[index].baseInlineRanges.get(row.baseLine) ?? []);
+            pendingRanges.sort(([left], [right]) => left - right);
+            inlineRanges = [];
+            for (const [from, to] of pendingRanges) {
+              const lastRange = inlineRanges.at(-1);
+              if (lastRange && from <= lastRange[1]) lastRange[1] = Math.max(lastRange[1], to);
+              else inlineRanges.push([from, to]);
+            }
+          }
+          for (const [from, to] of inlineRanges) {
+            decorations.push(Decoration.mark({ class: "dshGitCompareInline" }).range(position + from, position + to));
+          }
+          position += row.text.length + Number(position + row.text.length < part.to);
+        }
+      }
+      for (let number = 1; number <= doc.lines; number++) {
+        const line = doc.line(number);
+        let position = line.from;
+        const tokens = comparisonTokens(line.text, columns.result.colors?.[number - 1], columns.result.fallback);
+        for (const token of tokens) {
+          const end = position + token.text.length;
+          if (end > position && (token.cls || token.style?.color)) {
+            decorations.push(Decoration.mark({
+              class: token.cls ? "tok-" + token.cls : undefined,
+              attributes: token.style?.color ? { style: "color:" + token.style.color } : undefined,
+            }).range(position, end));
+          }
+          position = end;
+        }
+      }
+      return Decoration.set(decorations, true);
+    }
+
+    function MergeResultEditor({ editorRef, result, blocks, columns, ranges, current, saving, onResult }) {
+      const host = react.useRef(null);
+      const latest = react.useRef({ result, onResult });
+      latest.current = { result, onResult };
+      const editable = react.useMemo(() => new mergeEditorState.Compartment(), []);
+      const paint = react.useMemo(() => ({ blocks, columns, ranges, result, current }), [blocks, columns, ranges, result, current]);
+      react.useLayoutEffect(() => {
+        const { EditorView, drawSelection, keymap, lineNumbers } = mergeEditorView;
+        const { defaultKeymap, history, historyKeymap, invertedEffects } = mergeEditorCommands;
+        const initial = latest.current.result;
+        const view = new EditorView({
+          parent: host.current,
+          state: mergeEditorState.EditorState.create({
+            doc: initial.values.map(normalizeMergeText).join(""),
+            extensions: [
+              mergeResultField.init(() => initial), mergePaintField, history(), drawSelection(), lineNumbers(),
+              keymap.of([...defaultKeymap, ...historyKeymap]),
+              editable.of(EditorView.editable.of(true)),
+              EditorView.contentAttributes.of({ "aria-label": "编辑合并结果", spellcheck: "false" }),
+              invertedEffects.of((transaction) => {
+                const previous = transaction.startState.field(mergeResultField);
+                return previous === transaction.state.field(mergeResultField) ? [] : [setMergeResult.of(previous)];
+              }),
+              EditorView.updateListener.of((update) => {
+                const previous = update.startState.field(mergeResultField);
+                const next = update.state.field(mergeResultField);
+                if (previous !== next) latest.current.onResult(next);
+              }),
+            ],
+          }),
+        });
+        editorRef.current = view;
+        return () => {
+          editorRef.current = null;
+          view.destroy();
+        };
+      }, [editable, editorRef]);
+      react.useLayoutEffect(() => {
+        const view = editorRef.current;
+        view.dispatch({
+          effects: setMergePaint.of(paintMergeResult(view.state.doc, paint.blocks, paint.columns, paint.ranges, paint.result, paint.current)),
+          annotations: mergeEditorState.Transaction.addToHistory.of(false),
+        });
+      }, [editorRef, paint]);
+      react.useLayoutEffect(() => {
+        editorRef.current.dispatch({ effects: editable.reconfigure([
+          mergeEditorView.EditorView.editable.of(!saving), mergeEditorState.EditorState.readOnly.of(saving),
+        ]) });
+      }, [editable, editorRef, saving]);
+      return jsx("div", { className: "dshMergeResult dshGitCompareRows", ref: host });
+    }
+
+    function MergeSideBlock({ block, side, index, column, current, handled, onDecide, nodeRef }) {
+      const pending = mergeSideIsPending(block, side, handled);
+      const left = side === "ours";
+      const caption = left ? "左侧" : "右侧";
+      const accept = "接受" + caption + "改动";
+      const reject = "拒绝" + caption + "改动";
+      const acceptButton = pending && conflictButton(accept, () => onDecide(index, side, true), { icon: left ? ">>" : "<<", title: accept });
+      const rejectButton = pending && conflictButton(reject, () => onDecide(index, side, false), { icon: "×", title: reject });
+      const gutter = jsxs("div", { className: "dshMergeGutter",
+        children: left ? [rejectButton, acceptButton] : [acceptButton, rejectButton],
+      });
+      const lines = jsx(MergeCodeLines, { column, index, conflict: pending && block.kind === "conflict" });
+      return jsxs("div", {
+        ref: nodeRef, style: { height: column.parts[index].rows.length * COMPARE_ROW_HEIGHT },
+        className: "dshMergeSide" + (left ? "" : " dshMergeSideRight") + (current ? " dshMergeCurrent" : ""),
+        "aria-label": block.kind === "context" ? undefined : caption + "改动块 " + (index + 1),
+        children: left ? [lines, gutter] : [gutter, lines],
+      });
+    }
+
+    function MergeConflictWindow({ path, merge, visible, onClose, onUpdate, onRefresh, drafts, onDraftChange, messages, reportMessage }) {
+      const dialog = react.useRef(null);
+      const blockRefs = react.useRef(new Map());
+      const editorRef = react.useRef(null);
+      const [selected, setSelected] = react.useState("");
+      const [loaded, setLoaded] = react.useState(null);
+      const [loadFailed, setLoadFailed] = react.useState(false);
+      const [saving, setSaving] = react.useState(false);
+      const [confirmation, setConfirmation] = react.useState(null);
+      const cherryPick = merge.operation === "cherry-pick";
+      const rebase = merge.operation === "rebase";
+      const conflictTitle = rebase ? "解决变基冲突" : cherryPick ? "解决 Cherry-pick 冲突" : "解决合并冲突";
+      const finishLabel = rebase ? "继续变基" : cherryPick ? "继续 Cherry-pick" : "完成合并";
+      const abortLabel = rebase ? "中止变基" : "中止 Cherry-pick";
+      const skipLabel = "跳过当前提交";
+      const [cursor, setCursor] = react.useState(-1);
+      const [loadVersion, setLoadVersion] = react.useState(0);
+      const [, renderDraft] = react.useReducer((version) => version + 1, 0);
+      const entry = merge.entries.find((item) => item.id === selected) ?? merge.entries[0];
+      const id = entry?.id;
+      const model = loaded?.id === id && loaded?.path === path && loaded?.merge === merge ? loaded.model : null;
+      const draftKey = JSON.stringify([path, merge.mergeId, id]);
+      const draft = drafts.get(draftKey);
+      const stale = Boolean(draft && model && draft.revision !== model.revision);
+      const choice = draft?.choice;
+      const blocks = react.useMemo(() => model?.blocks ?? [], [model]);
+      const initialResult = react.useMemo(() => ({
+        values: blocks.map((block) => block.base), handledSides: {}, mode: undefined,
+      }), [blocks]);
+      const result = model && !stale ? draft?.result ?? initialResult : initialResult;
+      const mode = result.mode;
+      const changes = react.useMemo(() => blocks.flatMap((block, index) => block.kind === "context" ? [] : [index]), [blocks]);
+      const bases = react.useMemo(() => blocks.map(({ base }) => mergeDisplayLines(base)), [blocks]);
+      const leftValues = react.useMemo(() => blocks.map(({ ours }) => ours), [blocks]);
+      const rightValues = react.useMemo(() => blocks.map(({ theirs }) => theirs), [blocks]);
+      const resultValues = result.values;
+      const file = model?.kind === "text" ? model.path : "";
+      const ours = useMergeColumn(file, blocks, bases, leftValues);
+      const theirs = useMergeColumn(file, blocks, bases, rightValues);
+      const resultColumn = useMergeColumn(file, blocks, bases, resultValues);
+      const columns = react.useMemo(() => ({ ours, theirs, result: resultColumn }), [ours, theirs, resultColumn]);
+      const ranges = react.useMemo(() => mergeResultRanges(resultValues), [resultValues]);
+      const pending = changes.filter((index) => mergeSides.some((side) =>
+        mergeSideIsPending(blocks[index], side, result.handledSides[index])));
+      const applicable = pending.filter((index) => blocks[index].kind === "simple" && resultValues[index] === blocks[index].base);
+
+      react.useEffect(() => {
+        const element = dialog.current;
+        if (!element) return;
+        if (visible && !element.open) element.showModal();
+        if (!visible && element.open) {
+          element.close();
+          setConfirmation(null);
+        }
+      }, [visible]);
+
+      react.useEffect(() => {
+        if (!id || !visible) return;
+        let open = true;
+        setLoadFailed(false);
+        setCursor(-1);
+        gitCall("conflictDetail", { path, id }, GIT_GRAPH_ENDPOINT).then((response) => {
+          if (!open) return;
+          if (response.ok) setLoaded({ id, path, merge, model: response.value });
+          else {
+            setLoadFailed(true);
+            reportMessage("读取冲突版本", response.error?.message, true, path);
+          }
+        });
+        return () => { open = false; };
+      }, [id, path, merge, visible, loadVersion, reportMessage]);
+
+      function updateDraft(patch) {
+        drafts.set(draftKey, { ...drafts.get(draftKey), ...patch, revision: model.revision });
+        renderDraft();
+        onDraftChange();
+      }
+
+      function clearDraft() {
+        drafts.delete(draftKey);
+        renderDraft();
+        onDraftChange();
+      }
+
+      function select(id) {
+        setSelected(id);
+        setLoadFailed(false);
+      }
+
+      function jump(step) {
+        const next = step < 0 && cursor < 0 ? changes.length - 1 : cursor + step;
+        if (next < 0 || next >= changes.length) return;
+        setCursor(next);
+        blockRefs.current.get(changes[next])?.scrollIntoView({ block: "center", inline: "nearest" });
+      }
+
+      function updateResult(next) {
+        const view = editorRef.current;
+        const previous = view.state.field(mergeResultField);
+        const offsets = mergeTextOffsets(previous.values);
+        const edits = next.values.flatMap((value, index) => {
+          const insert = normalizeMergeText(value);
+          return insert === normalizeMergeText(previous.values[index]) ? [] : [
+            { from: offsets[index], to: offsets[index + 1], insert },
+          ];
+        });
+        view.dispatch({
+          changes: edits,
+          effects: setMergeResult.of(next),
+          annotations: mergeEditorCommands.isolateHistory.of("full"),
+        });
+      }
+
+      function decideBlockSide(index, side, accept) {
+        const values = result.values.slice();
+        if (accept) values[index] = blocks[index][side];
+        updateResult({
+          ...result, values,
+          handledSides: { ...result.handledSides, [index]: { ...result.handledSides[index], [side]: true } },
+        });
+      }
+
+      function acceptFileSide(side) {
+        const handledSides = Object.fromEntries(changes.map((index) => [index, { ours: true, theirs: true }]));
+        updateResult({ values: side === "ours" ? leftValues : rightValues, handledSides, mode: side });
+      }
+
+      function autoMerge() {
+        const values = result.values.slice();
+        const handledSides = { ...result.handledSides };
+        for (const index of applicable) {
+          values[index] = blocks[index].auto;
+          handledSides[index] = { ours: true, theirs: true };
+        }
+        updateResult({ ...result, values, handledSides });
+      }
+
+      async function apply() {
+        setSaving(true);
+        const data = model.blocks
+          ? { choice: "text", mode, content: result.values.join("") }
+          : { choice };
+        const response = await gitCall("resolveConflict", { path, id, revision: model.revision, ...data }, GIT_GRAPH_ENDPOINT);
+        setSaving(false);
+        if (!response.ok) {
+          reportMessage("应用合并结果", response.error?.message, true, path);
+          return;
+        }
+        clearDraft();
+        reportMessage("应用合并结果", model.group ? "未选择的文件副本仍在工作区，可检查后自行清理。" : entry.path, false, path);
+        const next = response.value.entries.find((item) => item.path.localeCompare(entry.path) > 0) ?? response.value.entries[0];
+        setSelected(next?.id ?? "");
+        onUpdate(response.value);
+      }
+
+      async function finish(action = "continue") {
+        setSaving(true);
+        const op = rebase ? { continue: "continueRebase", skip: "skipRebase", abort: "abortRebase" }[action]
+          : cherryPick ? (action === "abort" ? "abortCherryPick" : "continueCherryPick") : "finishMerge";
+        const response = await gitCall(op, { path, mergeId: merge.mergeId }, GIT_GRAPH_ENDPOINT);
+        setSaving(false);
+        setConfirmation(null);
+        const label = action === "skip" ? skipLabel : action === "abort" ? abortLabel : finishLabel;
+        reportMessage(label, response.error?.message, !response.ok, path);
+        const next = response.ok ? response.value.mergeState ?? response.value : response.error?.mergeState;
+        if (next && (!next.active || next.mergeId !== merge.mergeId)) {
+          for (const key of drafts.keys()) {
+            const [draftPath, operationId] = JSON.parse(key);
+            if (draftPath === path && operationId === merge.mergeId) drafts.delete(key);
+          }
+          onDraftChange();
+        }
+        if (next) onUpdate(next);
+      }
+
+      function renderSide(side, caption, image) {
+        const version = model.versions?.[side];
+        const label = !version ? "确认删除" : model.kind === "rename/delete" ? "保留新路径"
+          : model.kind === "modify/delete" ? "保留文件" : side === "ours" ? "保留当前版本" : "采用传入版本";
+        return jsxs("div", { className: "dshMergeOption", children: [
+          jsx("strong", { children: caption }),
+          image ? jsx("img", { src: image, alt: caption }) : null,
+          version ? jsx("code", { title: version.oid, children: version.mode + " · " + version.oid.slice(0, 12) }) : null,
+          conflictButton(label, () => updateDraft({ choice: version ? side : "delete" }), { primary: choice === (version ? side : "delete") }),
+        ] });
+      }
+
+      function renderEditor() {
+        if (!entry) return jsx("p", { className: "dshMergeMessage", children: "没有待处理的冲突。可以检查暂存结果，再点击「" + finishLabel + "」。" });
+        if (!model) return loadFailed ? null : jsx("p", { className: "dshMergeMessage", children: "正在读取冲突版本…" });
+        if (stale) return jsxs("div", { className: "dshMergeMessage", children: [
+          jsx("p", { children: "工作区中的冲突版本已变化。确认放弃旧草稿后，可编辑最新版本。" }),
+          conflictButton("放弃旧草稿", clearDraft),
+        ] });
+        if (model.kind === "path") return jsxs("div", { className: "dshMergeMessage", children: [
+          jsx("strong", { children: "路径冲突 · " + (model.original ?? model.path) }),
+          jsx("p", { children: "请在工作区检查冲突路径，处理并暂存后点「刷新」。" }),
+        ] });
+        if (model.group) return jsxs("div", { className: "dshMergeOptions", children: [
+          jsx("p", { className: "dshMergeMessage", children: "原路径：" + model.group.original }),
+          conflictButton("保留当前路径：" + model.group.ours, () => updateDraft({ choice: "ours" }), { primary: choice === "ours" }),
+          conflictButton("保留传入路径：" + model.group.theirs, () => updateDraft({ choice: "theirs" }), { primary: choice === "theirs" }),
+        ] });
+        if (!model.blocks) return jsxs("div", { className: "dshMergeOptions", children: [
+          jsx("p", { className: "dshMergeMessage", children: model.original ? "原路径：" + model.original : (CONFLICT_KINDS[model.kind] ?? "") }),
+          renderSide("ours", "当前版本", model.images?.[0]),
+          renderSide("theirs", "传入版本", model.images?.[1]),
+        ] });
+        const [leftColumn, rightColumn] = mergeSides.map((side) => jsx("div", { className: "dshMergeCell dshMergeColumn", "data-side": side,
+          children: blocks.map((block, index) => jsx(MergeSideBlock, {
+            block, index, side, column: columns[side], current: changes[cursor] === index,
+            handled: result.handledSides[index], onDecide: decideBlockSide,
+            nodeRef: side === "ours" ? (node) => {
+              if (node) blockRefs.current.set(index, node);
+              else blockRefs.current.delete(index);
+            } : undefined,
+          }, index)),
+        }, side));
+        return jsxs("div", { className: "dshMergeCode", children: [
+          jsxs("div", { className: "dshMergeCodeHead", children: [
+            jsx("strong", { children: "当前版本" }), jsx("strong", { children: "合并结果" }), jsx("strong", { children: "传入版本" }),
+          ] }),
+          model.modeChoice ? jsxs("label", { className: "dshMergeMode", children: [
+            "文件模式", jsx("select", { value: mode ?? "", onChange: (event) => updateResult({ ...result, mode: event.target.value }), children: [
+              jsx("option", { value: "", children: "选择模式" }),
+              jsx("option", { value: "ours", children: model.versions.ours.mode }),
+              jsx("option", { value: "theirs", children: model.versions.theirs.mode }),
+            ] }),
+          ] }) : null,
+          jsx("div", { className: "dshMergeCodeBody", children: [
+            leftColumn,
+            jsx(MergeResultEditor, {
+              editorRef, result, blocks, columns, ranges, current: changes[cursor], saving,
+              onResult: (next) => updateDraft({ result: next }),
+            }, model.revision),
+            rightColumn,
+            ...mergeSides.map((side) => jsx(MergeConnections, {
+              side, blocks, column: columns[side], resultColumn, ranges, result,
+            }, side + "-connections")),
+          ] }),
+        ] });
+      }
+
+      const ready = model && !stale && (model.blocks ? pending.length === 0 && (!model.modeChoice || mode) : Boolean(choice));
+      return jsxs("dialog", {
+        ref: dialog, className: "dshMergeDialog", "aria-label": conflictTitle,
+        onCancel: (event) => {
+          event.preventDefault();
+          if (!saving) {
+            if (confirmation) setConfirmation(null);
+            else onClose();
+          }
+        },
+        children: [
+          jsxs("header", { className: "dshMergeHeader", children: [
+            jsx("h2", { children: conflictTitle }),
+            merge.replaying ? jsx("code", { title: merge.replaying, children: "正在重放 " + merge.replaying.slice(0, 7) }) : null,
+            jsx("span", { children: merge.files.length + " 个待处理路径" }),
+            conflictButton("刷新", () => { setLoadVersion((version) => version + 1); onRefresh(); }, { disabled: saving }),
+            conflictButton("关闭", onClose, { disabled: saving, icon: "×" }),
+          ] }),
+          jsxs("div", { className: "dshMergeLayout", children: [
+            jsxs("aside", { className: "dshMergeFiles", "aria-label": "冲突文件", children: [
+              jsxs("div", { className: "dshMergeFileHead", children: [
+                jsx("span", { children: "文件" }), jsx("span", { children: rebase ? "新基准侧" : "当前" }), jsx("span", { children: rebase ? "原提交侧" : "传入" }),
+              ] }),
+              ...merge.entries.map((item) => {
+                const row = (rowData) => jsxs("button", {
+                  type: "button", className: "dshMergeFile",
+                  "aria-current": id === item.id ? "true" : undefined,
+                  onClick: () => select(item.id), disabled: saving, title: rowData.path,
+                  children: [
+                    jsx("span", { className: "dshMergeFilename", children: rowData.path }),
+                    jsx("span", { children: rowData.ours }),
+                    jsx("span", { children: rowData.theirs }),
+                  ],
+                }, rowData.path);
+                return item.rows ? jsxs("details", {
+                  open: true, children: [jsx("summary", { children: "重命名冲突 · " + item.path }), ...item.rows.map(row)],
+                }, item.id) : row(item);
+              }),
+            ] }),
+            jsxs("main", { className: "dshMergeMain", children: [
+              jsxs("div", { className: "dshMergeToolbar", children: [
+                jsx("strong", { title: entry?.path, children: entry?.path }),
+                model?.blocks ? jsxs(Fragment, { children: [
+                  conflictButton("上一改动块", () => jump(-1), { icon: "↑", title: "上一改动块", disabled: !changes.length || cursor === 0 || stale || saving }),
+                  conflictButton("下一改动块", () => jump(1), { icon: "↓", title: "下一改动块", disabled: !changes.length || cursor >= changes.length - 1 || stale || saving }),
+                  conflictButton("接受左侧", () => acceptFileSide("ours"), {
+                    title: "用完整的当前版本替换合并结果", disabled: stale || saving,
+                  }),
+                  conflictButton("接受右侧", () => acceptFileSide("theirs"), {
+                    title: "用完整的传入版本替换合并结果", disabled: stale || saving,
+                  }),
+                  conflictButton("应用全部非冲突改动", autoMerge, {
+                    icon: "🪄", title: "应用当前文件的非冲突改动", disabled: !applicable.length || stale || saving,
+                  }),
+                  jsx("span", { children: pending.filter((index) => blocks[index].kind === "conflict").length + " 处冲突" }),
+                ] }) : null,
+              ] }),
+              jsx("div", { className: "dshMergeScroll", children: jsx("fieldset", {
+                className: "dshMergeEditor", disabled: saving, children: renderEditor(),
+              }) }),
+            ] }),
+          ] }),
+          jsxs("footer", { className: "dshMergeFooter", children: confirmation ? [
+            jsx("span", { role: "alert", children: confirmation === "skip" ? "跳过会丢弃当前提交的改动及冲突处理结果，然后重放后续提交。"
+              : rebase ? "中止会丢弃本次变基的处理结果，并将当前分支恢复到变基前。"
+              : "中止后，本次 Cherry-pick 的改动及冲突处理结果将被丢弃。" }),
+            conflictButton("取消", () => setConfirmation(null), { disabled: saving }),
+            conflictButton(confirmation === "skip" ? "确认跳过" : "确认中止", () => finish(confirmation), { disabled: saving, primary: true }),
+          ] : [
+            entry ? conflictButton("应用", apply, { disabled: !ready || saving, primary: true }) : null,
+            rebase ? conflictButton(skipLabel, () => setConfirmation("skip"), { disabled: saving || !merge.replaying }) : null,
+            rebase || cherryPick ? conflictButton(abortLabel, () => setConfirmation("abort"), { disabled: saving }) : null,
+            conflictButton(finishLabel, () => finish(), { disabled: Boolean(merge.files.length) || saving, primary: !entry }),
+          ] }),
+          visible ? jsx(GitMessageLog, { messages }) : null,
+        ],
+      });
+    }
+
     // ── full-screen Git panel ───────────────────────────────────────────────
+    const gitOperationNames = {
+      commit: "提交", push: "推送", pull: "拉取并合并", fetch: "Fetch",
+      merge: "合并", rebase: "变基", cherryPick: "Cherry-pick", stage: "暂存", unstage: "取消暂存", discard: "丢弃改动", remove: "移除文件",
+      switchBranch: "切换分支", switchTag: "切换标签", newBranch: "创建分支",
+      deleteBranch: "删除分支", renameBranch: "重命名分支",
+    };
+
+    function resizeCommitMessage(input) {
+      input.style.height = "auto";
+      input.style.height = input.scrollHeight + input.offsetHeight - input.clientHeight + "px";
+    }
+
+    function GitSplitHandle({ rows = false, messageLog = false, onResize }) {
+      const drag = react.useRef(null);
+      const axis = rows ? "height" : "width";
+      const position = (event) => rows ? event.clientY : event.clientX;
+      const currentSize = (handle) => (messageLog ? handle.parentElement : handle.previousElementSibling).getBoundingClientRect()[axis];
+      const measure = (handle, requested) => {
+        const container = messageLog ? handle.parentElement.parentElement : handle.parentElement;
+        const total = container.getBoundingClientRect()[axis];
+        const pivot = total * (messageLog ? 0.42 : rows ? 0.48 : 0.44);
+        const minimum = messageLog ? handle.offsetHeight + handle.nextElementSibling.offsetHeight + 18 : rows ? 64 : 180;
+        const min = Math.min(pivot, minimum);
+        const max = messageLog ? pivot : Math.max(pivot, total - (rows ? 70 : 246));
+        const size = Math.max(min, Math.min(max, requested));
+        const percent = total ? size / total * 100 : 0;
+        return { value: rows && !messageLog ? percent + "%" : size + "px", percent };
+      };
+      const update = (handle, requested) => {
+        const { value, percent } = measure(handle, requested);
+        const property = messageLog ? "--dsh-git-message-height" : rows ? "--dsh-git-staged-share" : "--dsh-git-files-width";
+        handle.parentElement.style.setProperty(property, value);
+        handle.setAttribute("aria-valuenow", String(Math.round(percent)));
+        return value;
+      };
+      return jsx("div", {
+        className: "dshGitSplitHandle " + (rows ? "dshGitSplitHandleRows" : "dshGitSplitHandleColumns"),
+        role: "separator",
+        "aria-orientation": rows ? "horizontal" : "vertical",
+        "aria-label": messageLog ? "调整 Git 消息栏高度" : rows ? "调整已暂存与未暂存列表高度" : "调整文件列表与变更详情宽度",
+        "aria-valuenow": 50,
+        tabIndex: 0,
+        onFocus: (event) => {
+          const handle = event.currentTarget;
+          const size = currentSize(handle);
+          handle.setAttribute("aria-valuenow", String(Math.round(measure(handle, size).percent)));
+        },
+        onPointerDown: (event) => {
+          if (event.button !== 0 || drag.current) return;
+          const handle = event.currentTarget;
+          handle.focus({ preventScroll: true });
+          handle.setPointerCapture(event.pointerId);
+          handle.setAttribute("data-dragging", "");
+          drag.current = {
+            pointerId: event.pointerId,
+            startPosition: position(event),
+            startSize: currentSize(handle),
+          };
+          event.preventDefault();
+        },
+        onPointerMove: (event) => {
+          const active = drag.current;
+          if (active?.pointerId !== event.pointerId) return;
+          const delta = position(event) - active.startPosition;
+          active.value = update(event.currentTarget, active.startSize + (messageLog ? -delta : delta));
+        },
+        onLostPointerCapture: (event) => {
+          const active = drag.current;
+          if (active?.pointerId !== event.pointerId) return;
+          drag.current = null;
+          event.currentTarget.removeAttribute("data-dragging");
+          if (active.value) onResize(active.value);
+        },
+        onKeyDown: (event) => {
+          const decrease = rows ? "ArrowUp" : "ArrowLeft";
+          const increase = rows ? "ArrowDown" : "ArrowRight";
+          if (event.key !== decrease && event.key !== increase) return;
+          event.preventDefault();
+          const handle = event.currentTarget;
+          const delta = event.key === decrease ? -16 : 16;
+          onResize(update(handle, currentSize(handle) + (messageLog ? -delta : delta)));
+        },
+      });
+    }
+
+    // 页签卸载时保留本次应用运行期间各会话的折叠状态。
+    const collapsedChangesBySession = new Set();
+
     function GitView(props) {
       // Conversation view standard kit guarantees useSessions — call it
       // UNCONDITIONALLY (a conditional call would make React's hook count flip
@@ -701,8 +2579,20 @@ window.__ModuleLoader__.load({
         const entry = s.byId ? s.byId[cur] : undefined;
         return entry && typeof entry.cwd === "string" ? entry.cwd : "";
       });
+      const changesSession = props.sessionId || sessionCwd;
+      const changesId = react.useId();
+      const [, refreshChangesVisibility] = react.useReducer((revision) => revision + 1, 0);
+      const changesCollapsed = collapsedChangesBySession.has(changesSession);
+      const changesToggleLabel = changesCollapsed ? "展开变更区" : "收起变更区";
+      const setChangesCollapsed = (collapsed) => {
+        if (collapsed === collapsedChangesBySession.has(changesSession)) return;
+        if (collapsed) collapsedChangesBySession.add(changesSession);
+        else collapsedChangesBySession.delete(changesSession);
+        refreshChangesVisibility();
+      };
       const [cwd, setCwd] = react.useState("");
       const [branch, setBranch] = react.useState("");
+      const [statusPath, setStatusPath] = react.useState("");
       const [upstream, setUpstream] = react.useState("");
       const [ahead, setAhead] = react.useState(0);
       const [behind, setBehind] = react.useState(0);
@@ -721,13 +2611,21 @@ window.__ModuleLoader__.load({
       const [rootIsRepo, setRootIsRepo] = react.useState(false);
       const [reposTruncated, setReposTruncated] = react.useState("");
       const [reposTag, setReposTag] = react.useState("");
+      const [containingRepo, setContainingRepo] = react.useState("");
+      const [repoScanError, setRepoScanError] = react.useState(false);
+      const [repoScanRevision, setRepoScanRevision] = react.useState(0);
       // 「用户已手动选择子仓」标记：作用域 = 当前 sessionCwd，会话根变化时复位；
       // 跨会话不复位会错误抑制新会话的「自动进入首个子仓」，cwd 停在非仓库根报错。
       const repoPickedRef = react.useRef(false);
       const [graph, setGraph] = react.useState([]);
+      const [graphError, setGraphError] = react.useState(false);
       const [loading, setLoading] = react.useState(false);
-      const [error, setError] = react.useState(null);
-      const [output, setOutput] = react.useState("");
+      const [messages, setMessages] = react.useState([]);
+      const reportMessage = react.useCallback((operation, text, failed, path) => {
+        setMessages((previous) => [...previous, { operation, text, failed, path }]);
+      }, []);
+      const repoRevision = react.useRef(0);
+      const manualScan = react.useRef("");
       const [message, setMessage] = react.useState("");
       const msgRef = react.useRef(null);
       const branchSelectRef = react.useRef(null);
@@ -735,15 +2633,36 @@ window.__ModuleLoader__.load({
       const repoSelectRef = react.useRef(null);
       const [diffFile, setDiffFile] = react.useState(null);
       const diffFileRef = react.useRef(null);
-      const [diffText, setDiffText] = react.useState("");
-      const [diffTruncated, setDiffTruncated] = react.useState(false);
+      const diffGroupRef = react.useRef(null);
+      const refreshRequestRef = react.useRef(0);
+      const [diffOriginal, setDiffOriginal] = react.useState(undefined);
+      const [diffUntracked, setDiffUntracked] = react.useState(false);
+      const [comparisonRevision, setComparisonRevision] = react.useState(0);
       const [diffStaged, setDiffStaged] = react.useState(false);
       const [selectedCommit, setSelectedCommit] = react.useState(null);
-      const [commitFiles, setCommitFiles] = react.useState(null); // null = working-tree mode
+      const [filesWidth, setFilesWidth] = react.useState("300px");
+      const [stagedShare, setStagedShare] = react.useState("50%");
+      react.useLayoutEffect(() => {
+        const input = msgRef.current;
+        if (!input) return;
+        resizeCommitMessage(input);
+        if (typeof ResizeObserver === "undefined") return;
+        let width = input.offsetWidth;
+        const observer = new ResizeObserver(() => {
+          if (width === input.offsetWidth) return;
+          resizeCommitMessage(input);
+          width = input.offsetWidth;
+        });
+        observer.observe(input);
+        return () => observer.disconnect();
+      }, [selectedCommit]);
+      const [commitSelection, setCommitSelection] = react.useState([]);
+      const [commitMenu, setCommitMenu] = react.useState(null);
+      const [comparison, setComparison] = react.useState(null);
+      const commitFiles = comparison?.files;
       const [commitFile, setCommitFile] = react.useState(null);
-      const [selectedCommitText, setSelectedCommitText] = react.useState("");
-      const [commitDiffTruncated, setCommitDiffTruncated] = react.useState(false);
-      const [rightTab, setRightTab] = react.useState("diff"); // diff | file | blame
+      const commitRequestRef = react.useRef(0);
+      const [rightTab, setRightTab] = react.useState("diff");
       // History band height (drag-resizable; leave room for the diff).
       const [historyH, setHistoryH] = react.useState(140);
       const historyDragRef = react.useRef(null);
@@ -763,20 +2682,29 @@ window.__ModuleLoader__.load({
         window.addEventListener("mousemove", move);
         window.addEventListener("mouseup", up);
       };
-      const [fileViewText, setFileViewText] = react.useState("");
-      const [fileViewHeadText, setFileViewHeadText] = react.useState("");
-      const [fileLog, setFileLog] = react.useState([]);
-      const [blameLines, setBlameLines] = react.useState([]);
       const [branchMenu, setBranchMenu] = react.useState(null); // null | "local" | "remote"
-      const [branchFromOpen, setBranchFromOpen] = react.useState(false);
+      const [branchFromCommit, setBranchFromCommit] = react.useState(null);
       const LOCAL_SHOW = 6;
       const REMOTE_SHOW = 4;
       const [busy, setBusy] = react.useState(false);
+      const gitIconTipId = react.useId();
       const [newBranchName, setNewBranchName] = react.useState("");
-      const [mergeTarget, setMergeTarget] = react.useState("");
       const [confirmDelete, setConfirmDelete] = react.useState(null);
       const [modal, setModal] = react.useState(null); // {title, body, action}
-      const [conflicts, setConflicts] = react.useState([]);
+      const [mergeStatus, setMergeStatus] = react.useState(null);
+      const [mergeWindow, setMergeWindow] = react.useState(false);
+      const mergeDrafts = react.useRef(new Map());
+      const [hasMergeDrafts, setHasMergeDrafts] = react.useState(false);
+      const updateDraftStatus = () => setHasMergeDrafts(mergeDrafts.current.size > 0);
+      react.useEffect(() => {
+        if (!hasMergeDrafts) return;
+        function beforeUnload(event) {
+          event.preventDefault();
+          event.returnValue = "";
+        }
+        window.addEventListener("beforeunload", beforeUnload);
+        return () => window.removeEventListener("beforeunload", beforeUnload);
+      }, [hasMergeDrafts]);
       const [pathInput, setPathInput] = react.useState("");
       const [menuFor, setMenuFor] = react.useState(null); // 文件行 "⋯" 菜单打开的行 path
       // 文件太多时全量渲染会让 React 提交数万 DOM 节点、主线程卡死（git 本身很快）。
@@ -784,30 +2712,31 @@ window.__ModuleLoader__.load({
       const MAX_RENDER = 600;
       const [showAllFiles, setShowAllFiles] = react.useState(false);
 
-      // 切换仓库时清空右栏与选择残留（共 19 项）。message 与 textarea 内联高度必须
+      // 切换仓库时清空右栏与选择残留。message 与 textarea 内联高度必须
       // 一并重置：提交说明草稿不清会被误提交到新仓库；而受控 textarea 的高度只在
       // onChange 时重算，setMessage("") 的受控值变化不触发 onChange，不清内联高度
       // 会残留一个高的空输入框。
-      // 有意保留：newBranchName / mergeTarget / confirmDelete / modal / historyH
-      // （面板级偏好与瞬时 UI 态，切仓库无残留语义）。
       const resetView = () => {
         setDiffFile(null);
         diffFileRef.current = null;
-        setDiffText("");
-        setDiffTruncated(false);
+        diffGroupRef.current = null;
+        refreshRequestRef.current++;
+        setStatusPath("");
+        setDiffOriginal(undefined);
+        setDiffUntracked(false);
+        commitRequestRef.current++;
         setDiffStaged(false);
         setSelectedCommit(null);
-        setCommitFiles(null);
+        setCommitSelection([]);
+        setCommitMenu(null);
+        setBranchFromCommit(null);
+        setNewBranchName("");
+        setModal((current) => current?.rebase ? null : current);
+        setComparison(null);
         setCommitFile(null);
-        setSelectedCommitText("");
-        setCommitDiffTruncated(false);
         setRightTab("diff");
-        setFileViewText("");
-        setFileViewHeadText("");
-        setFileLog([]);
-        setBlameLines([]);
-        setError(null);
-        setOutput("");
+        repoRevision.current++;
+        setMergeWindow(false);
         setMessage("");
         if (msgRef.current) msgRef.current.style.height = "auto";
       };
@@ -818,6 +2747,8 @@ window.__ModuleLoader__.load({
         if (!path || path === cwd) return;
         repoPickedRef.current = true;
         resetView();
+        setGraph([]);
+        setGraphError(false);
         setCwd(path);
       };
 
@@ -848,80 +2779,99 @@ window.__ModuleLoader__.load({
       react.useEffect(() => {
         const onDocClick = (e) => {
           const t = e.target;
+          setCommitMenu(null);
           if (t && t.closest && t.closest(".dshGitMenuWrap")) return; // 点击菜单/⋯ 时不自动关闭
           setMenuFor(null);
         };
+        const onEscape = (e) => { if (e.key === "Escape") setCommitMenu(null); };
         document.addEventListener("click", onDocClick, false);
-        return () => document.removeEventListener("click", onDocClick, false);
+        document.addEventListener("keydown", onEscape);
+        return () => {
+          document.removeEventListener("click", onDocClick, false);
+          document.removeEventListener("keydown", onEscape);
+        };
       }, []);
 
-      // initialize from the current session's workspace cwd (computed at the
-      // sidebar entry level via useSessions), falling back to manual path input.
       react.useEffect(() => {
-        if (sessionCwd) setCwd(sessionCwd);
-        // 会话根变化：同步清空上一会话的仓库列表与新鲜度标签，旧会话数据不再渲染
-        // 切换器（新鲜度守卫由此转为纵深防御）；「已手动选择」标记也随之复位。
+        resetView();
+        setCwd("");
+        setLoading(false);
+        setBranch("");
+        setCurrentTag("");
+        setUpstream("");
+        setAhead(0);
+        setBehind(0);
+        setStaged([]);
+        setUnstaged([]);
+        setUntracked([]);
+        setBranches([]);
+        setTags([]);
+        setGraph([]);
+        setGraphError(false);
+        setMergeStatus(null);
+        setMergeWindow(false);
+        setSelfRepo(false);
         setRepos([]);
         setReposTag("");
+        setRootIsRepo(false);
+        setContainingRepo("");
+        setReposTruncated("");
+        setRepoScanError(false);
         repoPickedRef.current = false;
-        if (!sessionCwd) { setRootIsRepo(false); setReposTruncated(""); return; }
-        // 本 effect 只发起 listRepos（依赖里不含 repos，否则 repos 引用变化会重入
-        // 触发请求风暴）。闭包捕获发起请求时的 sessionCwd 作为 tag；响应落地时随
-        // repos 一并保存，供选仓 effect 判断新鲜度。tag 与 sessionCwd 同源同形态，
-        // 精确相等即可（响应 root 经宿主 realpath 归一化，形态可能与 sessionCwd 不同）。
+        if (!sessionCwd) return;
         const tag = sessionCwd;
         let stale = false;
-        gitCall("listRepos", { path: sessionCwd }).then((r) => {
-          // 乱序防护：会话根在响应返回前又变了，本响应已过期，直接丢弃。
+        gitCall("listRepos", { path: sessionCwd }).then((result) => {
           if (stale) return;
-          if (!r || !r.ok) {
-            // 请求失败：清空列表与 tag，回落现状 UI（不沿用旧会话数据）。
-            setRepos([]);
-            setRootIsRepo(false);
-            setReposTruncated("");
-            setReposTag("");
-            return;
+          if (result.ok) {
+            const value = result.value ?? {};
+            setRootIsRepo(value.rootIsRepo === true);
+            setContainingRepo(typeof value.containingRepo === "string" ? value.containingRepo : "");
+            setReposTruncated(typeof value.truncated === "string" ? value.truncated : "");
+            setRepos(Array.isArray(value.repos) ? value.repos : []);
+            if (manualScan.current === tag) reportMessage("扫描 Git 仓库", value.truncated, false, tag);
+          } else {
+            setRepoScanError(true);
+            reportMessage("扫描 Git 仓库", result.error?.message, true, tag);
           }
-          const v = r.value || {};
-          setRootIsRepo(v.rootIsRepo === true);
-          setReposTruncated(typeof v.truncated === "string" ? v.truncated : "");
-          setRepos(Array.isArray(v.repos) ? v.repos : []);
+          manualScan.current = "";
           setReposTag(tag);
         });
         return () => { stale = true; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [sessionCwd]);
+      }, [sessionCwd, repoScanRevision, reportMessage]);
 
-      // 选仓 effect（双 effect 结构之二）：只做选仓判断，绝不发请求。首判 tag 与
-      // 当前 sessionCwd 相等（新鲜度守卫）才允许动作——sessionCwd 变化后、新响应
-      // 到达前的窗口内 repos/rootIsRepo 仍是上一会话的值，不设守卫会把 cwd 劫持到
-      // 旧会话的子仓；依赖 [sessionCwd, repos] 同时使选仓动作与 effect 声明顺序无关。
       react.useEffect(() => {
-        if (!reposTag || reposTag !== sessionCwd) return; // 旧会话脏数据：本轮 no-op
-        if (repos.length === 0) return;
-        if (rootIsRepo) return;                           // 根即仓库：cwd 保持会话根
-        if (repoPickedRef.current) return;                // 用户已手动选择：不覆盖
-        // 会话根非仓库且有子仓：自动进入第一个子仓（顺带修复现状「非仓库根直接报错」）。
-        resetView();
-        setCwd(repos[0].path);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [sessionCwd, repos]);
+        if (reposTag !== sessionCwd || !sessionCwd || repoPickedRef.current) return;
+        const next = rootIsRepo ? repos.find((repo) => repo.relPath === ".")?.path || sessionCwd
+          : repos[0]?.path || containingRepo;
+        if (next) setCwd(next);
+      }, [sessionCwd, repos, reposTag, rootIsRepo, containingRepo]);
 
-      const activePath = cwd;
+      const activePath = reposTag === sessionCwd ? cwd : "";
+      const merge = mergeStatus?.path === activePath ? mergeStatus.value : null;
+      const scanningRepos = Boolean(sessionCwd && reposTag !== sessionCwd);
+      const repoNotice = scanningRepos ? "正在查找 Git 仓库…"
+        : repoScanError ? ""
+        : !sessionCwd ? "当前会话没有工作目录"
+        : reposTruncated ? "扫描范围内未找到 Git 仓库，部分目录尚未扫描"
+        : "当前工作目录及其扫描范围内未找到 Git 仓库";
 
-      const refresh = react.useCallback(async (pathArg) => {
+      const refresh = react.useCallback(async (pathArg, reportSuccess = false) => {
         const p = pathArg ?? activePath;
         if (!p) return;
+        const request = ++refreshRequestRef.current;
         setLoading(true);
-        setError(null);
         const [st, br, gr, cf, tg] = await Promise.all([
           gitCall("status", { path: p }),
           gitCall("branches", { path: p }),
           gitCall("graphLog", { path: p, n: 500 }),
-          gitCall("conflicts", { path: p }),
+          gitCall("conflicts", { path: p }, GIT_GRAPH_ENDPOINT),
           gitCall("tags", { path: p }),
         ]);
+        if (request !== refreshRequestRef.current) return;
         setLoading(false);
+        setStatusPath(st.ok && br.ok && cf.ok ? p : "");
         if (st.ok) {
           setBranch(st.value.branch);
           setUpstream(st.value.upstream);
@@ -930,96 +2880,131 @@ window.__ModuleLoader__.load({
           setStaged(st.value.staged);
           setUnstaged(st.value.unstaged);
           setUntracked(st.value.untracked);
+          setComparisonRevision((previous) => previous + 1);
           // SourceTree-style: auto-select the first changed file so the diff
           // pane shows one file immediately (untracked → show its content).
           // Keeps the current selection when it is still in the list.
-          const allPaths = [...st.value.staged, ...st.value.unstaged, ...st.value.untracked].map((f) => f.path);
-          const keep = diffFileRef.current !== null && allPaths.includes(diffFileRef.current);
+          const groups = { staged: st.value.staged, unstaged: st.value.unstaged, untracked: st.value.untracked };
+          const currentFile = diffFileRef.current;
+          const keep = groups[diffGroupRef.current]?.some((file) => file.path === currentFile);
           if (!keep) {
-            const staged0 = st.value.staged[0];
-            const unstaged0 = st.value.unstaged[0];
-            const untracked0 = st.value.untracked[0];
-            if (staged0) showDiff(staged0.path, true);
-            else if (unstaged0) showDiff(unstaged0.path, false);
-            else if (untracked0) showFile(untracked0.path);
+            const moved = Object.entries(groups).find(([, files]) => files.some((file) => file.path === currentFile));
+            if (moved) {
+              const [group, files] = moved;
+              const file = files.find((entry) => entry.path === currentFile);
+              diffGroupRef.current = group;
+              setDiffOriginal(file.original);
+              setDiffStaged(group === "staged");
+              setDiffUntracked(group === "untracked");
+            } else {
+              const staged0 = st.value.staged[0];
+              const unstaged0 = st.value.unstaged[0];
+              const untracked0 = st.value.untracked[0];
+              if (staged0) updateWorkFile(staged0, true);
+              else if (unstaged0) updateWorkFile(unstaged0, false);
+              else if (untracked0) updateWorkFile(untracked0, false);
+              else {
+                setDiffFile(null);
+                diffFileRef.current = null;
+                diffGroupRef.current = null;
+              }
+            }
           }
-        } else setError(st.error?.message || "git status failed");
+        } else reportMessage("读取工作区状态", st.error?.message, true, p);
         if (br.ok) setBranches(br.value.branches);
-        if (gr.ok) setGraph(gr.value.rows);
-        if (cf.ok) setConflicts(cf.value.files);
+        else reportMessage("加载分支", br.error?.message, true, p);
+        const validGraph = gr.ok && Array.isArray(gr.value?.rows);
+        if (validGraph) {
+          setGraph(gr.value.rows);
+          setGraphError(false);
+        } else {
+          setGraphError(true);
+          reportMessage("加载提交历史", gr.error?.message || "Git 返回的提交历史格式不正确", true, p);
+        }
+        if (cf.ok) setMergeStatus({ path: p, value: cf.value });
+        else reportMessage("读取 Git 操作状态", cf.error?.message, true, p);
         if (tg.ok) { setTags(tg.value.tags); setCurrentTag(tg.value.current || ""); }
+        else reportMessage("加载标签", tg.error?.message, true, p);
         if (st.ok) setSelfRepo(st.value.self === true);
-      }, [activePath]);
+        if (reportSuccess && st.ok && br.ok && validGraph && cf.ok && tg.ok) reportMessage("刷新", "", false, p);
+      }, [activePath, reportMessage]);
 
       react.useEffect(() => {
         if (activePath) refresh(activePath);
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [activePath]);
 
-      // load workspace from the conversation context if available
-      const showDiff = async (file, isStaged) => {
-        setSelectedCommit(null); // 离开提交详情，回到文件 diff
-        setCommitFiles(null);
-        setCommitFile(null);
-        setDiffFile(file);
-        diffFileRef.current = file;
-        setDiffStaged(isStaged);
+      const updateWorkFile = (entry, staged) => {
+        setDiffFile(entry.path);
+        diffFileRef.current = entry.path;
+        const untracked = entry.status === "??";
+        diffGroupRef.current = staged ? "staged" : untracked ? "untracked" : "unstaged";
+        setDiffOriginal(entry.original);
+        setDiffUntracked(untracked);
+        setDiffStaged(staged);
+      };
+
+      const selectWorkFile = (entry, staged) => {
+        if (selectedCommit || commitSelection.length) exitCommitView();
+        updateWorkFile(entry, staged);
         setRightTab("diff");
-        const r = await gitCall("diff", { path: activePath, file, staged: isStaged });
-        if (r.ok) { setDiffText(r.value.text); setDiffTruncated(r.value.truncated === true); setError(null); }
-        else { setDiffText(""); setDiffTruncated(false); setError(r.error?.message); }
       };
 
-      const showFile = async (file) => {
-        setSelectedCommit(null); // 离开提交详情，回到文件对比
-        setCommitFiles(null);
-        setCommitFile(null);
-        setDiffFile(file);
-        diffFileRef.current = file;
-        setRightTab("file");
-        const [work, head, flog, bl] = await Promise.all([
-          gitCall("catFile", { path: activePath, file, workingTree: true }),
-          gitCall("catFile", { path: activePath, file, ref: "HEAD" }),
-          gitCall("fileLog", { path: activePath, file, n: 20 }),
-          gitCall("blame", { path: activePath, file }),
-        ]);
-        setFileViewText(work.ok ? work.value.text : "");
-        setFileViewHeadText(head.ok ? head.value.text : "");
-        setFileLog(flog.ok ? flog.value.commits : []);
-        setBlameLines(bl.ok ? bl.value.lines : []);
-      };
-
-      const showCommit = async (hash) => {
+      const showCommit = async (hash, { other, branchRef, branchName } = {}) => {
+        setChangesCollapsed(false);
+        const request = ++commitRequestRef.current;
         setSelectedCommit(hash);
+        setCommitMenu(null);
         setRightTab("diff");
+        setComparison(null);
         setCommitFile(null);
-        setSelectedCommitText("");
-        const r = await gitCall("showFiles", { path: activePath, hash });
-        if (r.ok) {
-          setCommitFiles(r.value.files);
-          const first = r.value.files[0];
-          if (first) showCommitFile(hash, first.path);
-        } else {
-          setCommitFiles([]);
-          setError(r.error?.message);
+        const result = await gitCall("historyComparison", { path: activePath, hash, other, branchRef }, "/dsh-git-graph/compare");
+        if (request !== commitRequestRef.current) return;
+        if (!result.ok) {
+          setComparison({ failed: true });
+          reportMessage("加载历史变更", result.error?.message, true, activePath);
+          return;
         }
+        setSelectedCommit(result.value.target);
+        setComparison({ ...result.value, branchName });
+        setCommitFile(result.value.files[0]?.path ?? null);
       };
 
-      const showCommitFile = async (hash, file) => {
-        setCommitFile(file);
-        setRightTab("diff");
-        const r = await gitCall("showFileDiff", { path: activePath, hash, file });
-        if (r.ok) { setSelectedCommitText(r.value.text); setCommitDiffTruncated(r.value.truncated === true); setError(null); }
-        else { setSelectedCommitText(""); setCommitDiffTruncated(false); setError(r.error?.message); }
+      const selectCommitRow = (event, hash) => {
+        if (event.metaKey || event.ctrlKey) {
+          setCommitSelection((previous) => previous.includes(hash) ? previous.filter((id) => id !== hash) : [...previous, hash]);
+          return;
+        }
+        setCommitSelection([hash]);
+        showCommit(hash);
+      };
+
+      const openCommitMenu = (event, hash) => {
+        event.preventDefault();
+        const selection = commitSelection.includes(hash) ? commitSelection : [hash];
+        setCommitSelection(selection);
+        const bounds = event.currentTarget.getBoundingClientRect();
+        setCommitMenu({
+          selection,
+          left: Math.max(8, Math.min(event.clientX || bounds.left, window.innerWidth - 228)),
+          top: Math.max(8, Math.min(event.clientY || bounds.bottom, window.innerHeight - 228)),
+        });
       };
 
       const exitCommitView = () => {
+        commitRequestRef.current++;
         setSelectedCommit(null);
-        setCommitFiles(null);
+        setCommitSelection([]);
+        setCommitMenu(null);
+        setComparison(null);
         setCommitFile(null);
-        setSelectedCommitText("");
         setRightTab("diff");
         diffFileRef.current = diffFile;
+      };
+
+      const selectCommitFile = (file) => {
+        setCommitFile(file);
+        setRightTab("diff");
       };
 
       const commitFileRow = (f) => jsxs("li", {
@@ -1027,7 +3012,7 @@ window.__ModuleLoader__.load({
         className: commitFile === f.path ? "dshGitSelected" : "",
         children: [
           jsx("span", { className: "dshGitCode " + changeClass(f.status, false), children: f.status }),
-          jsx("div", { role: "button", tabIndex: 0, style: { cursor: "pointer" }, title: f.path + (f.original ? " \u2190 " + f.original : ""), onClick: () => showCommitFile(selectedCommit, f.path), onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showCommitFile(selectedCommit, f.path); } }, children: f.path }),
+          jsx("div", { role: "button", tabIndex: 0, style: { cursor: "pointer" }, title: f.path + (f.original ? " \u2190 " + f.original : ""), onClick: () => selectCommitFile(f.path), onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectCommitFile(f.path); } }, children: f.path }),
         ],
       });
 
@@ -1050,31 +3035,54 @@ window.__ModuleLoader__.load({
 
       const GIT_ICONS = {
         check: '<path d="M4 8.5l2.5 2.5L12 6" />',
-        edit: '<path d="M5 11.2l.8-2.2L11 3.6 12.4 5 7 10.4l-2.2.8z" />',
         up: '<path d="M8 3l4 4h-2.5v5h-3V7H4z" />',
         down: '<path d="M8 13l-4-4h2.5V4h3v5H12z" />',
-        refresh: '<path d="M13 8a5 5 0 1 1-1.5-3.6M13 3v2.5H10.5" />',
       };
-      const gitIconBtn = (onClick, title, icon, disabled, primary) => jsx("button", {
-        type: "button",
-        className: "dshGitIconBtn" + (primary ? " dshGitIconBtnPrimary" : ""),
-        title,
-        disabled,
-        onClick,
-        children: jsx("svg", { width: 14, height: 14, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", dangerouslySetInnerHTML: { __html: GIT_ICONS[icon] } }),
-      });
+      const gitIconBtn = (onClick, label, description, icon, unavailableReason = "", primary) => {
+        const reason = !activePath ? "请先选择 Git 仓库" : busy ? "正在执行 Git 操作，请稍候" : unavailableReason;
+        const tipId = gitIconTipId + "-" + (icon ?? label);
+        return jsxs("span", { className: "dshGitIconTip" + (reason ? " dshGitIconTipDisabled" : ""), children: [
+          jsx("button", {
+            type: "button",
+            className: "dshGitIconBtn" + (primary ? " dshGitIconBtnPrimary" : ""),
+            style: icon ? undefined : { width: "auto", paddingInline: 10 },
+            "aria-label": label,
+            "aria-describedby": tipId,
+            disabled: Boolean(reason),
+            onClick,
+            children: icon ? jsx("svg", { "aria-hidden": true, width: 14, height: 14, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", dangerouslySetInnerHTML: { __html: GIT_ICONS[icon] } }) : label,
+          }),
+          jsx("span", { id: tipId, role: "tooltip", className: "dshGitIconTipText", children: reason || description }),
+        ] });
+      };
 
       const runMutation = async (op, payload, thenRefresh = true) => {
+        if (!activePath || busy) return { ok: false };
+        const operation = gitOperationNames[op] ?? op;
+        if (merge?.active && ["commit", "merge", "pull", "stage", "unstage", "discard", "remove", "switchBranch", "switchTag", "cherryPick", "rebase", "newBranch"].includes(op)) {
+          reportMessage(operation, "当前 Git 操作尚未完成，请使用冲突解决窗口", true, activePath);
+          return { ok: false };
+        }
+        const revision = repoRevision.current;
         setBusy(true);
-        setError(null);
-        const r = await gitCall(op, { path: activePath, ...payload });
+        const endpoint = ["merge", "pull", "cherryPick", "rebase"].includes(op) ? GIT_GRAPH_ENDPOINT : undefined;
+        const r = await gitCall(op, { path: activePath, ...payload }, endpoint);
         setBusy(false);
+        const details = r.ok
+          ? [r.value?.stdout, r.value?.stderr].filter(Boolean).join("\n").trim()
+          : r.error?.message;
+        reportMessage(operation, details, !r.ok, activePath);
+        if (revision !== repoRevision.current) return { ok: false };
+        const pending = r.ok ? r.value?.mergeState : r.error?.mergeState;
+        if (op === "rebase" && (r.ok || pending?.active)) exitCommitView();
+        if (pending?.active) {
+          setMergeStatus({ path: activePath, value: pending });
+          setMergeWindow(true);
+        }
         if (!r.ok) {
-          setError(r.error?.message || (op + " failed"));
-          setOutput("");
+          if (pending?.active || op === "cherryPick" || op === "rebase") refresh();
           return { ok: false, error: r.error };
         }
-        setOutput(r.value?.stdout || r.value?.stderr || "");
         if (thenRefresh) refresh();
         return { ok: true };
       };
@@ -1082,34 +3090,24 @@ window.__ModuleLoader__.load({
       // 提交只针对已暂存（勾选）的文件：把全部已暂存路径交给 host 的
       // commit(files)，host 会 reset 后仅 add 这些文件再提交，未暂存的不动。
       const commitStaged = async () => {
-        if (!message.trim()) return;
+        if (!activePath || busy || merge?.active || !message.trim()) return;
         if (staged.length === 0) {
-          setError("没有已暂存的文件，请先勾选要提交的文件");
+          reportMessage("提交", "没有已暂存的文件，请先勾选要提交的文件", true, activePath);
           return;
         }
         const r = await runMutation("commit", { message, files: staged.map((f) => f.path) });
         if (r.ok) { setMessage(""); if (msgRef.current) msgRef.current.style.height = "auto"; }
       };
+      const commitUnavailableReason = [
+        !message.trim() && "填写提交说明",
+        staged.length === 0 && "暂存要提交的文件",
+      ].filter(Boolean).join("并");
 
-      const doMerge = async (target) => {
-        if (!target) return;
-        const r = await runMutation("merge", { name: target });
-        if (!r.ok && /conflict/i.test(r.error?.message || "")) {
-          const cf = await gitCall("conflicts", { path: activePath });
-          setConflicts(cf.ok ? cf.value.files : []);
-        }
-      };
-
-      // branch actions
-      const createBranch = async (baseRef) => {
+      const createBranchFromCommit = () => {
         const name = newBranchName.trim();
-        if (!name) return;
-        // Fork from the selected history commit when requested (SourceTree
-        // "branch from this commit"): create without switching. Otherwise the
-        // plain "new branch" flow creates AND switches to the new branch.
-        await runMutation("newBranch", { name, base: baseRef || undefined, switch: baseRef ? false : true });
-        setNewBranchName("");
-        setBranchFromOpen(false);
+        if (!name || !branchFromCommit || busy) return;
+        runMutation("newBranch", { name, base: branchFromCommit, switch: false });
+        setBranchFromCommit(null);
       };
       const deleteBranch = async (name) => {
         setConfirmDelete(null);
@@ -1155,11 +3153,12 @@ window.__ModuleLoader__.load({
               type: "checkbox",
               className: "dshGitCheck",
               checked: isStaged,
+              disabled: merge?.active,
               title: isStaged ? "取消暂存" : "暂存",
               onChange: toggleStage,
             }),
             jsx("span", { className: "dshGitCode " + changeClass(f.status, isStaged), children: statusLetter(f.status) }),
-            jsx("div", { role: "button", tabIndex: 0, style: { cursor: "pointer" }, title: f.path + (f.original ? " ← " + f.original : ""), onClick: () => showDiff(f.path, isStaged), onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showDiff(f.path, isStaged); } }, children: f.path }),
+            jsx("div", { role: "button", tabIndex: 0, style: { cursor: "pointer" }, title: f.path + (f.original ? " ← " + f.original : ""), onClick: () => selectWorkFile(f, isStaged), onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectWorkFile(f, isStaged); } }, children: f.path }),
             jsxs("span", { className: "dshGitBranchActions", children: [
               jsxs("span", { className: "dshGitMenuWrap", children: [
                 jsx("button", {
@@ -1279,12 +3278,22 @@ window.__ModuleLoader__.load({
         : null;
 
       const graphRows = commits.map((row, i) => {
-        const selected = selectedCommit === row.hash;
+        const selected = commitSelection.includes(row.hash);
         return jsx("div", {
           key: row.hash + i,
           className: "dshGitGraphRow" + (selected ? " dshGitGraphRowSelected" : ""),
           style: { paddingLeft: maxCols * GRAPH_W + 6 },
-          onClick: () => showCommit(row.hash),
+          role: "button",
+          tabIndex: 0,
+          "aria-pressed": selected,
+          onClick: (event) => selectCommitRow(event, row.hash),
+          onContextMenu: (event) => openCommitMenu(event, row.hash),
+          onKeyDown: (event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              selectCommitRow(event, row.hash);
+            }
+          },
           children: [
             row.refs ? jsx("span", { className: "dshGitGraphRefs", children: row.refs }) : null,
             jsx("span", { className: "dshGitGraphSubject", children: row.subject }),
@@ -1293,64 +3302,101 @@ window.__ModuleLoader__.load({
         });
       });
 
+      const branchRefFor = (branch) => (branch.remote ? "refs/remotes/" : "refs/heads/") + branch.name;
+      const commitTarget = commitMenu?.selection.length === 1 ? commits.find((entry) => entry.hash === commitMenu.selection[0]) : null;
+      const currentBranch = branches.find((entry) => entry.current && !entry.remote && entry.name === branch);
+      const commitActionDisabled = !commitTarget ? "请选择一个提交"
+        : busy || loading || statusPath !== activePath ? "正在读取或更新仓库，请稍后重试"
+        : merge?.operation || merge?.active || merge?.files.length ? "请先完成当前 Git 操作或解决冲突" : "";
+      const branchActionDisabled = commitActionDisabled || (!currentBranch ? "请先检出本地分支" : "");
+      const replayDisabled = branchActionDisabled || (staged.length || unstaged.length ? "请先提交或暂存已有改动到 stash" : "");
+      const cherryPickDisabled = commitTarget?.parents?.length > 1 ? "合并提交需要指定父提交" : replayDisabled;
+      const commitAction = (label, reason, action, title) => jsx("div", { title: reason || title, children: jsx("button", {
+        type: "button",
+        className: "dshGitMenuItem",
+        disabled: Boolean(reason),
+        onClick: () => { setCommitMenu(null); action(); },
+        children: label,
+      }) });
+      const commitMenuView = commitMenu ? jsxs("div", {
+        className: "dshGitMenu dshGitCommitMenu",
+        style: { left: commitMenu.left, top: commitMenu.top },
+        onClick: (event) => event.stopPropagation(),
+        children: [
+          commitAction("从此提交新建分支", commitActionDisabled, () => {
+            setNewBranchName("");
+            setBranchFromCommit(commitTarget.hash);
+          }),
+          commitAction("将此提交合并到当前分支", branchActionDisabled, () => runMutation("merge", { name: commitTarget.hash })),
+          commitAction("将当前分支变基到此提交", replayDisabled, () => {
+            const payload = { hash: commitTarget.hash, branch, head: currentBranch.hash };
+            const revision = repoRevision.current;
+            setModal({
+              title: "确认变基",
+              body: "将 " + branch + " 变基到 " + commitTarget.hash.slice(0, 7) + " · " + commitTarget.subject + "。此操作可能改写当前分支的提交历史。",
+              rebase: true,
+              action: () => { if (revision === repoRevision.current) runMutation("rebase", payload); },
+            });
+          }),
+          commitAction("Cherry-pick 到当前分支", cherryPickDisabled,
+            () => runMutation("cherryPick", { hash: commitTarget.hash, branch }), "将此提交的改动应用到 " + branch),
+          jsx("button", {
+            type: "button",
+            className: "dshGitMenuItem",
+            disabled: commitMenu.selection.length !== 2,
+            onClick: () => showCommit(commitMenu.selection[0], { other: commitMenu.selection[1] }),
+            children: "比对所选提交",
+          }),
+          commitMenu.pickBranch ? jsx("select", {
+            className: "dshGitInput",
+            "aria-label": "选择对比分支",
+            value: "",
+            autoFocus: true,
+            onChange: (event) => {
+              const branch = branches.find((entry) => branchRefFor(entry) === event.target.value);
+              if (branch) showCommit(commitMenu.selection[0], { branchRef: event.target.value, branchName: branch.name });
+            },
+            children: [
+              jsx("option", { value: "", disabled: true, children: "选择分支" }),
+              ...[false, true].map((remote) => jsx("optgroup", {
+                label: remote ? "远程分支" : "本地分支",
+                children: branches.filter((branch) => branch.remote === remote).map((branch) => jsx("option", {
+                  value: branchRefFor(branch), children: branch.name,
+                }, branchRefFor(branch))),
+              }, String(remote))),
+            ],
+          }) : jsx("button", {
+            type: "button",
+            className: "dshGitMenuItem",
+            disabled: commitMenu.selection.length !== 1 || !branches.length,
+            onClick: () => setCommitMenu({ ...commitMenu, pickBranch: true }),
+            children: "与分支比对…",
+          }),
+        ],
+      }) : null;
+
+      const baseLabel = comparison?.base ? (comparison.branchName ? comparison.branchName + " · " : "") + comparison.base.slice(0, 7) : "空版本";
+      const targetLabel = comparison?.target?.slice(0, 7);
       const rightContent = () => {
-        if (rightTab === "file") {
-          return jsxs(Fragment, { children: [
-            diffFile ? jsxs("div", { className: "dshGitToolbar", children: [
-              jsx("span", { className: "dshGitUpstream", children: diffFile }),
-              fileLog.length > 0 ? jsx("span", { className: "dshGitHint", children: "（" + fileLog.length + " 次提交）" }) : null,
-            ] }) : null,
-            diffFile ? jsxs("div", { className: "dshGitRow", children: [
-              jsx("span", { className: "dshGitUpstream", children: "工作区" }),
-              jsx("span", { className: "dshGitUpstream", children: "HEAD" }),
-            ] }) : null,
-            jsxs("div", { className: "dshGitDiff", children: [
-              jsx("div", { className: "dshGitDiffLine dshGitDiffMeta", children: [jsx("span", { className: "dshGitContent", children: "===== 工作区 (working tree) =====" })] }),
-              ...(fileViewText ? fileViewText.split("\n").map((line, i) => jsx("div", { className: "dshGitDiffLine", children: [jsx("span", { className: "dshGitLn", children: String(i + 1) }), jsx("span", { className: "dshGitContent", children: line === "" ? " " : line }) ] }, "w" + i)) : [jsx("div", { className: "dshGitEmpty", children: "（空/新文件）" }, "wempty")]),
-              jsx("div", { className: "dshGitDiffLine dshGitDiffMeta", children: [jsx("span", { className: "dshGitContent", children: "===== HEAD =====" })] }),
-              ...(fileViewHeadText ? fileViewHeadText.split("\n").map((line, i) => jsx("div", { className: "dshGitDiffLine", children: [jsx("span", { className: "dshGitLn", children: String(i + 1) }), jsx("span", { className: "dshGitContent", children: line === "" ? " " : line }) ] }, "h" + i)) : [jsx("div", { className: "dshGitEmpty", children: "（HEAD 无此文件）" }, "hempty")]),
-            ] }),
-            jsxs("div", { className: "dshGitSection", children: [
-              jsx("h4", { children: "该文件的历史" }),
-              fileLog.length === 0 ? jsx("div", { className: "dshGitEmpty", children: "暂无历史" }) : jsx("ul", { className: "dshGitList", children: fileLog.map((c) =>
-                jsxs("li", { key: c.hash, children: [
-                  jsx("span", { className: "dshGitCode", children: c.hash.slice(0, 7) }),
-                  jsx("button", { type: "button", title: c.subject, onClick: () => showCommit(c.hash), children: c.subject }),
-                  jsx("span", { className: "dshGitBranchTrack", children: c.date }),
-                ] }),
-              ) }),
-            ] }),
-          ] });
+        const file = selectedCommit ? commitFile : diffFile;
+        if (!file) {
+          if (comparison?.failed) return null;
+          const message = selectedCommit
+            ? (comparison ? "没有变更文件" : "正在加载变更文件…")
+            : "选择文件查看改动，或选择历史提交查看详情";
+          return jsx("div", { className: "dshGitEmpty", children: message });
         }
-        if (rightTab === "blame") {
-          return jsxs(Fragment, { children: [
-            diffFile ? jsx("div", { className: "dshGitToolbar", children: [jsx("span", { className: "dshGitUpstream", children: "blame: " + diffFile }) ] }) : null,
-            jsx(BlameView, { lines: blameLines }),
-          ] });
-        }
-        // diff tab
-        if (selectedCommit) {
-          return jsxs(Fragment, { children: [
-            jsx("div", { className: "dshGitToolbar", children: [
-              jsx("span", { className: "dshGitUpstream", children: "提交 " + selectedCommit.slice(0, 7) }),
-              commitFile ? jsx("span", { className: "dshGitUpstream", children: commitFile }) : null,
-            ] }),
-            commitDiffTruncated ? jsx("div", { className: "dshGitDiffLoading", children: "差异过大，已显示截断内容（前 2 MB）" }) : null,
-            jsx("div", { className: "dshGitDiffOuter", children: selectedCommitText ? jsx(DiffView, { text: selectedCommitText }) : jsx("div", { className: "dshGitEmpty", children: commitFiles && commitFiles.length === 0 ? "该提交无文件变更" : "加载中…" }) }),
-          ] });
-        }
-        return jsxs(Fragment, { children: [
-          diffFile ? jsx("div", { className: "dshGitToolbar", children: [
-            jsx("span", { className: "dshGitUpstream", children: diffFile }),
-            jsx("span", { className: "dshGitUpstream", children: diffStaged ? "（已暂存）" : "（未暂存）" }),
-          ] }) : null,
-          diffText === "" && !diffFile
-            ? jsx("div", { className: "dshGitEmpty", children: "点击左侧文件查看差异，或点击历史中的提交查看详情" })
-            : jsxs(Fragment, { children: [
-                diffTruncated ? jsx("div", { className: "dshGitDiffLoading", children: "差异过大，已显示截断内容（前 2 MB）" }) : null,
-                jsx(DiffView, { text: diffText }),
-              ] }),
-        ] });
+        const original = selectedCommit ? commitFiles?.find((entry) => entry.path === file)?.original
+          : diffOriginal || (!diffStaged ? staged.find((entry) => entry.path === file)?.original : undefined);
+        const props = {
+          path: activePath, file, original, base: comparison?.base, target: comparison?.target, reportMessage,
+          leftLabel: selectedCommit ? baseLabel : "HEAD · 当前提交",
+          rightLabel: selectedCommit ? targetLabel : diffStaged ? "暂存区" : "工作区",
+        };
+        const viewKey = JSON.stringify([activePath, file, original, props.base, props.target, diffStaged, diffUntracked, selectedCommit ? 0 : comparisonRevision, rightTab]);
+        return rightTab === "blame"
+          ? jsx(BlameView, { ...props, version: selectedCommit ? "commit" : diffStaged ? "staged" : "worktree" }, viewKey)
+          : jsx(FileComparison, { ...props, staged: !selectedCommit && diffStaged, untracked: !selectedCommit && diffUntracked }, viewKey);
       };
 
       return jsxs("div", { className: "dshGitRoot dshGitView", "data-git-view": true, children: [
@@ -1386,21 +3432,38 @@ window.__ModuleLoader__.load({
           upstream ? jsx("span", { className: "dshGitUpstream", children: upstream }) : null,
           ahead > 0 ? jsx("span", { className: "dshGitAhead", children: "\u2191" + ahead }) : null,
           behind > 0 ? jsx("span", { className: "dshGitBehind", children: "\u2193" + behind }) : null,
-          conflicts.length > 0 ? jsx("span", { className: "dshGitErr", children: "\u26A0 " + conflicts.length + " 个冲突文件" }) : null,
-          selectedCommit
-            ? jsxs("span", { className: "dshGitCommitOps", children: [
-                jsx("span", { className: "dshGitUpstream", children: selectedCommit.slice(0, 7) }),
-                jsx(primitives.Button, { variant: "outline", size: "sm", style: { whiteSpace: "nowrap" }, onClick: () => setBranchFromOpen((v) => !v), children: branchFromOpen ? "收起" : "新建" }),
-                branchFromOpen
-                  ? jsxs(Fragment, { children: [
-                      jsx("input", { className: "dshGitInput dshGitForkInput", placeholder: "新分支名", value: newBranchName, onChange: (e) => setNewBranchName(e.target.value), onKeyDown: (e) => { if (e.key === "Enter") createBranch(selectedCommit); } }),
-                      jsx(primitives.Button, { variant: "primary", size: "sm", style: { whiteSpace: "nowrap" }, onClick: () => createBranch(selectedCommit), disabled: !newBranchName.trim() || busy, children: "创建" }),
-                    ] })
-                  : null,
-                jsx(primitives.Button, { variant: "outline", size: "sm", style: { whiteSpace: "nowrap" }, onClick: () => doMerge(selectedCommit), disabled: busy, title: "把选中的提交合并到当前分支", children: "合并" }),
-              ] })
-            : null,
-          jsx(primitives.Button, { variant: "outline", size: "sm", onClick: () => refresh(), disabled: loading, children: loading ? "刷新中…" : "刷新" }),
+          jsxs("div", { className: "dshGitTopActions", children: [
+            jsx(primitives.Button, {
+              variant: "outline", size: "sm", disabled: loading || scanningRepos || !sessionCwd,
+              onClick: () => {
+                if (activePath) refresh(activePath, true);
+                else {
+                  manualScan.current = sessionCwd;
+                  setRepoScanRevision((value) => value + 1);
+                }
+              },
+              children: scanningRepos ? "扫描中…" : loading ? "刷新中…" : "刷新",
+            }),
+            jsx(primitives.Button, {
+              variant: "outline", size: "sm", disabled: !activePath || busy || merge?.active,
+              onClick: () => runMutation("pull", { merge: true }),
+              title: merge?.active ? "请先完成当前 Git 操作" : "拉取远程分支的更新并合并到当前分支",
+              children: "拉取",
+            }),
+            jsx(primitives.Button, {
+              variant: "outline", size: "sm", disabled: !activePath || busy,
+              onClick: () => runMutation("fetch", { prune: true }),
+              title: "抓取远程更新并清理失效的远程跟踪分支",
+              children: "Fetch",
+            }),
+          ] }),
+          merge?.active ? jsx(primitives.Button, {
+            variant: "outline", size: "sm", onClick: () => setMergeWindow(true),
+            children: merge.files.length ? "解决冲突 · " + merge.files.length
+              : merge.operation === "rebase" ? "处理变基" : merge.operation === "cherry-pick" ? "处理 Cherry-pick" : "继续合并",
+          }) : merge?.files.length ? jsx("span", { className: "dshGitErr", children: "⚠ " + merge.files.length + " 个冲突文件" }) : null,
+          selectedCommit && commitSelection.length === 1 && !comparison?.branchName
+            ? jsx("span", { className: "dshGitUpstream", children: selectedCommit.slice(0, 7) }) : null,
           branchMenu === "top"
             ? jsx("div", { className: "dshGitBranchMenu dshGitTopMenu", children: [
                 jsxs("div", { className: "dshGitBranchMenuList", children: [
@@ -1411,108 +3474,143 @@ window.__ModuleLoader__.load({
                 ] }),
               ] })
             : null,
-        ] }),        jsxs("div", { className: "dshGitBody", children: [
+        ] }),
+        jsxs("div", { className: "dshGitBody", "data-changes-collapsed": changesCollapsed || undefined, children: [
           // ── history band: full width ──
-          jsxs("div", { className: "dshGitHistoryBand", style: { height: historyH }, children: [
+          jsxs("div", { className: "dshGitHistoryBand", style: changesCollapsed ? undefined : { height: historyH }, children: [
             jsxs("div", { className: "dshGitSection dshGitSectionFlex", style: { flex: 1, minHeight: 0 }, children: [
               jsx("h4", { children: "历史（点击提交查看详情）" }),
+              commitMenuView,
               graph.length === 0
-                ? jsx("div", { className: "dshGitEmpty", children: "暂无提交" })
+                ? (graphError || (!activePath && !repoNotice) ? null : jsx("div", { className: "dshGitEmpty", children: !activePath ? repoNotice : loading ? "正在加载提交历史…" : "暂无提交" }))
                 : jsx("div", { className: "dshGitGraph", children: jsxs("div", { className: "dshGitGraphInner", children: [
                     graphSvg,
                     ...graphRows,
                   ] }) }),
             ] }),
-            jsx("div", { className: "dshGitResizeHandle", title: "拖动调整历史区高度", onMouseDown: startHistoryDrag }),
+            changesCollapsed ? null : jsx("div", { className: "dshGitResizeHandle", title: "拖动调整历史区高度", onMouseDown: startHistoryDrag }),
           ] }),
-          // ── branch strip: local / remote, right below history ──
-          // ── lower split: file changes (left) + diff (right) ──          // ── lower split: file changes (left) + diff (right) ──
-          jsxs("div", { className: "dshGitLowerSplit", children: [
-jsxs("div", { className: "dshGitCol", style: { width: 300, flex: "0 0 300px" }, children: [
-            commitFiles !== null
-              ? jsxs(Fragment, { children: [
-                  jsx("div", { className: "dshGitSection", children: [
-                    jsx("h4", { children: [jsx(BranchIcon, { size: 14 }), " 提交 " + (selectedCommit || "").slice(0, 7)] }),
-                    jsx("div", { className: "dshGitRow", children: [
-                      jsx(primitives.Button, { variant: "outline", size: "sm", onClick: exitCommitView, children: "返回工作区" }),
-                    ] }),
-                  ] }),
-                  jsxs("div", { className: "dshGitSection dshGitSectionFlex", children: [
-                    jsx("h4", { children: "变更文件（" + (commitFiles ? commitFiles.length : 0) + "）" }),
-                    commitFiles === null || commitFiles.length === 0
-                      ? jsx("div", { className: "dshGitEmpty", children: "该提交无文件变更" })
-                      : jsx("ul", { className: "dshGitList", children: capRows(commitFiles, (f) => commitFileRow(f)) }),
-                  ] }),
-                ] })
-              : jsxs(Fragment, { children: [
-            jsxs("div", { className: "dshGitSection dshGitSectionFlex", children: [
-              jsx("h4", { children: "已暂存（" + staged.length + "）" }),
-              staged.length === 0
-                ? jsx("div", { className: "dshGitEmpty", children: "无已暂存文件" })
-                : jsx("ul", { className: "dshGitList", children: capRows(staged, (f) => fileRow(f, true)) }),
-            ] }),
-            jsxs("div", { className: "dshGitSection", children: [
-              jsx("h4", { children: [
-                jsx("input", {
-                  type: "checkbox",
-                  className: "dshGitCheck",
-                  checked: staged.length > 0 && unstaged.length + untracked.length === 0,
-                  disabled: staged.length + unstaged.length + untracked.length === 0,
-                  title: "全部暂存 / 全部取消暂存",
-                  onChange: (e) => {
-                    if (e.target.checked) {
-                      const files = [...unstaged.map((f) => f.path), ...untracked.map((f) => f.path)];
-                      if (files.length > 0) runMutation("stage", { files });
-                    } else {
-                      const files = staged.map((f) => f.path);
-                      if (files.length > 0) runMutation("unstage", { files });
-                    }
-                  },
-                }),
-                "未暂存（" + (unstaged.length + untracked.length) + "）",
-              ] }),
-              unstaged.length + untracked.length === 0
-                ? jsx("div", { className: "dshGitEmpty", children: "工作区干净" })
-                : jsx("ul", { className: "dshGitList", children: capRows(
-                    [...unstaged, ...untracked.map((f) => ({ ...f, status: "??" }))],
-                    (f) => fileRow(f, false),
-                  ) }),
-            ] }),
-          ] }),
-
-              ] }),
-jsxs("div", { className: "dshGitCol", style: { flex: 1, borderRight: "none" }, children: [
-            jsx("div", { className: "dshGitTabs", children: [
-              jsx("button", { className: "dshGitTab" + (rightTab === "diff" ? " dshGitTabActive" : ""), onClick: () => setRightTab("diff"), children: "差异" }),
-              jsx("button", { className: "dshGitTab" + (rightTab === "file" ? " dshGitTabActive" : ""), onClick: () => { if (diffFile) showFile(diffFile); setRightTab("file"); }, children: "文件对比" }),
-              jsx("button", { className: "dshGitTab" + (rightTab === "blame" ? " dshGitTabActive" : ""), onClick: () => { if (diffFile) showFile(diffFile); setRightTab("blame"); }, children: "Blame" }),
-            ] }),
-            jsx("div", { className: "dshGitSection", style: { flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }, children: rightContent() }),
-          ] }),
-          ] }),
-          // ── commit bar: full width at the bottom ──
-          jsxs("div", { className: "dshGitCommitBar", children: [
-jsx("textarea", {
-              ref: msgRef,
-              className: "dshGitInput dshGitMsgInput",
-              rows: 1,
-              placeholder: "提交说明（Enter 换行，⌘/Ctrl+Enter 提交）",
-              value: message,
-              onChange: (e) => { setMessage(e.target.value); if (msgRef.current) { msgRef.current.style.height = "auto"; msgRef.current.style.height = Math.min(msgRef.current.scrollHeight, 96) + "px"; } },
-              onKeyDown: (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); commitStaged(); } },
+          jsx("div", { className: "dshGitChangesToolbar", children: jsx("button", {
+            type: "button",
+            className: "dshGitChangesToggle",
+            title: changesToggleLabel,
+            "aria-label": changesToggleLabel,
+            "aria-expanded": !changesCollapsed,
+            "aria-controls": changesId,
+            onClick: () => setChangesCollapsed(!changesCollapsed),
+            children: jsx("svg", {
+              width: 16, height: 16, viewBox: "0 0 16 16", fill: "none", "aria-hidden": true,
+              children: jsx("path", {
+                d: changesCollapsed ? "M4 10l4-4 4 4" : "M4 6l4 4 4-4",
+                stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round",
+              }),
             }),
-            gitIconBtn(commitStaged, "提交（已暂存 " + staged.length + "）", "check", busy || !message.trim() || staged.length === 0, true),
-            gitIconBtn(() => runMutation("amend", { message: message.trim() || undefined }), "Amend 修改上一次提交", "edit", busy),
-            gitIconBtn(() => runMutation("push", { branch: branch, setUpstream: true }), "推送", "up", busy),
-            gitIconBtn(() => runMutation("pull", {}), "拉取", "down", busy),
-            gitIconBtn(() => runMutation("fetch", { prune: true }), "Fetch", "refresh", busy),
-            output || error ? jsxs("span", { className: "dshGitCommitMsg", children: [
-              output ? jsx("pre", { className: "dshGitOut", children: output }) : null,
-              error ? jsx("div", { className: "dshGitErr", role: "alert", children: error }) : null,
-            ] }) : null,
-          
+          }) }),
+          jsxs("div", { className: "dshGitLowerSplit", id: changesId, hidden: changesCollapsed, style: { "--dsh-git-files-width": filesWidth }, children: [
+            jsx("div", { className: "dshGitCol dshGitFilesCol", children:
+                selectedCommit
+                  ? jsxs(Fragment, { children: [
+                      jsx("div", { className: "dshGitSection", children: [
+                        comparison?.target ? jsx("h4", { children: [jsx(BranchIcon, { size: 14 }), " " + baseLabel + " → " + targetLabel] }) : null,
+                        jsx("div", { className: "dshGitRow", children: [
+                          jsx(primitives.Button, { variant: "outline", size: "sm", onClick: exitCommitView, children: "返回工作区" }),
+                        ] }),
+                      ] }),
+                      jsxs("div", { className: "dshGitSection dshGitSectionFlex", children: [
+                        jsx("h4", { children: commitFiles ? "变更文件（" + commitFiles.length + "）" : "变更文件" }),
+                        commitFiles?.length ? jsx("ul", { className: "dshGitList", children: capRows(commitFiles, commitFileRow) }) : null,
+                      ] }),
+                    ] })
+                  : jsxs(Fragment, { children: [
+                      jsxs("div", { className: "dshGitWorktreeLists", style: { "--dsh-git-staged-share": stagedShare }, children: [
+                        jsxs("div", { className: "dshGitSection dshGitStagedSection", children: [
+                          jsx("h4", { children: "已暂存（" + staged.length + "）" }),
+                          staged.length === 0
+                            ? jsx("div", { className: "dshGitEmpty", children: "无已暂存文件" })
+                            : jsx("ul", { className: "dshGitList", children: capRows(staged, (f) => fileRow(f, true)) }),
+                        ] }),
+                        jsx(GitSplitHandle, { rows: true, onResize: setStagedShare }),
+                        jsxs("div", { className: "dshGitSection", children: [
+                          jsx("h4", { children: [
+                            jsx("input", {
+                              type: "checkbox",
+                              className: "dshGitCheck",
+                              checked: staged.length > 0 && unstaged.length + untracked.length === 0,
+                              disabled: staged.length + unstaged.length + untracked.length === 0,
+                              title: "全部暂存 / 全部取消暂存",
+                              onChange: (e) => {
+                                if (e.target.checked) {
+                                  const files = [...unstaged.map((f) => f.path), ...untracked.map((f) => f.path)];
+                                  if (files.length > 0) runMutation("stage", { files });
+                                } else {
+                                  const files = staged.map((f) => f.path);
+                                  if (files.length > 0) runMutation("unstage", { files });
+                                }
+                              },
+                            }),
+                            "未暂存（" + (unstaged.length + untracked.length) + "）",
+                          ] }),
+                          unstaged.length + untracked.length === 0
+                            ? jsx("div", { className: "dshGitEmpty", children: activePath ? "工作区干净" : "等待 Git 仓库" })
+                            : jsx("ul", { className: "dshGitList", children: capRows(
+                                [...unstaged, ...untracked.map((f) => ({ ...f, status: "??" }))],
+                                (f) => fileRow(f, false),
+                              ) }),
+                        ] }),
+                      ] }),
+                      jsxs("div", { className: "dshGitCommitBar", children: [
+                        jsx("textarea", {
+                          ref: msgRef,
+                          className: "dshGitInput dshGitMsgInput",
+                          rows: 2,
+                          "aria-label": "提交说明",
+                          placeholder: "提交说明（Enter 换行，⌘/Ctrl+Enter 提交）",
+                          value: message,
+                          onChange: (e) => { setMessage(e.target.value); resizeCommitMessage(e.currentTarget); },
+                          onKeyDown: (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); commitStaged(); } },
+                        }),
+                        gitIconBtn(commitStaged, "提交", "提交已暂存的 " + staged.length + " 个文件（⌘/Ctrl+Enter）", "check", merge?.active ? "请在冲突解决窗口完成当前操作" : commitUnavailableReason && "请先" + commitUnavailableReason, true),
+                        gitIconBtn(() => runMutation("push", { branch: branch, setUpstream: true }), "推送", "推送当前分支到远程仓库", "up"),
+                      ] }),
+                    ] }),
+            }),
+            jsx(GitSplitHandle, { onResize: setFilesWidth }),
+            jsxs("div", { className: "dshGitCol", style: { flex: 1, borderRight: "none" }, children: [
+              jsx("div", { className: "dshGitTabs", children: [
+                ["diff", "选中变更"],
+                ["blame", "逐行提交来源"],
+              ].map(([tab, label]) => jsx("button", {
+                type: "button",
+                className: "dshGitTab" + (rightTab === tab ? " dshGitTabActive" : ""),
+                "aria-pressed": rightTab === tab,
+                onClick: () => setRightTab(tab),
+                children: label,
+              }, tab)) }),
+              jsx("div", { className: "dshGitSection", style: { flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }, children: rightContent() }),
+            ] }),
           ] }),
-] }),
+          jsx(GitMessagePanel, { messages }),
+        ] }),
+        merge?.active ? jsx(MergeConflictWindow, {
+          path: activePath, merge, visible: mergeWindow, onClose: () => setMergeWindow(false),
+          onUpdate: (value) => {
+            setMergeStatus({ path: activePath, value });
+            if (!value.active) setMergeWindow(false);
+            refresh();
+          },
+          onRefresh: () => refresh(activePath, true), drafts: mergeDrafts.current, onDraftChange: updateDraftStatus,
+          messages, reportMessage,
+        }, JSON.stringify([activePath, merge.mergeId])) : null,
+        branchFromCommit ? jsx(Modal, { title: "从 " + branchFromCommit.slice(0, 7) + " 新建分支", onClose: () => setBranchFromCommit(null), children: jsxs("form", {
+          onSubmit: (event) => { event.preventDefault(); createBranchFromCommit(); },
+          children: [
+            jsx("input", { className: "dshGitInput", "aria-label": "新分支名", placeholder: "新分支名", value: newBranchName, onChange: (event) => setNewBranchName(event.target.value), autoFocus: true }),
+            jsxs("div", { className: "dshGitRow", children: [
+              jsx(primitives.Button, { type: "button", variant: "outline", size: "sm", onClick: () => setBranchFromCommit(null), children: "取消" }),
+              jsx(primitives.Button, { type: "submit", variant: "primary", size: "sm", disabled: !newBranchName.trim() || busy, children: "创建" }),
+            ] }),
+          ],
+        }) }) : null,
         modal ? jsx(Modal, { title: modal.title, onClose: () => { if (modal.onCancel) modal.onCancel(); setModal(null); }, children: jsxs(Fragment, { children: [
           jsx("div", { children: modal.body }),
           jsx("div", { className: "dshGitRow", children: [
@@ -1841,5 +3939,5 @@ jsx("textarea", {
     exports.apply = apply;
     exports.inject = inject;
     return module.exports;
-  },
+  })(window.DshCodeMirror.merge),
 });

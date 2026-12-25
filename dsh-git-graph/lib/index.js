@@ -22,9 +22,11 @@
  */
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { rm, readdir, readFile, writeFile, stat, lstat, mkdir, realpath } from "node:fs/promises";
+import { rm, readdir, readFile, readlink, writeFile, stat, lstat, mkdir, mkdtemp, realpath } from "node:fs/promises";
 import { resolve, join, relative, basename, extname, dirname, isAbsolute, sep } from "node:path";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { createConflictOperations } from "./merge-conflicts.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -77,21 +79,167 @@ export function fail(code, message, extra) {
  */
 async function git(cwd, args, opts = {}) {
   try {
-    const { stdout, stderr } = await execFileAsync("git", ["-c", "core.quotepath=false", ...args], {
+    const execution = execFileAsync("git", ["-c", "core.quotepath=false", ...args], {
       cwd,
       maxBuffer: MAX_BUFFER_BYTES,
-      encoding: "utf8",
+      encoding: opts.encoding ?? "utf8",
       timeout: opts.timeoutMs ?? 60_000,
-      env: { ...process.env },
+      env: { ...process.env, ...opts.env },
     });
+    if (opts.input !== undefined) {
+      execution.child.stdin.on("error", (error) => {
+        console.error("[dsh-git-graph] 无法向 Git 写入输入", { cwd, args }, error);
+      });
+      execution.child.stdin.end(opts.input);
+    }
+    const { stdout, stderr } = await execution;
     return { code: 0, stdout, stderr };
   } catch (error) {
+    if (!opts.expectedExitCodes?.includes(error.code)) {
+      console.error("[dsh-git-graph] Git 命令失败", { cwd, args, stdout: error.stdout, stderr: error.stderr }, error);
+    }
     return {
       code: typeof error.code === "number" ? error.code : 1,
       stdout: typeof error.stdout === "string" ? error.stdout : "",
       stderr: typeof error.stderr === "string" ? error.stderr : String(error?.message ?? error),
     };
   }
+}
+
+const FULL_DIFF_ARGS = ["--no-color", "--no-ext-diff", "--no-textconv", "--unified=1000000000"];
+const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+async function emptyTree(path) {
+  const result = await git(path, ["hash-object", "-t", "tree", "--stdin"], { input: "" });
+  if (result.code !== 0) throw new Error(result.stderr || "无法计算空版本");
+  return result.stdout.trim();
+}
+
+async function resolveQuietly(path, revision) {
+  const result = await git(path, ["rev-parse", "--verify", "--quiet", "--end-of-options", revision], { expectedExitCodes: [1] });
+  if (result.code === 1 && !result.stderr) return null;
+  if (result.code !== 0) throw new Error(result.stderr || "无法解析 Git 版本");
+  return result.stdout.trim();
+}
+
+const conflictOps = createConflictOperations(git, resolveQuietly);
+
+async function runMergeCommand(path, args) {
+  return conflictOps.locked(path, async (root) => {
+    const blocked = await replayInProgress(root);
+    if (blocked) return blocked;
+    const result = await git(root, args, { timeoutMs: 120_000 });
+    if (result.code === 0) return ok({ stdout: result.stdout, stderr: result.stderr });
+    const mergeState = await conflictOps.state(root);
+    if (mergeState.operation === "merge" && mergeState.active) {
+      const conflicts = mergeState.files.length > 0;
+      return conflicts
+        ? fail("merge-conflict", "合并有冲突，请解决后继续", { conflicts, mergeState })
+        : fail("merge-in-progress", "合并等待完成", { conflicts, mergeState });
+    }
+    return fail("git-error", result.stderr || result.stdout || "合并失败", { conflicts: false });
+  });
+}
+
+async function replayInProgress(root) {
+  const kind = await conflictOps.operation(root);
+  if (kind === "cherry-pick" || kind === "rebase") {
+    const label = kind === "rebase" ? "变基" : "Cherry-pick";
+    return fail(`${kind}-in-progress`, `请在冲突解决窗口继续或中止当前${label}`);
+  }
+}
+
+async function withCleanCommitTarget(payload, action) {
+  const path = requirePath(payload);
+  const hash = requireString(payload, "hash");
+  if (!OBJECT_ID.test(hash)) return fail("invalid-commit", "需要完整的提交哈希");
+  return conflictOps.locked(path, async (root) => {
+    if (await conflictOps.operation(root)) return fail("operation-in-progress", "请先完成当前 Git 操作");
+    const branch = await git(root, ["symbolic-ref", "-q", "HEAD"], { expectedExitCodes: [1] });
+    if (branch.code !== 0 && branch.code !== 1) return fail("git-error", branch.stderr || "无法读取当前分支");
+    const ref = branch.stdout.trim();
+    const head = ref.startsWith("refs/heads/") ? await resolveQuietly(root, "HEAD") : null;
+    if (!head) return fail("no-current-branch", "请先检出已有提交的本地分支");
+    if (payload.branch !== undefined && ref !== `refs/heads/${requireString(payload, "branch")}`) {
+      return fail("branch-changed", "当前分支已变化，请刷新后重试");
+    }
+    if (payload.head !== undefined && (typeof payload.head !== "string" || !/^[0-9a-f]{4,64}$/.test(payload.head) || !head.startsWith(payload.head))) {
+      return fail("branch-changed", "当前分支的最新提交已变化，请刷新后重试");
+    }
+    const status = await git(root, ["status", "--porcelain=v1", "--untracked-files=no", "--ignore-submodules=untracked"]);
+    if (status.code !== 0) return fail("git-error", status.stderr || "无法读取工作区状态");
+    if (status.stdout) return fail("dirty-worktree", "请先提交或暂存已有改动到 stash");
+    if (await resolveQuietly(root, `${hash}^{commit}`) !== hash) return fail("invalid-commit", "找不到该提交");
+    return action(root, hash);
+  });
+}
+
+function rebaseResult(result, mergeState, previousId) {
+  if (result.code === 0) return ok({ stdout: result.stdout, stderr: result.stderr, mergeState });
+  const details = result.stderr || result.stdout || "变基失败";
+  if (mergeState.active && mergeState.operation === "rebase") {
+    return mergeState.files.length && mergeState.mergeId !== previousId
+      ? fail("rebase-conflict", "变基暂停在冲突提交，请解决冲突、跳过当前提交或中止变基", { mergeState })
+      : fail("rebase-in-progress", details, { mergeState });
+  }
+  return fail("git-error", details);
+}
+
+async function resumeRebase(payload, action) {
+  const mergeId = requireString(payload, "mergeId");
+  const { result, mergeState } = await conflictOps.finish(requirePath(payload), mergeId, "rebase", action);
+  return rebaseResult(result, mergeState, mergeId);
+}
+
+async function commitInfo(path, hash) {
+  const result = await git(path, ["show", "-s", "--format=%H %ct %P", hash, "--"]);
+  if (result.code !== 0) throw new Error(result.stderr || "无法读取提交信息");
+  const [id, time, parent] = result.stdout.trim().split(" ");
+  return { id, time: Number(time), parent };
+}
+
+function comparisonPaths(payload) {
+  const { file, original } = payload;
+  if (typeof file !== "string" || !file || isAbsolute(file)) throw new Error("需要仓库内的文件路径");
+  return typeof original === "string" && original && original !== file ? [file, original] : [file];
+}
+
+function diffResult(text) {
+  const bytes = Buffer.from(text);
+  const truncated = bytes.length > MAX_DIFF_BYTES;
+  return ok({ text: truncated ? bytes.subarray(0, bytes.lastIndexOf(10, MAX_DIFF_BYTES) + 1).toString("utf8") : text, truncated });
+}
+
+async function readComparisonFile(path, file) {
+  const target = safePath(path, resolve(path, file));
+  try {
+    const root = await realpath(path);
+    safePath(root, await realpath(dirname(target)));
+    const info = await lstat(target);
+    if (info.isSymbolicLink()) return Buffer.from(await readlink(target));
+    if (!info.isFile()) return null;
+    if (info.size > MAX_DIFF_BYTES) return undefined;
+    return await readFile(target);
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    console.error("[dsh-git-graph] 无法读取对比文件", { path, file }, error);
+    throw error;
+  }
+}
+
+async function readComparisonHead(path, file) {
+  const head = await git(path, ["rev-parse", "--verify", "--quiet", "HEAD"], { expectedExitCodes: [1] });
+  if (head.code === 1 && !head.stderr) return null;
+  if (head.code !== 0) throw new Error(head.stderr || "无法解析 HEAD");
+  const tree = await git(path, ["--literal-pathspecs", "ls-tree", "-rzl", "--full-tree", head.stdout.trim(), "--", file]);
+  if (tree.code !== 0) throw new Error(tree.stderr || "无法读取 HEAD 中的文件");
+  const blob = tree.stdout.split("\0").find((entry) => entry.slice(entry.indexOf("\t") + 1) === file);
+  const match = blob?.match(/^\d+ blob (\w+)\s+(\d+)\t/);
+  if (!match) return null;
+  if (Number(match[2]) > MAX_DIFF_BYTES) return undefined;
+  const body = await git(path, ["cat-file", "blob", match[1]], { encoding: "buffer" });
+  if (body.code !== 0) throw new Error(body.stderr || "无法读取 HEAD 中的文件内容");
+  return body.stdout;
 }
 
 function requirePath(payload) {
@@ -118,7 +266,7 @@ export function parsePorcelainLine(line) {
   const y = xy[1] === " " ? "" : xy[1];
   let path = line.slice(3).trim();
   let original = "";
-  const arrow = path.indexOf(" -> ");
+  const arrow = /[RC]/.test(xy) ? path.indexOf(" -> ") : -1;
   if (arrow !== -1) {
     original = unquoteGitPath(path.slice(0, arrow).trim());
     path = unquoteGitPath(path.slice(arrow + 4).trim());
@@ -218,9 +366,16 @@ export function splitPorcelain(stdout) {
       }
     }
     const p = parsePorcelainLine(line);
-    if (p.code === "??") untracked.push({ path: p.path, status: p.code, staged: false, original: p.original });
-    else if (p.staged) staged.push({ path: p.path, status: p.code, staged: true, original: p.original });
-    else unstaged.push({ path: p.path, status: p.code, staged: false, original: p.original });
+    if (p.code === "??") {
+      untracked.push({ path: p.path, status: p.code, staged: false, original: p.original });
+      continue;
+    }
+    if (/^(DD|AU|UD|UA|DU|AA|UU)$/.test(p.code)) {
+      staged.push({ path: p.path, status: p.code, staged: true, original: p.original });
+      continue;
+    }
+    if (p.staged) staged.push({ path: p.path, status: p.code[0], staged: true, original: p.original });
+    if (p.worktree) unstaged.push({ path: p.path, status: p.worktree, staged: false, original: p.original });
   }
   return { staged, unstaged, untracked };
 }
@@ -647,7 +802,7 @@ const handlers = {
     const path = requirePath(payload);
     const result = await git(path, [
       "for-each-ref",
-      "--format=%(refname)%09%(HEAD)%09%(upstream:short)%09%(upstream:track)%09%(objectname:short)%09%(subject)",
+      "--format=%(refname)%09%(HEAD)%09%(upstream:short)%09%(upstream:track)%09%(objectname:short)%09%(symref)%09%(subject)",
       "refs/heads",
       "refs/remotes",
     ]);
@@ -655,8 +810,9 @@ const handlers = {
     const branches = result.stdout
       .split("\n")
       .filter(Boolean)
-      .map((line) => {
-        const [ref, head, upstream, track, hash, ...subjectParts] = line.split("\t");
+      .map((line) => line.split("\t"))
+      .filter(([ref, , , , , symbolicTarget]) => !(symbolicTarget && ref.startsWith("refs/remotes/")))
+      .map(([ref, head, upstream, track, hash, , ...subjectParts]) => {
         const subject = subjectParts.join("\t");
         const remote = ref.startsWith("refs/remotes/");
         const name = remote ? ref.slice("refs/remotes/".length) : ref.slice("refs/heads/".length);
@@ -668,7 +824,6 @@ const handlers = {
         if (bm) behind = parseInt(bm[1], 10);
         return { name, current: head === "*", remote, upstream, ahead, behind, hash, subject };
       })
-      .filter((b) => !b.name.endsWith("/HEAD"))
       .sort((a, b) =>
         (a.current ? -1 : 0) - (b.current ? -1 : 0) ||
         (a.remote ? 1 : 0) - (b.remote ? 1 : 0) ||
@@ -755,26 +910,134 @@ const handlers = {
   async merge(payload) {
     const path = requirePath(payload);
     const branchName = requireString(payload, "name");
-    const args = ["merge"];
+    const args = ["merge", "--no-edit"];
     if (payload.noFf === true) args.push("--no-ff");
-    args.push(branchName);
-    const result = await git(path, args, { timeoutMs: 120_000 });
-    if (result.code !== 0) return fail("git-error", result.stderr || "git merge failed", { conflicts: /conflict/i.test(result.stderr) });
-    return ok({ stdout: result.stdout, stderr: result.stderr });
+    args.push("--", branchName);
+    return runMergeCommand(path, args);
+  },
+
+  async cherryPick(payload) {
+    return withCleanCommitTarget(payload, async (root, hash) => {
+      const raw = await git(root, ["cat-file", "commit", hash]);
+      if (raw.code !== 0) return fail("git-error", raw.stderr || "无法读取提交信息");
+      const parents = raw.stdout.split("\n\n", 1)[0].match(/^parent /gm) ?? [];
+      if (parents.length > 1) return fail("merge-commit", "合并提交需要指定父提交");
+
+      const result = await git(root, ["cherry-pick", "--", hash], { timeoutMs: 120_000 });
+      if (result.code === 0) return ok({ stdout: result.stdout, stderr: result.stderr });
+      const mergeState = await conflictOps.state(root);
+      if (mergeState.active && mergeState.operation === "cherry-pick") {
+        return mergeState.files.length
+          ? fail("cherry-pick-conflict", "Cherry-pick 有冲突，请解决后继续", { mergeState })
+          : fail("cherry-pick-in-progress", result.stderr || result.stdout || "Cherry-pick 等待处理", { mergeState });
+      }
+      return fail("git-error", result.stderr || result.stdout || "Cherry-pick 失败");
+    });
+  },
+
+  async rebase(payload) {
+    return withCleanCommitTarget(payload, async (root, hash) => {
+      const result = await git(root, ["-c", "rebase.updateRefs=false", "rebase", "--merge", "--no-rebase-merges",
+        "--no-autostash", "--no-fork-point", "--", hash], { timeoutMs: 120_000 });
+      return rebaseResult(result, await conflictOps.state(root));
+    });
   },
 
   async diff(payload) {
     const path = requirePath(payload);
     const args = payload.staged ? ["diff", "--cached"] : ["diff"];
+    if (payload.fullContext === true) args.push(...FULL_DIFF_ARGS);
+    if (payload.againstHead === true) args.push("--find-renames", await resolveQuietly(path, "HEAD") ?? await emptyTree(path));
     if (typeof payload.file === "string" && payload.file.length > 0) {
       args.push("--", payload.file);
+      if (typeof payload.original === "string" && payload.original && payload.original !== payload.file) args.push(payload.original);
     }
-    const result = await git(path, args);
+    const result = await git(path, ["--literal-pathspecs", ...args]);
     if (result.code !== 0) return fail("git-error", result.stderr || "git diff failed");
-    // Cap the payload so a huge diff cannot freeze transport/parse on the
-    // client (the UI renders diffs incrementally and shows the truncation).
-    const truncated = Buffer.byteLength(result.stdout) > MAX_DIFF_BYTES;
-    return ok({ text: truncated ? result.stdout.slice(0, MAX_DIFF_BYTES) : result.stdout, truncated });
+    return diffResult(result.stdout);
+  },
+
+  async compareFile(payload) {
+    const path = requirePath(payload);
+    const file = payload.file;
+    if (typeof file !== "string" || !file || isAbsolute(file)) return fail("invalid-path", "需要仓库内的文件路径");
+    const [before, after] = await Promise.all([
+      payload.untracked === true ? null : readComparisonHead(path, payload.original || file),
+      readComparisonFile(path, file),
+    ]);
+    if (before === undefined || after === undefined) return ok({ tooLarge: true });
+    if (before?.includes(0) || after?.includes(0)) return ok({ binary: true });
+    if ((!before && !after) || (before && after && before.equals(after))) {
+      return ok({ unchanged: after?.toString("utf8") ?? "" });
+    }
+    const directory = await mkdtemp(join(tmpdir(), "dsh-git-compare-"));
+    try {
+      const oldFile = before ? "before" : "/dev/null";
+      const newFile = after ? "after" : "/dev/null";
+      if (before) await writeFile(join(directory, oldFile), before);
+      if (after) await writeFile(join(directory, newFile), after);
+      const result = await git(directory, ["diff", "--no-index", ...FULL_DIFF_ARGS, "--", oldFile, newFile], { expectedExitCodes: [1] });
+      if (result.code > 1 || (result.code === 1 && !result.stdout && result.stderr)) {
+        console.error("[dsh-git-graph] 文件比较失败", { path, file, result }, new Error(result.stderr));
+        return fail("git-error", result.stderr || "无法比较文件");
+      }
+      return diffResult(result.stdout);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+
+  async historyComparison(payload) {
+    const path = requirePath(payload);
+    const { hash, other, branchRef } = payload;
+    if (!OBJECT_ID.test(hash) || (other !== undefined && !OBJECT_ID.test(other))) return fail("invalid-commit", "提交哈希无效");
+    const [selected, second] = await Promise.all([
+      commitInfo(path, hash), other ? commitInfo(path, other) : null,
+    ]);
+    let base = selected.parent;
+    let target = selected.id;
+    if (second) {
+      let older = second.time < selected.time;
+      if (second.time === selected.time && second.id !== selected.id) {
+        const [secondIsAncestor, selectedIsAncestor] = await Promise.all([
+          git(path, ["merge-base", "--is-ancestor", second.id, selected.id], { expectedExitCodes: [1] }),
+          git(path, ["merge-base", "--is-ancestor", selected.id, second.id], { expectedExitCodes: [1] }),
+        ]);
+        if (secondIsAncestor.code > 1 || selectedIsAncestor.code > 1) return fail("git-error", "无法确定提交顺序");
+        older = secondIsAncestor.code === 0 || (selectedIsAncestor.code === 1 && second.id < selected.id);
+      }
+      base = older ? second.id : selected.id;
+      target = older ? selected.id : second.id;
+    } else if (branchRef !== undefined) {
+      if (typeof branchRef !== "string" || !/^refs\/(heads|remotes)\//.test(branchRef)) return fail("invalid-branch", "需要本地或远程分支");
+      const valid = await git(path, ["check-ref-format", branchRef]);
+      if (valid.code !== 0) return fail("invalid-branch", "分支引用无效");
+      base = await resolveQuietly(path, branchRef + "^{commit}");
+      if (!base) return fail("invalid-branch", "所选分支已不存在，请刷新后重试");
+    }
+    base ??= null;
+    const result = await git(path, ["diff", "--name-status", "--find-renames", "-z", base ?? await emptyTree(path), target, "--"]);
+    if (result.code !== 0) return fail("git-error", result.stderr || "无法读取变更文件");
+    const fields = result.stdout.split("\0");
+    const files = [];
+    for (let index = 0; fields[index];) {
+      const status = fields[index++][0];
+      const file = fields[index++];
+      files.push(status === "R" || status === "C"
+        ? { status, original: file, path: fields[index++] }
+        : { status, path: file });
+    }
+    return ok({ base, target, files });
+  },
+
+  async historyFileDiff(payload) {
+    const path = requirePath(payload);
+    const { base, target } = payload;
+    if ((base !== null && !OBJECT_ID.test(base)) || !OBJECT_ID.test(target)) return fail("invalid-commit", "提交哈希无效");
+    const files = comparisonPaths(payload);
+    const result = await git(path, ["--literal-pathspecs", "diff", "--find-renames", ...FULL_DIFF_ARGS, base ?? await emptyTree(path), target, "--", ...files]);
+    if (result.code !== 0) return fail("git-error", result.stderr || "无法比较历史文件");
+    return diffResult(result.stdout);
   },
 
   /** Stage files (git add). Accepts one file or a list; "." stages all. */
@@ -855,7 +1118,7 @@ const handlers = {
       "--all",
       "--date-order",
       "--date=format:%Y-%m-%d %H:%M",
-      "--pretty=format:%H%x09%d%x09%an%x09%ad%x09%P%x09%s",
+      "--pretty=format:%H%x09%d%x09%an%x09%cd%x09%P%x09%s",
     ]);
     if (result.code !== 0) return fail("git-error", result.stderr || "git log failed");
     const rows = result.stdout.split("\n").filter(Boolean).map((line) => {
@@ -895,8 +1158,48 @@ const handlers = {
   /** Blame for a file (git blame --line-porcelain). */
   async blame(payload) {
     const path = requirePath(payload);
-    const file = requireString(payload, "file");
-    const result = await git(path, ["blame", "--line-porcelain", "--", file]);
+    const { version, base, target } = payload;
+    const [file, original] = version ? comparisonPaths(payload) : [requireString(payload, "file")];
+    const beforeFile = original ?? file;
+    let blameFile = file;
+    let revision;
+    let contents;
+    let deleted = false;
+    if (version === "commit") {
+      if (!OBJECT_ID.test(target) || (base !== null && !OBJECT_ID.test(base))) return fail("invalid-commit", "提交哈希无效");
+      deleted = !(await resolveQuietly(path, target + ":" + file));
+      revision = deleted ? base : target;
+      if (deleted) blameFile = beforeFile;
+      if (!revision) return ok({ file, lines: [], deleted });
+    } else if (version === "staged" || version === "worktree") {
+      if (version === "staged") {
+        const blob = await resolveQuietly(path, ":0:" + file);
+        if (blob) {
+          const size = await git(path, ["cat-file", "-s", blob]);
+          if (size.code !== 0) throw new Error(size.stderr || "无法读取暂存区文件大小");
+          if (Number(size.stdout) > MAX_DIFF_BYTES) return ok({ file, lines: [], tooLarge: true });
+          const body = await git(path, ["cat-file", "blob", blob], { encoding: "buffer" });
+          if (body.code !== 0) throw new Error(body.stderr || "无法读取暂存区文件");
+          contents = body.stdout;
+        } else contents = null;
+      } else {
+        contents = await readComparisonFile(path, file);
+        if (contents === undefined) return ok({ file, lines: [], tooLarge: true });
+      }
+      if (contents?.includes(0)) return ok({ file, lines: [], binary: true });
+      deleted = contents === null;
+      blameFile = beforeFile;
+      revision = await resolveQuietly(path, "HEAD");
+      if (!revision || !(await resolveQuietly(path, revision + ":" + blameFile))) {
+        const lines = contents?.toString("utf8").replace(/\n$/, "").split("\n") ?? [];
+        return ok({ file, deleted, lines: contents?.length ? lines.map((content, index) => ({ hash: "00000000", originalLine: String(index + 1), content })) : [] });
+      }
+      if (!deleted) revision = undefined;
+    }
+    const args = ["--literal-pathspecs", "blame", "--line-porcelain"];
+    if (Buffer.isBuffer(contents)) args.push("--contents", "-");
+    if (revision) args.push(revision);
+    const result = await git(path, [...args, "--", blameFile], { input: contents ?? undefined });
     if (result.code !== 0) return fail("git-error", result.stderr || "git blame failed");
     // --line-porcelain groups: header `<hash> <orig> <final>` then metadata
     // lines (author/summary/filename/...), then the content line(s) which
@@ -904,7 +1207,7 @@ const handlers = {
     const lines = [];
     const raw = result.stdout.split("\n");
     for (let i = 0; i < raw.length; i++) {
-      const m = raw[i].match(/^([0-9a-f]{40})\s+(\d+)\s+(\d+)/);
+      const m = raw[i].match(/^([0-9a-f]{40}|[0-9a-f]{64})\s+(\d+)\s+(\d+)/);
       if (!m) continue;
       // skip metadata lines (non-tab) until we hit the content line(s)
       let j = i + 1;
@@ -917,7 +1220,7 @@ const handlers = {
       lines.push({ hash: m[1].slice(0, 8), originalLine: m[2], content: content.join("\n") });
       i = j - 1;
     }
-    return ok({ file, lines });
+    return ok({ file, lines, ...(version ? { deleted } : {}) });
   },
 
   /** Read file content at a ref (HEAD by default) or in the working tree. */
@@ -942,6 +1245,9 @@ const handlers = {
 
   async commit(payload) {
     const path = requirePath(payload);
+    if (await resolveQuietly(path, "MERGE_HEAD")) {
+      return fail("merge-in-progress", "请在冲突解决窗口完成合并提交");
+    }
     const message = typeof payload.message === "string" ? payload.message.trim() : "";
     if (message.length === 0) return fail("no-message", "commit message is required");
     const files = Array.isArray(payload.files)
@@ -1027,10 +1333,11 @@ const handlers = {
     const path = requirePath(payload);
     const hash = requireString(payload, "hash");
     const file = requireString(payload, "file");
-    const result = await git(path, ["show", "--format=", hash, "--", file]);
+    const options = payload.fullContext === true ? FULL_DIFF_ARGS : [];
+    const files = typeof payload.original === "string" && payload.original ? [file, payload.original] : [file];
+    const result = await git(path, ["--literal-pathspecs", "show", "--format=", ...options, hash, "--", ...files]);
     if (result.code !== 0) return fail("git-error", result.stderr || "git show failed");
-    const truncated = Buffer.byteLength(result.stdout) > MAX_DIFF_BYTES;
-    return ok({ text: truncated ? result.stdout.slice(0, MAX_DIFF_BYTES) : result.stdout, truncated });
+    return diffResult(result.stdout);
   },
 
   async push(payload) {
@@ -1046,11 +1353,18 @@ const handlers = {
 
   async pull(payload) {
     const path = requirePath(payload);
+    if (payload.merge === true && payload.rebase !== true) {
+      return runMergeCommand(path, ["pull", "--no-rebase", "--ff", "--no-edit"]);
+    }
     const args = ["pull", "--ff-only"];
     if (payload.rebase === true) args.splice(1, 0, "--rebase");
-    const result = await git(path, args, { timeoutMs: 120_000 });
-    if (result.code !== 0) return fail("git-error", result.stderr || "git pull failed");
-    return ok({ stdout: result.stdout, stderr: result.stderr });
+    return conflictOps.locked(path, async (root) => {
+      const blocked = await replayInProgress(root);
+      if (blocked) return blocked;
+      const result = await git(root, args, { timeoutMs: 120_000 });
+      if (result.code !== 0) return fail("git-error", result.stderr || "git pull failed");
+      return ok({ stdout: result.stdout, stderr: result.stderr });
+    });
   },
 
   /** Fetch all remotes (optionally prune). */
@@ -1103,14 +1417,35 @@ const handlers = {
     return ok({ tags, current });
   },
 
-  /** Merge conflicts present? Returns conflicting file paths (git diff --name-only --diff-filter=U). */
+  /** 读取待完成的 Git 操作与冲突文件。 */
   async conflicts(payload) {
     const path = requirePath(payload);
-    const r = await git(path, ["diff", "--name-only", "--diff-filter=U"]);
-    if (r.code !== 0) return fail("git-error", r.stderr || "git diff --name-only failed");
-    const files = r.stdout.split("\n").filter(Boolean);
-    return ok({ files });
+    return ok(await conflictOps.state(path));
   },
+
+  async conflictDetail(payload) {
+    return ok(await conflictOps.detail(requirePath(payload), requireString(payload, "id")));
+  },
+
+  async resolveConflict(payload) {
+    return ok(await conflictOps.apply(requirePath(payload), payload));
+  },
+
+  async finishMerge(payload) {
+    return ok(await conflictOps.finish(requirePath(payload), requireString(payload, "mergeId"), "merge"));
+  },
+
+  async continueCherryPick(payload) {
+    return ok(await conflictOps.finish(requirePath(payload), requireString(payload, "mergeId"), "cherry-pick"));
+  },
+
+  async abortCherryPick(payload) {
+    return ok(await conflictOps.finish(requirePath(payload), requireString(payload, "mergeId"), "cherry-pick", "abort"));
+  },
+
+  async continueRebase(payload) { return resumeRebase(payload, "continue"); },
+  async skipRebase(payload) { return resumeRebase(payload, "skip"); },
+  async abortRebase(payload) { return resumeRebase(payload, "abort"); },
 
   /**
    * 列出会话工作目录下的子代码库，作为客户端多仓切换器的数据源。
@@ -1130,6 +1465,7 @@ const handlers = {
       // 会让后续 in-root 与 role 判定全数失配。
       root = await realpath(requirePath(payload));
     } catch (error) {
+      console.error("[dsh-git-graph] 无法解析工作区路径", { payload }, error);
       return fail("invalid-path", `cannot resolve path: ${error?.message ?? String(error)}`);
     }
 
@@ -1150,6 +1486,7 @@ const handlers = {
     let timedOut = false;
     let dirsTruncated = false;
     let rootGroupKey = null;
+    let containingRepo = "";
 
     /** 排序、套 50 上限、汇总截断原因后产出响应 */
     const finalize = () => {
@@ -1163,7 +1500,7 @@ const handlers = {
       const reasons = [];
       if (reposTruncated) reasons.push("repos");
       if (dirsTruncated) reasons.push("dirs");
-      return ok({ root, rootIsRepo, repos, truncated: timedOut ? "timeout" : reasons.join("+") });
+      return ok({ root, rootIsRepo, repos, containingRepo, truncated: timedOut ? "timeout" : reasons.join("+") });
     };
 
     const runPipeline = async () => {
@@ -1173,6 +1510,15 @@ const handlers = {
       });
       dirsTruncated = scan.truncated;
       if (timedOut) return;
+
+      if (!rootIsRepo && scan.hits.length === 0) {
+        const result = await git(root, ["rev-parse", "--show-toplevel"], {
+          timeoutMs: Math.max(1, limits.timeoutMs),
+          expectedExitCodes: [128],
+        });
+        if (!timedOut && result.code === 0) containingRepo = result.stdout.trimEnd();
+        return;
+      }
 
       // 候选仓库：根本身（若为仓库，由根探测通道产出）+ 扫描命中。
       const candidates = rootIsRepo ? [root, ...scan.hits] : [...scan.hits];
@@ -1247,7 +1593,7 @@ const handlers = {
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
-    let body = "";
+    const chunks = [];
     req.on("data", (chunk) => {
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
@@ -1255,14 +1601,20 @@ function readBody(req) {
         req.destroy();
         return;
       }
-      body += chunk.toString();
+      chunks.push(chunk);
     });
-    req.on("end", () => resolve(body));
+    req.on("end", () => resolve(Buffer.concat(chunks, size).toString("utf8")));
     req.on("error", reject);
   });
 }
 
-async function handler(req, res) {
+const COMPARISON_OPS = new Set(["listRepos", "status", "diff", "showFileDiff", "compareFile", "historyComparison", "historyFileDiff", "blame"]);
+
+const guardedReplayOperations = new Set([
+  "commit", "amend", "switchBranch", "switchTag", "newBranch", "renameBranch", "discard", "remove",
+]);
+
+async function handleGitRequest(req, res, allowedOps) {
   if (req.method !== "POST") {
     res.writeHead(405, { "content-type": "application/json; charset=utf-8" });
     res.end(JSON.stringify(fail("method", "POST required")));
@@ -1272,6 +1624,7 @@ async function handler(req, res) {
   try {
     body = await readBody(req);
   } catch (error) {
+    console.error("[dsh-git-graph] 无法读取 Git 请求", error);
     res.writeHead(413, { "content-type": "application/json; charset=utf-8" });
     res.end(JSON.stringify(fail("body", error.message)));
     return;
@@ -1279,21 +1632,27 @@ async function handler(req, res) {
   let payload;
   try {
     payload = JSON.parse(body || "{}");
-  } catch {
+  } catch (error) {
+    console.error("[dsh-git-graph] 无法解析 Git 请求", { body }, error);
     res.writeHead(400, { "content-type": "application/json; charset=utf-8" });
     res.end(JSON.stringify(fail("bad-json", "invalid JSON body")));
     return;
   }
-  const fn = typeof payload.op === "string" ? handlers[payload.op] : undefined;
+  const op = payload?.op;
+  const fn = typeof op === "string" && Object.hasOwn(handlers, op) && (!allowedOps || allowedOps.has(op))
+    ? handlers[op] : undefined;
   if (fn === undefined) {
     res.writeHead(400, { "content-type": "application/json; charset=utf-8" });
-    res.end(JSON.stringify(fail("bad-op", `unknown op ${JSON.stringify(payload.op)}`)));
+    res.end(JSON.stringify(fail("bad-op", `unknown op ${JSON.stringify(op)}`)));
     return;
   }
   let result;
   try {
-    result = await fn(payload);
+    result = guardedReplayOperations.has(op)
+      ? await conflictOps.locked(requirePath(payload), async (root) => await replayInProgress(root) ?? fn(payload))
+      : await fn(payload);
   } catch (error) {
+    console.error("[dsh-git-graph] Git 请求处理失败", { payload }, error);
     result = fail("internal", error?.message ?? String(error));
   }
   res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
@@ -1423,15 +1782,7 @@ async function fsHandler(req, res) {
 }
 
 /**
- * Register the two routes on the app's `webServer`. Both are registered inside
- * the effect callback so they are torn down together when the plugin is
- * stopped, updated, or removed.
- *
- * The desktop app ships a built-in git viewer that registers the SAME `/git`
- * and `/fs` exact routes; `webServer.register` throws on a duplicate
- * (kind, path). When another plugin already owns one of these routes we skip
- * gracefully instead of crashing the layer — the client half keeps working
- * against the existing routes (they are the same API).
+ * /git 是面板的默认路由。专用路由兼容此前的客户端，以及 /git 被占用的宿主。
  */
 export function apply(ctx) {
   ctx.effect(
@@ -1439,23 +1790,19 @@ export function apply(ctx) {
       const disposers = [];
       // File-browser (/fs) is disabled for now (Git only): the fs* handlers
       // below stay in this module for a later re-enable, but are not wired.
+      // 宿主还会传入已认证的调用方。操作白名单只能由插件显式传入。
+      const gitRoute = (req, res) => handleGitRequest(req, res);
       const routes = [
-        ["/git", handler],
+        ["/git", gitRoute],
+        ["/dsh-git-graph/git", gitRoute],
+        ["/dsh-git-graph/compare", (req, res) => handleGitRequest(req, res, COMPARISON_OPS)],
       ];
       for (const [path, routeHandler] of routes) {
         try {
           const off = ctx.webServer.register({ kind: "exact", path, handler: routeHandler });
           if (typeof off === "function") disposers.push(off);
         } catch (error) {
-          // Route already owned by another plugin; release what we took and
-          // become a no-op host (do not throw — a throw during apply would
-          // break the layer / panel state).
-          for (const off of disposers) {
-            if (typeof off === "function") {
-              try { off(); } catch { /* already gone */ }
-            }
-          }
-          return () => {};
+          console.error("[dsh-git-graph] 路由注册失败", { path }, error);
         }
       }
       return () => {
@@ -1464,6 +1811,6 @@ export function apply(ctx) {
         }
       };
     },
-    "dsh-git-graph: /git + /fs routes",
+    "dsh-git-graph: Git 路由",
   );
 }

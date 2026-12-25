@@ -65,7 +65,7 @@ test("Patch 18：仓库胶囊与状态流关键标记齐全", () => {
     ["胶囊显示条件（单仓且根即仓库时隐藏）", "repos.length > 0 && (repos.length > 1 || !rootIsRepo)"],
     ["listRepos 请求", 'gitCall("listRepos"'],
     ["选仓新鲜度守卫（tag === sessionCwd 才动作）", "reposTag !== sessionCwd"],
-    ["选仓 effect 依赖 [sessionCwd, repos]", "[sessionCwd, repos]"],
+    ["扫描完成后才选择仓库", 'const activePath = reposTag === sessionCwd ? cwd : "";'],
     ["用户已手动选择标记", "repoPickedRef"],
     ["option 文案构造（name（branch）/ 位置消歧 / 游离 / 失效徽标）", "repoOptionText"],
     ["option 名称优先与位置消歧拼接", 'const tail = where !== disp ? " · " + where : "";'],
@@ -94,9 +94,12 @@ test("Patch 18：resetView 清空右栏残留，并重置提交草稿与内联�
     /const resetView = \(\) => \{[\s\S]*?setMessage\(""\)[\s\S]*?msgRef\.current\.style\.height = "auto"/,
     "切仓必须清空提交说明草稿并重置受控 textarea 的内联高度",
   );
-  // 有意保留的瞬时 UI 态不得被 resetView 顺手清掉（语义回归防线）
-  assert.match(bundle, /有意保留：newBranchName \/ mergeTarget \/ confirmDelete \/ modal \/ historyH/,
-    "resetView 的「有意保留」清单必须留在产物中");
+  const resetView = bundle.split("const resetView = () => {")[1].split("\n      };")[0];
+  assert.match(resetView, /setBranchFromCommit\(null\);\s*setNewBranchName\(""\);/,
+    "切仓必须清空绑定旧仓库提交的新建分支表单");
+  assert.match(resetView, /setModal\(\(current\) => current\?\.rebase \? null : current\);/,
+    "切仓只关闭绑定旧仓库提交的变基确认弹层");
+  assert.doesNotMatch(resetView, /setConfirmDelete|setHistoryH/);
 });
 
 test("红线：repoOptionText 已弃用 ◻（u25FB）字符（部分 Windows 字体渲染为豆腐块）", () => {

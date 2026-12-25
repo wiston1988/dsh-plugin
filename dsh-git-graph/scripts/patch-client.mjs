@@ -547,5 +547,126 @@ s = s.split(repoCapsuleAnchor).join(`          repos.length > 0 && (repos.length
             : null,
           branch || currentTag`);
 
+// Patch 19：底部提交栏的图标按钮支持悬停提示，禁用时解释原因。
+for (const [before, after] of [
+  [String.raw`      ".dshGitIconBtn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}",
+      ".dshGitIconBtn:disabled{opacity:.4;cursor:not-allowed}",
+      ".dshGitIconBtnPrimary{color:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary)}",
+      ".dshGitCommitMsg{display:flex;flex-direction:column;gap:2px;min-width:0;max-width:40%;max-height:80px;overflow:auto}",
+      ".dshGitCommitMsg .dshGitOut,.dshGitCommitMsg .dshGitErr{margin:0;font-size:11px;max-height:none}",
+      ".dshGitResizeHandle{flex:none;height:6px;cursor:ns-resize;position:relative}",`, String.raw`      ".dshGitIconBtn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}",
+      ".dshGitIconBtn:disabled{opacity:.4;cursor:not-allowed}",
+      ".dshGitIconBtnPrimary{color:var(--dsw-alias-state-business-primary);border-color:var(--dsw-alias-state-business-primary)}",
+      ".dshGitIconTip{position:relative;display:inline-flex;flex:none}",
+      ".dshGitIconTipDisabled{cursor:not-allowed}",
+      ".dshGitIconTip .dshGitIconBtn:disabled{pointer-events:none}",
+      ".dshGitIconTipText{position:absolute;inset-inline-end:0;bottom:calc(100% + 6px);z-index:1;width:max-content;max-width:240px;padding:4px 8px;border-radius:6px;background:var(--dsw-alias-tooltip-bg,#262626);color:var(--dsw-alias-tooltip-label,#fff);font-size:12px;line-height:18px;visibility:hidden;pointer-events:none}",
+      ".dshGitIconBtn:focus-visible + .dshGitIconTipText{visibility:visible}",
+      "@media (any-hover:hover){.dshGitIconTip:hover .dshGitIconTipText{visibility:visible}}",
+      ".dshGitCommitMsg{display:flex;flex-direction:column;gap:2px;min-width:0;max-width:40%;max-height:80px;overflow:auto}",
+      ".dshGitCommitMsg .dshGitOut,.dshGitCommitMsg .dshGitErr{margin:0;font-size:11px;max-height:none}",
+      ".dshGitResizeHandle{flex:none;height:6px;cursor:ns-resize;position:relative}",`],
+  [String.raw`      ".dshGitCommitBar{flex-wrap:wrap;padding-bottom:calc(8px + env(safe-area-inset-bottom, 0px))}",
+      ".dshGitCommitBar .dshGitMsgInput{flex:1 1 100%;width:100%;min-height:40px}",
+      ".dshGitCommitBar .dshGitIconBtn{flex:none}",
+      ".dshGitCommitBar .dshGitCommitMsg{flex:1 1 100%;max-width:none;max-height:72px}",
+      ".dshGitCommitBar .dshGitOut,.dshGitCommitBar .dshGitErr{max-height:60px;font-size:11px}",
+      ".dshGitCommitBar{gap:6px}",`, String.raw`      ".dshGitCommitBar{flex-wrap:wrap;padding-bottom:calc(8px + env(safe-area-inset-bottom, 0px))}",
+      ".dshGitCommitBar .dshGitMsgInput{flex:1 1 100%;width:100%;min-height:40px}",
+      ".dshGitCommitBar .dshGitIconBtn{flex:none}",
+      ".dshGitIconTipText{inset-inline:0 auto;max-width:min(240px,calc(100vw - 210px))}",
+      ".dshGitCommitBar .dshGitCommitMsg{flex:1 1 100%;max-width:none;max-height:72px}",
+      ".dshGitCommitBar .dshGitOut,.dshGitCommitBar .dshGitErr{max-height:60px;font-size:11px}",
+      ".dshGitCommitBar{gap:6px}",`],
+  [String.raw`      const LOCAL_SHOW = 6;
+      const REMOTE_SHOW = 4;
+      const [busy, setBusy] = react.useState(false);
+      const [newBranchName, setNewBranchName] = react.useState("");
+      const [mergeTarget, setMergeTarget] = react.useState("");
+      const [confirmDelete, setConfirmDelete] = react.useState(null);`, String.raw`      const LOCAL_SHOW = 6;
+      const REMOTE_SHOW = 4;
+      const [busy, setBusy] = react.useState(false);
+      const gitIconTipId = react.useId();
+      const [newBranchName, setNewBranchName] = react.useState("");
+      const [mergeTarget, setMergeTarget] = react.useState("");
+      const [confirmDelete, setConfirmDelete] = react.useState(null);`],
+  [String.raw`        edit: '<path d="M5 11.2l.8-2.2L11 3.6 12.4 5 7 10.4l-2.2.8z" />',
+        up: '<path d="M8 3l4 4h-2.5v5h-3V7H4z" />',
+        down: '<path d="M8 13l-4-4h2.5V4h3v5H12z" />',
+        refresh: '<path d="M13 8a5 5 0 1 1-1.5-3.6M13 3v2.5H10.5" />',
+      };
+      const gitIconBtn = (onClick, title, icon, disabled, primary) => jsx("button", {
+        type: "button",
+        className: "dshGitIconBtn" + (primary ? " dshGitIconBtnPrimary" : ""),
+        title,
+        disabled,
+        onClick,
+        children: jsx("svg", { width: 14, height: 14, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", dangerouslySetInnerHTML: { __html: GIT_ICONS[icon] } }),
+      });
+
+      const runMutation = async (op, payload, thenRefresh = true) => {
+        setBusy(true);`, String.raw`        up: '<path d="M8 3l4 4h-2.5v5h-3V7H4z" />',
+        down: '<path d="M8 13l-4-4h2.5V4h3v5H12z" />',
+      };
+      const gitIconBtn = (onClick, label, description, icon, unavailableReason = "", primary) => {
+        const reason = busy ? "正在执行 Git 操作，请稍候" : unavailableReason;
+        const tipId = gitIconTipId + "-" + (icon ?? label);
+        return jsxs("span", { className: "dshGitIconTip" + (reason ? " dshGitIconTipDisabled" : ""), children: [
+          jsx("button", {
+            type: "button",
+            className: "dshGitIconBtn" + (primary ? " dshGitIconBtnPrimary" : ""),
+            style: icon ? undefined : { width: "auto", paddingInline: 10 },
+            "aria-label": label,
+            "aria-describedby": tipId,
+            disabled: Boolean(reason),
+            onClick,
+            children: icon ? jsx("svg", { "aria-hidden": true, width: 14, height: 14, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", dangerouslySetInnerHTML: { __html: GIT_ICONS[icon] } }) : label,
+          }),
+          jsx("span", { id: tipId, role: "tooltip", className: "dshGitIconTipText", children: reason || description }),
+        ] });
+      };
+
+      const runMutation = async (op, payload, thenRefresh = true) => {
+        setBusy(true);`],
+  [String.raw`        const r = await runMutation("commit", { message, files: staged.map((f) => f.path) });
+        if (r.ok) { setMessage(""); if (msgRef.current) msgRef.current.style.height = "auto"; }
+      };
+
+      const doMerge = async (target) => {
+        if (!target) return;`, String.raw`        const r = await runMutation("commit", { message, files: staged.map((f) => f.path) });
+        if (r.ok) { setMessage(""); if (msgRef.current) msgRef.current.style.height = "auto"; }
+      };
+      const commitUnavailableReason = [
+        !message.trim() && "填写提交说明",
+        staged.length === 0 && "暂存要提交的文件",
+      ].filter(Boolean).join("并");
+
+      const doMerge = async (target) => {
+        if (!target) return;`],
+  [String.raw`              onChange: (e) => { setMessage(e.target.value); if (msgRef.current) { msgRef.current.style.height = "auto"; msgRef.current.style.height = Math.min(msgRef.current.scrollHeight, 96) + "px"; } },
+              onKeyDown: (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); commitStaged(); } },
+            }),
+            gitIconBtn(commitStaged, "提交（已暂存 " + staged.length + "）", "check", busy || !message.trim() || staged.length === 0, true),
+            gitIconBtn(() => runMutation("amend", { message: message.trim() || undefined }), "Amend 修改上一次提交", "edit", busy),
+            gitIconBtn(() => runMutation("push", { branch: branch, setUpstream: true }), "推送", "up", busy),
+            gitIconBtn(() => runMutation("pull", {}), "拉取", "down", busy),
+            gitIconBtn(() => runMutation("fetch", { prune: true }), "Fetch", "refresh", busy),
+            output || error ? jsxs("span", { className: "dshGitCommitMsg", children: [
+              output ? jsx("pre", { className: "dshGitOut", children: output }) : null,
+              error ? jsx("div", { className: "dshGitErr", role: "alert", children: error }) : null,`, String.raw`              onChange: (e) => { setMessage(e.target.value); if (msgRef.current) { msgRef.current.style.height = "auto"; msgRef.current.style.height = Math.min(msgRef.current.scrollHeight, 96) + "px"; } },
+              onKeyDown: (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); commitStaged(); } },
+            }),
+            gitIconBtn(commitStaged, "提交", "提交已暂存的 " + staged.length + " 个文件（⌘/Ctrl+Enter）", "check", commitUnavailableReason && "请先" + commitUnavailableReason, true),
+            gitIconBtn(() => runMutation("push", { branch: branch, setUpstream: true }), "推送", "推送当前分支到远程仓库", "up"),
+            gitIconBtn(() => runMutation("pull", {}), "拉取", "拉取远程分支的更新并整合到当前分支", "down"),
+            gitIconBtn(() => runMutation("fetch", { prune: true }), "Fetch", "抓取远程更新并清理失效的远程跟踪分支"),
+            output || error ? jsxs("span", { className: "dshGitCommitMsg", children: [
+              output ? jsx("pre", { className: "dshGitOut", children: output }) : null,
+              error ? jsx("div", { className: "dshGitErr", role: "alert", children: error }) : null,`],
+]) {
+  if (s.split(before).length !== 2) throw new Error("底部提交栏提示的补丁锚点不存在或重复");
+  s = s.replace(before, () => after);
+}
+
 writeFileSync(file, s);
-console.log("patched client bundle: openFile guard + wording + alpha.5 cm fallback + git-only tabs + width handles + mobile responsive + tag switch + self-hosting guard + 0.1.6 session cwd + 0.1.7 branch icon + multi-repo switcher");
+console.log("patched client bundle: openFile guard + wording + alpha.5 cm fallback + git-only tabs + width handles + mobile responsive + tag switch + self-hosting guard + 0.1.6 session cwd + 0.1.7 branch icon + multi-repo switcher + commit bar tooltips");
