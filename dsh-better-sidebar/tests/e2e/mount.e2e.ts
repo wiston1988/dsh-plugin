@@ -234,6 +234,38 @@ test('主会话文件视图保留文件树并在同一区域预览', async ({ pa
   await expect(workbench.locator('.cm-content:visible')).toContainText('hello from the mount lane')
 })
 
+test('宽表格的发布计划预览保留右侧文件树', async ({ page }) => {
+  const directory = '计划/20261225-运营服务-上游配置统一/发布准备/检查与确认/r20'
+  const path = `${directory}/发布计划.md`
+  const headers = Array.from({ length: 12 }, (_, index) => `变更事项 ${index + 1}`)
+  mkdirSync(join(WORKSPACE_PATH, directory), { recursive: true })
+  writeFileSync(join(WORKSPACE_PATH, path), [
+    '# 发布计划',
+    '',
+    `| ${headers.join(' | ')} |`,
+    `| ${headers.map(() => '---').join(' | ')} |`,
+    `| ${headers.map(() => 'EXAMPLE_UPSTREAM_SERVICE_CONFIGURATION').join(' | ')} |`,
+  ].join('\n'))
+
+  await gotoPage(page)
+  await dismissOnboarding(page)
+  await sendFirstMessage(page)
+  await page.locator('[data-conversation-tabs]:visible').getByRole('tab', { name: /^(?:Files|文件)$/ }).click()
+  const workbench = page.locator('[data-dsh-conversation-files]')
+  const tree = workbench.locator('[data-sidebar-surface="files"]')
+  await expect(tree).toBeInViewport()
+  const pathInput = workbench.getByPlaceholder(/^(?:File path|输入文件路径)/)
+  await pathInput.fill(path)
+  await pathInput.press('Enter')
+  await expect(workbench.getByRole('table')).toBeVisible()
+  await expect(tree).toBeInViewport({ ratio: 0.95 })
+  const toggle = workbench.getByRole('button', { name: /^(?:File tree panel|文件树面板)$/ })
+  await toggle.click()
+  await expect(tree).toHaveCount(0)
+  await toggle.click()
+  await expect(tree).toBeInViewport({ ratio: 0.95 })
+})
+
 test('无后缀脚本在主会话文件视图中显示语法高亮和语言图标', async ({ page }) => {
   await gotoPage(page)
   await dismissOnboarding(page)

@@ -2,6 +2,10 @@
 
 > 本文档收录 dsh-better-sidebar 的完整发布历史（最新版摘要见 [README](README_ZH.md)；同步发布于 [GitHub Releases](https://github.com/omdsh-dev/DSH-better-sidebar/releases)）。
 
+### v0.36.2
+
+- 修复会话「文件」视图预览宽表格时右侧文件树被挤出可见区域的问题。
+
 ### v0.36.1
 
 - 主会话区的文件视图在 DSH 切换界面语言时即时更新文案，并保留当前文件和编辑草稿。

@@ -102,7 +102,7 @@ dsh plugin --profile web add dsh-better-sidebar@latest   # requires DSH 0.3.0-rc
 
 ## 🚀 Installation
 
-> 本仓库的 **v0.36.1** 可通过 [DSH 插件索引](../README.md#方式一在发现中添加索引源)或 [GitHub 发布附件](https://github.com/wiston1988/dsh-plugin/releases/tag/v0.1.13)安装，适用于 DSH `>=0.3.0-rc.1 <0.4.0`。下方 npm 命令和脚本适用于上游版本。
+> 本仓库的 **v0.36.2** 可通过 [DSH 插件索引](../README.md#方式一在发现中添加索引源)安装，适用于 DSH `>=0.3.0-rc.1 <0.4.0`。下方 npm 命令和脚本适用于上游版本。
 
 **Option 1 · In-app UI (recommended)**
 - Open **Left sidebar → `Plugins` → `Add plugin` (top-right)**, enter **`dsh-better-sidebar@0.36.0`** (or `dsh-better-sidebar@latest`), and confirm.
@@ -188,6 +188,10 @@ If anything fails, check the FAQ table in https://github.com/omdsh-dev/DSH-bette
 
 > Full item-by-item history: [CHANGELOG.md](./CHANGELOG.md) (authoritative ZH) · [CHANGELOG_EN.md](./CHANGELOG_EN.md) · [GitHub Releases](https://github.com/omdsh-dev/DSH-better-sidebar/releases)
 
+### v0.36.2 — 会话文件树布局修复
+
+- 预览含宽表格的 Markdown 文件时，右侧文件树保持可见。
+
 ### v0.36.0 — Image Pixel Viewer · Markdown Live Mode · Commit-Graph Filters & Repositories
 - **Image pixel viewer**: built-in raster image viewer plus optional pixel measurement tools (off by default), zoom / pan / pixel grid, and a centred zoom capsule with an official zoom menu.
 - **Markdown live mode**: the editor gains a third "Live" mode where headings, tables, code fences and task lists render in place; preview and edit font sizes are separately adjustable (10–32px).
@@ -196,10 +200,6 @@ If anything fails, check the FAQ table in https://github.com/omdsh-dev/DSH-bette
 
 ### v0.35.1 — Updated Product Positioning & Package Metadata
 - **Unified positioning across npm, GitHub, README, and in-app Plugins page**: repositioned Better Sidebar as a genuinely better, out-of-the-box dev workbench for DeepSeek Harness (deeply customizable with one-click fallback to official tabs), and refreshed `package.json`, `locale/*.json`, and `detail/DETAIL*.md` to match the full v0.35 feature set.
-
-### v0.35.0 — Selection Popover Overlap Fix & Milestone Polish
-- **Selection menu no longer covers drag selections**: suppressed mid-drag popups in CodeMirror and anchored `SelectionActionMenu` outside the full `[top, bottom]` vertical selection bounds (strictly above or strictly below) across CodeMirror, Markdown preview, and Clues.
-- **Refreshed docs & visuals**: 8 fresh DSH 0.3.0-rc.1 screenshots, tighter feature overview, highlighted customization entry points, and synced ecosystem catalog.
 
 ---
 

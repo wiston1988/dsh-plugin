@@ -21,6 +21,10 @@
   flex-direction: column;
 }
 
+.conversationFiles > .editor {
+  min-inline-size: 0;
+}
+
 .editorHeader {
   flex: none;
   display: flex;

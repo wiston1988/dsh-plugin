@@ -4,6 +4,10 @@
 >
 > 📝 The Chinese [CHANGELOG](./CHANGELOG.md) is the authoritative, item-by-item record; this file carries the English summaries and has historically lagged behind it. Where the two disagree, the Chinese one is current.
 
+### v0.36.2
+
+- Keep the file tree visible when previewing wide tables in the conversation Files view.
+
 ### v0.36.1
 
 - The conversation Files view updates its labels when the DSH display language changes and keeps the open file and draft.

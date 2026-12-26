@@ -110,7 +110,7 @@ dsh plugin --profile web add dsh-better-sidebar@latest   # 要求 DSH 0.3.0-rc.1
 
 ## 🚀 安装与版本匹配
 
-> 本仓库的 **v0.36.1** 可通过 [DSH 插件索引](../README.md#方式一在发现中添加索引源)或 [GitHub 发布附件](https://github.com/wiston1988/dsh-plugin/releases/tag/v0.1.13)安装，适用于 DSH `>=0.3.0-rc.1 <0.4.0`。下方 npm 命令和脚本适用于上游版本。
+> 本仓库的 **v0.36.2** 可通过 [DSH 插件索引](../README.md#方式一在发现中添加索引源)安装，适用于 DSH `>=0.3.0-rc.1 <0.4.0`。下方 npm 命令和脚本适用于上游版本。
 
 **方式一 · 客户端界面安装（推荐）**
 - 打开 **左侧边栏 → `插件` → 右上角「添加插件」**，输入 **`dsh-better-sidebar@0.36.0`**（或 `dsh-better-sidebar@latest`）即可安装。
@@ -196,6 +196,10 @@ dsh plugin --profile web add dsh-better-sidebar@latest
 
 > 完整逐项记录：[CHANGELOG.md](./CHANGELOG.md)（中文权威） · [CHANGELOG_EN.md](./CHANGELOG_EN.md) · [GitHub Releases](https://github.com/omdsh-dev/DSH-better-sidebar/releases)
 
+### v0.36.2 — 会话文件树布局修复
+
+- 预览含宽表格的 Markdown 文件时，右侧文件树保持可见。
+
 ### v0.36.0 — 图片像素查看器 · Markdown 实时模式 · 提交图筛选与储存库
 - **图片像素查看器**：内置光栅图片查看器与像素测距工具（默认关闭），支持缩放 / 平移 / 像素网格，底部缩放胶囊居中并带官方倍率菜单。
 - **Markdown 实时模式**：编辑器新增「预览 / 实时 / 编辑」三态，标题、表格、代码块和任务列表可就地渲染；预览 / 编辑字号独立可调（10–32px）。
@@ -204,10 +208,6 @@ dsh plugin --profile web add dsh-better-sidebar@latest
 
 ### v0.35.1 — 全渠道品牌介绍与插件元数据更新
 - **统一 npm / GitHub / README / 客户端插件页介绍口径**：明确 **better**-sidebar「开箱即用的全能开发工作台、高度可自定义、任意标签页随时退回官方版」定位，并同步更新 `package.json`、`locale/*.json` 与 `detail/DETAIL*.md` 以覆盖 v0.35 全套功能。
-
-### v0.35.0 — 划选浮窗防遮挡修复与大版本焕新
-- **划选浮窗不再遮挡多行拖拽选区**：CodeMirror 拖拽期间隐藏菜单，松手后按完整选区纵向区间 `[top, bottom]` 在选区上方或下方展开，Markdown 预览与线索文档正文同步修复。
-- **README 与截图全面焕新**：8 张全新 DSH 0.3.0-rc.1 截图（主图为多层级子代理任务拓扑），精简核心介绍、突出双模式文件树与高度自定义入口、补齐内置生态目录。
 
 ---
 
