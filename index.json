@@ -58,6 +58,19 @@
       },
       "versions": [
         {
+          "version": "0.36.2",
+          "publishTimestamp": 1798296422,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/wiston1988/dsh-plugin",
+            "commit": "52e200e16aa3f43d7fef69329f8b25d3dedd72a7",
+            "path": "dsh-better-sidebar"
+          },
+          "engines": {
+            "dsh": ">=0.3.0-rc.1 <0.4.0"
+          }
+        },
+        {
           "version": "0.36.1",
           "publishTimestamp": 1798189767,
           "source": {
