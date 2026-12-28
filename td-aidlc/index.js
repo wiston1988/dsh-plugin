@@ -8,7 +8,8 @@ import { digest, WorkflowError } from './store.js'
 import { createIntentStore } from './intent-store.js'
 import { createCodeKb, identifyCodebase, scanScope } from './codekb.js'
 import { releaseFields, renderReleasePlan } from './release-plan.js'
-import { isVerificationStage, routeLabels, routes, stageDraftDirectory, stageOf, taskView } from './workflow.js'
+import { allowsWriteCommandPath, canDispatchUnits, isVerificationStage, routeLabels, routes, stageDraftDirectory,
+  stageOf, taskView, writeCommandAmendmentCall } from './workflow.js'
 import { submissionFiles, writingFor } from './artifact-rules.js'
 import { headings, requiredCoverage, submissionDocumentIssues, workUnits } from './artifact-checks.js'
 import { createReviewer, renderReview } from './reviewer.js'
@@ -24,6 +25,7 @@ export const name = 'td-aidlc'
 export const inject = ['profileContext', 'workingDirectory', 'fs', 'tools', 'userQuestions', 'systemPrompt']
 
 const toolName = 'td_aidlc'
+const readOnlyGuidance = '源码用 grep、glob、read，Git 状态和环境探查用 readonly_bash。'
 const templateDirectory = join('aidlc', 'memory', 'templates')
 const testLabels = { passed: '通过', failed: '失败', unverified: '未验证' }
 const ordinaryTools = new Set(['read', 'read_image', 'glob', 'grep', 'run_code', 'ask_user_question', 'update_plan', 'todo_write', 'readonly_bash',
@@ -305,18 +307,25 @@ function shellDenial(task, args) {
     return `这是获批的验证目标 ${check.id}。请使用 run_verification，传入 checkId 和 revision ${task.revision}。`
   }
   const writer = task.implementation?.writeCommands?.find(item => item.command === command)
-  if (writer && isVerificationStage(stage.id) && !task.pending) {
+  if (writer && isVerificationStage(stage.id) && !task.pending && !task.unitWave
+    && writer.paths.every(path => allowsWriteCommandPath(task, stage.id, path))) {
     return `这是获批的写入命令 ${writer.id}。请使用 run_write_command，传入 writeCommandId 和 revision ${task.revision}。`
   }
   if (command && /(?:^|[\s;&|])(?:apply_patch|touch|mkdir|rm|mv|cp|tee|truncate|chmod)(?:\s|$)|(?:^|\s)sed\s+-\S*i\b|(?:^|\s)>(?!&)|\bgit\s+(?:add|apply|commit|checkout|restore|reset|clean|mv|rm)\b/u.test(command)) {
+    if (task.unitWave) return '已有待处理的并行批次。先用 stageCalls.integrate_units 或 stageCalls.discard_unit_wave 处理该批次。'
     return isVerificationStage(stage.id) && !task.pending
-      ? '当前阶段的文件写入请使用已批准路径上的文件工具，或用 amend_plan 逐条申请写入命令。'
-      : '当前阶段仅允许按规则写入流程草稿。文件探查请使用 readonly_bash。'
+      ? [
+          '使用 write、edit 或 apply_patch 操作已批准的具体文件。批量生成文本时，用 td_aidlc 提交 amend_plan，填入精确输出路径，经批准后调用 run_write_command。',
+          JSON.stringify(writeCommandAmendmentCall(task.revision)),
+        ].join('\n')
+      : '当前阶段仅允许用文件工具写入当前 draftDirectory 中定义的流程草稿。' + readOnlyGuidance
   }
   if (command && /^(?:rg|grep|find|ls|cat|head|tail|pwd|which|git\s+(?:status|log|diff|show|ls-files))(?:\s|$)/u.test(command)) {
-    return '探查命令请使用 readonly_bash，宿主会限制该进程及其子进程的文件写入。'
+    const probe = command.length <= 4000
+      ? `\nreadonly_bash ${JSON.stringify({ command, workdir: args.workdir })}` : ''
+    return readOnlyGuidance + probe
   }
-  return '探查请使用 readonly_bash。修改使用文件工具，构建和测试使用获批的 run_verification。'
+  return readOnlyGuidance + '修改使用文件工具，构建和测试使用获批的 run_verification。'
 }
 
 function approvedPath(workspace, path) {
@@ -410,7 +419,7 @@ export function apply(ctx) {
     function brief(task) {
       const result = {}
       for (const key of ['id', 'title', 'route', 'status', 'revision', 'intentDirectory', 'draftDirectory', 'decision',
-        'committed', 'errorCode', 'memoryPath', 'automaticRepair', 'readyUnits', 'nextActions']) {
+        'committed', 'errorCode', 'memoryPath', 'automaticRepair', 'readyUnits', 'nextActions', 'readTools', 'approvedWriteCommandIds']) {
         if (task[key] !== undefined) result[key] = task[key]
       }
       for (const key of ['notice', 'error', 'upstreamIssue']) {
@@ -915,7 +924,13 @@ export function apply(ctx) {
     event(task, '确认编码计划局部修订', task.owner,
       { stage: stage.id, approval: answer.choice, previousPlan: oldDigest, plan: task.planDigest, source: after.version, reason, files })
     store.commit(state, task)
-    return { notice: '局部修订已批准，请在当前阶段重跑受影响的验证。', ...taskView(task) }
+    const approvedWriteCommandIds = (amendment.writeCommands ?? []).map(command => command.id.trim())
+    return {
+      notice: approvedWriteCommandIds.length ? '局部修订已批准。用本回执中的修订号和命令编号调用 run_write_command，再验证改动。'
+        : '局部修订已批准，请在当前阶段重跑受影响的验证。',
+      ...(approvedWriteCommandIds.length ? { approvedWriteCommandIds } : {}),
+      ...taskView(task),
+    }
   }
 
   async function reopenOrStay(workspace, state, task, repair, files, evidence, source, exec) {
@@ -1151,9 +1166,7 @@ export function apply(ctx) {
       const command = implementation.writeCommands?.find(item => item.id === args.writeCommandId)
       if (!command) throw new WorkflowError('没有对应的获批写入命令，请通过 amend_plan 提交具体命令和文件范围。')
       for (const path of command.paths) {
-        const owners = implementation.unitPaths.filter(unit => unit.paths.includes(path))
-        if (stage.id === '2.7' && !implementation.testRepairPaths.includes(path)
-          || owners.length && owners.every(unit => current.units?.find(item => item.id === unit.id)?.completion)) {
+        if (!allowsWriteCommandPath(current, stage.id, path)) {
           throw new WorkflowError(`当前阶段未授权写入 ${path}，请先确认受影响单元或补批范围。`)
         }
         approvedPath(workspace, path)
@@ -1692,6 +1705,13 @@ export function apply(ctx) {
       const tasks = Object.values(store.load(workspace).tasks)
       const task = tasks.find(task => task.status === 'active' && task.owner === String(agent.session.id))
       if (!task || foreground.permits(execution)) return undefined
+      if (execution.name === 'subagent') {
+        if (task.unitWave) return '当前有待处理的并行批次，请使用 stageCalls.integrate_units 或 stageCalls.discard_unit_wave。'
+        if (stageOf(task).id === '2.6' && !task.pending && canDispatchUnits(task)) {
+          return '请使用 td_aidlc 的 stageCalls.dispatch_units 按批准范围派发工作单元。源码盘点可在主对话使用只读工具。'
+        }
+        return '当前阶段请在主对话完成盘点。' + readOnlyGuidance
+      }
       const targets = destinations(execution)
       if (!targets.length || execution.host !== undefined) {
         if (execution.name === 'bash' && execution.host === undefined) return shellDenial(task, execution.arguments)

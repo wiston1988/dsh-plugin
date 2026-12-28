@@ -112,6 +112,15 @@ try {
   assert.equal(task.route, 'bugfix')
   const probe = await run({ command: 'printf "读取成功"' }, 'readonly_bash')
   assert.equal(probe.stdout, '读取成功')
+  assert.equal(probe.stdoutTruncated, false)
+  assert.equal(probe.stdoutTotalBytes, 12)
+  const longProbe = await run({ command: "printf '%05000d' 0" }, 'readonly_bash')
+  assert.equal(longProbe.stdout.length, 4000)
+  assert.equal(longProbe.stdoutTruncated, true)
+  assert.equal(longProbe.stdoutTotalBytes, 5000)
+  const expanded = await run({ command: "printf '%05000d' 0", stdoutMaxBytes: 6000 }, 'readonly_bash')
+  assert.equal(expanded.stdout.length, 5000)
+  assert.equal(expanded.stdoutTruncated, false)
   const denied = await run({ command: 'bash -c "touch readonly-denied.txt"' }, 'readonly_bash')
   assert.notEqual(denied.exitCode, 0)
   await assert.rejects(readFile(join(workspace, 'readonly-denied.txt')), { code: 'ENOENT' })
@@ -151,13 +160,22 @@ try {
   const implementation = fixtureImplementation(task)
   await writeFile(join(workspace, 'generated.txt'), '原内容')
   implementation.paths.push('generated.txt')
-  implementation.writeCommands = [{ id: 'generate-text', command: 'printf approved > generated.txt && printf discarded > discarded.txt',
-    paths: ['generated.txt'] }]
   implementation.checks.push({ id: 'code-check', target: '代码检查', command: 'npm run check', timeoutMs: 5000 })
   const externalCommand = "printf '验证完成' > ../verification-external.txt"
   implementation.checks.push({ id: 'external-write', target: '外部写入审批', command: externalCommand })
   task = await submit(task, { implementation })
-  task = await run({ ...task.stageCalls.run_write_command, writeCommandId: 'generate-text' })
+  const writer = { id: 'generate-text', command: 'printf approved > generated.txt && printf discarded > discarded.txt',
+    cwd: '.', paths: ['generated.txt'] }
+  await run({ command: writer.command, description: '检查未经批准的写入调用' }, 'bash', /amend_plan.*revision/s)
+  assert.equal(await readFile(join(workspace, 'generated.txt'), 'utf8'), '原内容')
+  const planRevision = task.revision
+  answers.unshift('批准局部修订')
+  task = await run({ ...task.stageCalls.amend_plan, reason: '批准文本生成命令。',
+    amendment: { writeCommands: [writer] } })
+  assert.ok(task.revision > planRevision)
+  assert.deepEqual(task.approvedWriteCommandIds, ['generate-text'])
+  assert.equal(task.stageCalls.run_write_command.writeCommandId, 'generate-text')
+  task = await run(task.stageCalls.run_write_command)
   assert.deepEqual(task.changedPaths, ['generated.txt'])
   assert.equal(await readFile(join(workspace, 'generated.txt'), 'utf8'), 'approved')
   await assert.rejects(readFile(join(workspace, 'discarded.txt')), { code: 'ENOENT' })

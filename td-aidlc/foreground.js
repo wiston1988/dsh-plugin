@@ -7,6 +7,8 @@ const streams = ['stdout', 'stderr']
 const previewLimit = 1600
 const pageSize = 4000
 const retainedRuns = 40
+const defaultReadonlyStdoutBytes = 4000
+const maxReadonlyStdoutBytes = 12_000
 const approvalFailures = new Map([
   ['SANDBOX_ESCALATION_REJECTED', '你拒绝了本次验证的提权申请。'],
   ['SANDBOX_ESCALATION_CANCELLED', '本次验证的提权审批已取消。'],
@@ -175,10 +177,12 @@ export function createForegroundRunner(ctx) {
 export function readonlyBashTool(ctx) {
   return {
     name: 'readonly_bash',
-    description: '用宿主只读沙箱运行 Bash，适用于源码搜索、Git 状态和工具链诊断。不能修改项目文件或在后台运行。',
+    description: '用宿主只读沙箱运行 Bash，适用于 Git 状态、版本历史和工具链诊断。源码优先用 grep、glob、read。命令在前台执行，标准输出默认保留末尾 4000 字节。',
     parameters: { type: 'object', additionalProperties: false, required: ['command'], properties: {
       command: { type: 'string', maxLength: 4000 },
       workdir: { type: 'string', description: '工作区内的工作目录，默认为当前工作区。' },
+      stdoutMaxBytes: { type: 'integer', minimum: 1, maximum: maxReadonlyStdoutBytes,
+        description: '标准输出保留预算。默认 4000 字节，长输出可加大预算或缩小命令范围。' },
     } },
     output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => [
       { type: 'text', text: JSON.stringify(value) },
@@ -200,14 +204,19 @@ export function readonlyBashTool(ctx) {
         if (typeof args.command !== 'string' || !args.command.trim() || args.command.length > 4000) {
           throw new WorkflowError('请输入不超过 4000 字符的只读命令。')
         }
+        const stdoutMaxBytes = args.stdoutMaxBytes ?? defaultReadonlyStdoutBytes
+        if (!Number.isSafeInteger(stdoutMaxBytes) || stdoutMaxBytes < 1 || stdoutMaxBytes > maxReadonlyStdoutBytes) {
+          throw new WorkflowError(`标准输出保留预算必须在 1 到 ${maxReadonlyStdoutBytes} 字节之间。`)
+        }
         const { additionalWritableRoots, ...base } = standing
         const sandboxPolicy = { ...base, mode: 'read-only' }
         const backend = await sandbox.confine(['bash', '-c', args.command], sandboxPolicy, exec.signal)
         if (backend.enforcement !== 'full') throw new WorkflowError('当前沙箱无法完整执行只读策略。可使用 grep、glob 和 read。')
         const workdir = ctx.fs.processPath(directory)
         const spec = shell.resolve({ command: args.command, workdir, sandboxPolicy, signal: exec.signal,
-          timeoutMs: 30_000, stdoutMaxBytes: 4000, onExpiry: 'kill' })
-        const result = await (await shell.execute(spec)).result()
+          timeoutMs: 30_000, stdoutMaxBytes, onExpiry: 'kill' })
+        const running = await shell.execute(spec)
+        const result = await running.result()
         if (result.sandbox?.mode !== 'read-only' || result.sandbox.enforcement !== 'full') {
           throw new WorkflowError('终端未返回完整的只读沙箱执行证明。')
         }
@@ -215,8 +224,16 @@ export function readonlyBashTool(ctx) {
           const error = new WorkflowError(`只读命令退出状态为 ${result.exitCode}。`)
           ctx.logger.warn('只读命令执行失败\n%s\n入参 %s\n出参 %s', error.stack, JSON.stringify(args), JSON.stringify(result))
         }
+        const output = {}
+        for (const stream of streams) {
+          const source = result[stream]
+          const observed = running.observed?.[stream]?.readFrom(0)
+          output[stream] = source?.text ?? ''
+          output[`${stream}Truncated`] = source?.truncated === true || observed?.lossy === true
+          if (observed) output[`${stream}TotalBytes`] = observed.nextOffset
+        }
         return { exitCode: result.exitCode ?? null, cwd: result.cwd ?? workdir, denied: result.sandbox.denied === true,
-          timedOut: result.timedOut === true, stdout: result.stdout?.text ?? '', stderr: result.stderr?.text ?? '' }
+          timedOut: result.timedOut === true, ...output }
       } catch (error) {
         ctx.logger.warn('无法执行只读命令\n%s\n入参 %s', error instanceof Error ? error.stack : String(error), JSON.stringify(args))
         exec.signal.throwIfAborted()
