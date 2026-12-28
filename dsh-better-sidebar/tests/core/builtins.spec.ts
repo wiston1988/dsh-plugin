@@ -11,9 +11,7 @@ import { VscCommentDiscussion, VscGitCommit, VscLayers } from 'react-icons/vsc'
  * through to the host too. Raster images are claimed by the built-in
  * `image` viewer (nearest-neighbour pixel rendering and pixel grid).
  * (Office previews were already NOT built in — they moved to the
- * recommended office plugin, see src/client/plugins-viewers.ts.) The
- * git tab is the unified changes
- * tab (git lens + session lens, PR #471's file-trace merged in).
+ * recommended office plugin, see src/client/plugins-viewers.ts.)
  *
  * `terminal-bottom` (#774) is the sixth: the plugin's OWN bottom-workbench
  * terminal, which is `bottomOnly` and therefore contributes no native tab
@@ -51,7 +49,6 @@ describe('built-in tab registrations', () => {
       .toEqual([
         'editor',
         'sidechat',
-        'git',
         'clues',
         'subagent',
         'terminal',
@@ -64,7 +61,7 @@ describe('built-in tab registrations', () => {
       'subagent',
       'sidechat',
     ]
-    expect(orderGuideEntries(entries, saved).map(entry => entry.key)).toEqual(saved)
+    expect(orderGuideEntries(entries, saved).map(entry => entry.key)).toEqual(saved.filter(key => key !== 'git'))
   })
 
   it('describes the context hub directly and marks only Clues as beta', () => {
@@ -77,7 +74,7 @@ describe('built-in tab registrations', () => {
     expect(zh.sideChat).toBe('侧边对话')
   })
 
-  it('registers the 7 built-in tabs (the host owns the right-sidebar terminal and browser)', () => {
+  it('注册六个内置标签页', () => {
     const { service } = setup()
     // S9 adds the clue collection page: the pack library and the multi-source
     // browser are one visible, single-instance native tab type.
@@ -86,7 +83,6 @@ describe('built-in tab registrations', () => {
         'clues',
         'diff',
         'editor',
-        'git',
         'sidechat',
         'subagent',
         'terminal-bottom',
@@ -115,16 +111,9 @@ describe('built-in tab registrations', () => {
     }
   })
 
-  it('the git (changes) tab is a single-instance badge-carrying visible tab', () => {
+  it('由 Git Graph 提供右侧栏 Git 卡片', () => {
     const { service } = setup()
-    const changes = service.getTab('git')
-    expect(typeof changes?.title === 'function'
-      ? changes.title()
-      : changes?.title).toBe('Git')
-    expect(changes?.single).toBe(true)
-    expect(changes?.hidden).not.toBe(true)
-    expect(changes?.badge).toBeDefined()
-    expect(changes?.component).toBeDefined()
+    expect(service.getTab('git')).toBeUndefined()
   })
 
   it('every visible tab declares a non-empty, mutually distinct title', () => {
@@ -170,18 +159,6 @@ describe('built-in tab registrations', () => {
     expect(new Set(lines).size, 'descriptions must differ per tab').toBe(visible.length)
   })
 
-  it('the changes tab declares only its pinned commit-model settings panel', () => {
-    // The Git card's gear renders ONE custom panel: which provider/model
-    // drafts commit messages (rendered, not a declarative toggle row,
-    // because the option list is discovered at runtime through git.models).
-    // No declarative toggle rows ride along with it.
-    const { service } = setup()
-    const settings = service.getTab('git')?.settings
-    expect(typeof settings?.render).toBe('function')
-    expect(settings?.toggles ?? []).toEqual([])
-    expect(settings?.pluginToggles ?? []).toEqual([])
-  })
-
   it('only diff is hidden from the + menu; editor is the visible files window (order 10)', () => {
     const { service } = setup()
     expect(service.getTabs().filter(t => t.hidden).map(t => t.id)).toEqual(['diff'])
@@ -190,11 +167,9 @@ describe('built-in tab registrations', () => {
     expect(editor?.order).toBe(10)
   })
 
-  it('single-instance tabs use the single sugar', () => {
+  it('任务标签页使用单实例', () => {
     const { service } = setup()
-    for (const id of ['git', 'subagent']) {
-      expect(service.getTab(id)?.single).toBe(true)
-    }
+    expect(service.getTab('subagent')?.single).toBe(true)
   })
 
   it('the side chat tab follows Files in the default menu', () => {
@@ -313,7 +288,7 @@ describe('built-in tab registrations', () => {
     // "work running in the background"; a checklist glyph would say "to-do
     // list", which this page is not.
     expect(glyphOf('subagent')).toBe(VscLayers)
-    expect(glyphOf('git')).toBe(VscGitCommit)
+    expect(glyphOf('diff')).toBe(VscGitCommit)
     expect(glyphOf('sidechat')).toBe(VscCommentDiscussion)
   })
 })

@@ -32,19 +32,22 @@ dsh plugin --profile web add dsh-better-sidebar@latest   # requires DSH 0.3.0-rc
 
 <div align="center">
   <img alt="Better Sidebar v0.35.0 multi-level running subagents and Tasks topology on DSH 0.3.0-rc.1" src="./docs/screenshots/v034/hero-overview.png" width="100%" />
-  <sub>Multi-level subagent topology, files & editable previews, Git & commit graph, Clues hub, enhanced Timeline, official Side Chat, and bottom workbench — all isolated per session.</sub>
+  <sub>Multi-level subagent topology, files & editable previews, Clues hub, enhanced Timeline, official Side Chat, and bottom workbench — all isolated per session.</sub>
 </div>
 
 ---
 
 ## ✨ Core Features
 
-### 🗂️ Files & Editable Previews · 🌿 Git & Commit Graph
+### 🗂️ Files & Editable Previews
 
-| **🗂️ Files & Editable Previews** | **🌿 Git & Read-only Commit Graph** |
-|---|---|
-| <img alt="Files tree with Git colors and live Markdown + Mermaid preview" src="./docs/screenshots/v034/files-editor.png" /> | <img alt="Git Source Control and read-only multi-lane Commit Graph" src="./docs/screenshots/v034/git-graph.png" /> |
-| - **Dual file-tree modes**: switch between **Merged** (docked drawer inside the editor) and **Split** (standalone explorer tab).<br/>- **Rich file operations**: Git status colors, live watch, global search, **drag-and-drop upload**, **multi-select zip & download**, right-click **Add to conversation**, and **Open with** external apps.<br/>- **Editable CodeMirror & previews**: edit & save in place, Markdown + Mermaid + outline, HTML sandbox, `.jsonl` cards, paged large-file preview, and universal manual refresh. | - **Resizable Source Control**: Merge / Staged / Changes groups, **discard unstaged changes** in place, repo init, AI commit message generator, and a **this-session AI changes** lens.<br/>- **Read-only Git Graph**: multi-lane branches & tags, non-destructive branch filter (never checks out/fetches), plus click-through **commit file list, revision file content, and diff**. |
+![File tree with Git colors and live Markdown and Mermaid previews](./docs/screenshots/v034/files-editor.png)
+
+- Switch between a file drawer in the editor and a standalone file-tree tab.
+- Search files, upload by dragging, download multiple files as a zip, and add files to the conversation or open them in another app.
+- Edit files in place and preview Markdown, Mermaid, HTML, and large files.
+
+Install Git Graph to open the current conversation's Git view from the **Git** card on the right sidebar's **Start** page.
 
 ### 🧭 Clues Hub & Selection · 🕒 Enhanced Timeline
 
@@ -102,7 +105,7 @@ dsh plugin --profile web add dsh-better-sidebar@latest   # requires DSH 0.3.0-rc
 
 ## 🚀 Installation
 
-> 本仓库的 **v0.36.2** 可通过 [DSH 插件索引](../README.md#方式一在发现中添加索引源)安装，适用于 DSH `>=0.3.0-rc.1 <0.4.0`。下方 npm 命令和脚本适用于上游版本。
+> 本仓库的 **v0.36.3** 可通过 [DSH 插件索引](../README.md#方式一在发现中添加索引源)安装，适用于 DSH `>=0.3.0-rc.1 <0.4.0`。下方 npm 命令和脚本适用于上游版本。
 
 **Option 1 · In-app UI (recommended)**
 - Open **Left sidebar → `Plugins` → `Add plugin` (top-right)**, enter **`dsh-better-sidebar@0.36.0`** (or `dsh-better-sidebar@latest`), and confirm.
@@ -188,6 +191,10 @@ If anything fails, check the FAQ table in https://github.com/omdsh-dev/DSH-bette
 
 > Full item-by-item history: [CHANGELOG.md](./CHANGELOG.md) (authoritative ZH) · [CHANGELOG_EN.md](./CHANGELOG_EN.md) · [GitHub Releases](https://github.com/omdsh-dev/DSH-better-sidebar/releases)
 
+### v0.36.3 — Git Graph entry
+
+- The Git Graph card on the right sidebar’s Start page opens Git in the current conversation.
+
 ### v0.36.2 — 会话文件树布局修复
 
 - 预览含宽表格的 Markdown 文件时，右侧文件树保持可见。
@@ -198,8 +205,6 @@ If anything fails, check the FAQ table in https://github.com/omdsh-dev/DSH-bette
 - **Git & Tasks**: commit-graph rows now show the author and a new author filter; a collapsible Repositories tree; the Tasks graph can pan and zoom and shows each Agent's model.
 - **Official side chat**: one-click install now matches the running DSH's official plugin release, and a version mismatch shows a one-click "Reinstall" prompt.
 
-### v0.35.1 — Updated Product Positioning & Package Metadata
-- **Unified positioning across npm, GitHub, README, and in-app Plugins page**: repositioned Better Sidebar as a genuinely better, out-of-the-box dev workbench for DeepSeek Harness (deeply customizable with one-click fallback to official tabs), and refreshed `package.json`, `locale/*.json`, and `detail/DETAIL*.md` to match the full v0.35 feature set.
 
 ---
 
@@ -330,7 +335,7 @@ export function apply(ctx: Context) {
 - Routes sit behind DSH's Host-header & `connection.admit` trust fence (same as `/api`); `fs.write` is atomic and preserves original encoding & EOL; git runs strictly via CLI and never modifies user identity.
 - ⚠️ **Since v0.23.0, `/sidebar/api/fs.*` routes perform no workspace-containment check**: they can read/write any path accessible to the host OS user — callers must not treat these routes as workspace-fenced.
 - HTML previews render inside an **opaque-origin sandboxed iframe** serving relative CSS, JS, JSON, fonts, and WebAssembly; sandbox relaxations are opt-in per feature in Settings (off by default, with explicit warnings).
-- Built-in Git has no remote `push` / `pull` / `fetch` (see ecosystem plugins like `dsh-git-remotes` / `dsh-ide-git`); the file tree watches **expanded** directories only; Markdown preview renders the saved file on disk.
+- The file tree watches expanded directories. Markdown preview renders the saved file on disk.
 - Read-only document previews (spreadsheets / PDF / images / Office) are provided by DSH's own previewers and follow the host version; the browser view exists in the desktop profile only.
 - Unsaved drafts always prompt before closing a tab, deleting a file, or refreshing; saving after external disk modification is rejected rather than silently overwritten.
 - On mobile (`<768px`), the bottom panel merges its tabs into the right sidebar's full-width drawer.

@@ -974,9 +974,11 @@ test('clues workbench stays usable across column widths and host themes', async 
     const detailToolbar = detailHeader.locator('[data-clue-detail-toolbar]')
     await expect(detailToolbar).toHaveCount(1)
     await expect(detailToolbar).toBeVisible()
-    // The cache age rides the Refresh tooltip instead of a standing label.
-    await expect(detailToolbar.locator('[data-clue-detail-cached]')).toHaveAttribute('title', /^Local copy /)
-    await expect(detailToolbar.locator('[data-clue-detail-refresh]')).toBeVisible()
+    // 悬停刷新按钮时，浮层提示展示缓存信息。
+    const cachedRefresh = detailToolbar.locator('[data-clue-detail-refresh][data-clue-detail-cached]')
+    await expect(cachedRefresh).toBeVisible()
+    await cachedRefresh.hover()
+    await expect(page.getByRole('tooltip').filter({ hasText: /^Local copy / })).toBeVisible()
     // The local fixture has no public URL: a source link would live in the
     // header (never the footer) when the locator carries one.
     await expect(detailToolbar.locator('[data-clue-detail-source]')).toHaveCount(0)

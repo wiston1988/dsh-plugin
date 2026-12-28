@@ -1,4 +1,5 @@
 import type { APIRequestContext } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
 /**
  * Headless-render mount lane: prove the npm-packed plugin mounts into a real
  * `dsh web` instance and renders without crashing the shell.
@@ -87,7 +88,6 @@ const CRASH_STRIP_PATTERNS = [/^dsh-better-sidebar:/, /^\[dsh-better-sidebar\]/]
  */
 const PLUGIN_TABS = [
   'files',
-  'git',
   'subagent',
   'dsh-better-sidebar:sidechat',
   'clues',
@@ -232,6 +232,86 @@ test('主会话文件视图保留文件树并在同一区域预览', async ({ pa
   await expect(workbench).toBeHidden()
   await files.click()
   await expect(workbench.locator('.cm-content:visible')).toContainText('hello from the mount lane')
+})
+
+test('右侧栏 Git 卡片切到当前会话，拖宽后显示完整目录', async ({ page }) => {
+  test.skip(process.env.DSH_TEST_GIT_TARBALL === undefined, '此用例需要同时挂载 Git Graph')
+  await page.setViewportSize({ width: 1680, height: 900 })
+  const stagedDirectory = 'modules/nested-directory/staged-file'
+  const unstagedDirectory = 'modules/nested-directory/unstaged-file'
+  for (const directory of [stagedDirectory, unstagedDirectory]) {
+    mkdirSync(join(WORKSPACE_PATH, directory), { recursive: true })
+    writeFileSync(join(WORKSPACE_PATH, directory, 'index.ts'), 'export {}\n')
+  }
+  const git = (...args: string[]) => execFileSync('git', args, {
+    cwd: WORKSPACE_PATH,
+    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
+  })
+  git('init', '-q')
+  git('add', '--', `${stagedDirectory}/index.ts`)
+  await gotoPage(page)
+  await dismissOnboarding(page)
+  await sendFirstMessage(page)
+  await page.locator('[data-sidebar-right-expand]').first().click()
+  const guide = page.locator('[data-dsh-guide-grid]:visible')
+  await expect(guide.locator('[data-sidebar-right-guide-entry="git"]')).toHaveCount(0)
+  const description = /查看文件变更和提交历史|View file changes and commit history/
+  const card = guide.locator('[data-sidebar-right-guide-entry="git-graph-guide"]')
+  await expect(card).toContainText(description)
+  await card.click()
+  await expect(page.locator('[data-conversation-tabs]:visible').getByRole('tab', { name: 'Git', exact: true }))
+    .toHaveAttribute('aria-selected', 'true')
+  await expect(guide).toBeVisible()
+  const view = page.locator('[data-git-view]')
+  const stagedRow = view.locator('.dshGitStagedSection').getByRole('button', { name: `${stagedDirectory}/index.ts` })
+  const unstagedRow = view.getByRole('button', { name: `${unstagedDirectory}/index.ts` })
+  const directory = stagedRow.locator('.dshGitWorkFileDirectory')
+  await expect(stagedRow.locator('.dshGitWorkFileName')).toHaveText('index.ts')
+  await expect(unstagedRow.locator('.dshGitWorkFileName')).toHaveText('index.ts')
+  await expect(unstagedRow.locator('.dshGitWorkFileDirectory')).toHaveText(unstagedDirectory)
+  await expect(directory).toHaveText(stagedDirectory)
+  expect(await directory.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true)
+
+  const handle = view.locator('[role="separator"][aria-orientation="vertical"]')
+  const bounds = await handle.boundingBox()
+  if (bounds === null)
+    throw new Error('找不到 Git 文件列表宽度分隔条')
+  const x = bounds.x + bounds.width / 2
+  const y = bounds.y + bounds.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 180, y, { steps: 8 })
+  await page.mouse.up()
+  await expect.poll(() => directory.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  await expect.poll(() => unstagedRow.locator('.dshGitWorkFileDirectory')
+    .evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+
+  const tabs = page.locator('[data-conversation-tabs]:visible')
+  await tabs.getByRole('tab', { name: /^(?:Chat|对话)$/ }).click()
+  const settings = sidebarApi('settings.update')
+  try {
+    const disableTakeover = await api.post(settings, {
+      data: {
+        patch: { guideTakeover: false },
+      },
+    })
+    expect(disableTakeover.ok()).toBe(true)
+    await expect(guide).toBeHidden()
+    const nativeGuide = page.locator('[data-sidebar-right-guide]:visible')
+    const nativeCard = nativeGuide.getByRole('button', { name: /^Git / })
+    await expect(nativeCard).toContainText(description)
+    await nativeCard.click()
+    await expect(tabs.getByRole('tab', { name: 'Git', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect(nativeGuide).toBeVisible()
+  }
+  finally {
+    const restoreTakeover = await api.post(settings, {
+      data: {
+        patch: { guideTakeover: true },
+      },
+    })
+    expect(restoreTakeover.ok()).toBe(true)
+  }
 })
 
 test('宽表格的发布计划预览保留右侧文件树', async ({ page }) => {
@@ -441,7 +521,9 @@ test('plugin mounts into the DSH shell and survives a built-in tab sweep', async
     .toEqual([
       'files',
       'dsh-better-sidebar:sidechat',
-      'git',
+      ...(process.env.DSH_TEST_GIT_TARBALL === undefined
+        ? []
+        : ['git-graph-guide']),
       'clues',
       'subagent',
       'terminal',
@@ -526,24 +608,10 @@ test('plugin mounts into the DSH shell and survives a built-in tab sweep', async
       await addTab.click()
     const entry = page.locator(`[data-sidebar-right-guide-entry="${kind}"]`)
     await expect(entry, `guide entry "${kind}" must be reachable`).toHaveCount(1, { timeout: 30_000 })
-    let changesRequests = 0
-    /** Count the session-event requests the browser actually issues while idle. */
-    const countChangesRequest = (request: { url: () => string }): void => {
-      if (request.url().includes('/sidebar/api/changes.ops'))
-        changesRequests += 1
-    }
-    if (kind === 'git')
-      page.on('request', countChangesRequest)
     await entry.click()
-    if (kind === 'git') {
-      await page.locator('[data-dsh-native-tab-host]:visible').getByRole('tab', { name: /^(Session|本轮文件)$/ }).click()
-      await page.waitForTimeout(8_000)
-      page.off('request', countChangesRequest)
-      expect(changesRequests, '空窗 8 秒内应有一次基线请求和一条等待中的增量请求').toBe(2)
-    }
     await page.waitForTimeout(1_500)
     await assertNoCrash()
-    if (kind === 'files' || kind === 'git') {
+    if (kind === 'files') {
       const geometry = await activeChipTitle.evaluate(chipGeometry)
       expect(geometry.width).toBe(officialGeometry.width)
       expect(geometry.height).toBe(officialGeometry.height)
@@ -607,7 +675,7 @@ test('plugin mounts into the DSH shell and survives a built-in tab sweep', async
   const settingsGetBody = (await settingsGet.json()) as { value?: { tabsEnabled?: Record<string, boolean> } }
   const originalTabsEnabled = settingsGetBody.value?.tabsEnabled ?? {}
   /** The types this check switches off (leaving three entries, i.e. ≤4). */
-  const shrunken = ['git', 'subagent'] as const
+  const shrunken = ['subagent', 'clues'] as const
   try {
     // Send the FULL map back (the route's patch is key-wise merged, so a
     // full map is correct whether the host merges or replaces).

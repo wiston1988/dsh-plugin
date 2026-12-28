@@ -2,6 +2,10 @@
 
 > 本文档收录 dsh-better-sidebar 的完整发布历史（最新版摘要见 [README](README_ZH.md)；同步发布于 [GitHub Releases](https://github.com/omdsh-dev/DSH-better-sidebar/releases)）。
 
+### v0.36.3
+
+- 右侧栏「开始」页的 Git 入口由 Git Graph 插件提供。点击后切到当前会话的 Git 面板。原 Git 卡片和「本轮文件」入口已移除。
+
 ### v0.36.2
 
 - 修复会话「文件」视图预览宽表格时右侧文件树被挤出可见区域的问题。

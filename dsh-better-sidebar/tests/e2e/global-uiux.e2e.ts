@@ -2,9 +2,7 @@ import type { Locator, Page, TestInfo } from '@playwright/test'
 import type { WorkflowRunView } from '../../src/shared/workflow-runs.ts'
 /**
  * Acceptance against the officially installed candidate, never a component mock.
- * A private local repository supplies Files/editor/Git; Tasks shows its real root
- * session, and Side chat keeps an unsent draft. Only the commit-message response
- * is controlled to observe pending/error states without invoking a model.
+ * 文件与编辑器使用独立的测试仓库。任务视图使用真实会话，侧边对话保留未发送的草稿。
  * Screenshots and computed style JSON are evidence from the served client bundle.
  */
 import { execFileSync } from 'node:child_process'
@@ -192,77 +190,6 @@ for (const touch of [false, true]) {
           : '.cm-editor')).toBeVisible()
         await screenshotMatrix(page, editor, name, info)
       }
-
-      await openGuide(page, 'git')
-      const gitRoot = panel.locator('[data-git-root]:visible')
-      const changedFile = gitRoot.locator('[data-row="sample.ts"]')
-      const changesTabs = panel.getByRole('tablist', { name: 'Git', exact: true })
-      const gitTab = changesTabs.getByRole('tab', { name: 'Git', exact: true })
-      // The first Git status adds controls after the tab. Wait for the fixture
-      // change so Tab and Shift+Tab traverse the same set of controls.
-      await expect(changedFile).toBeVisible()
-      await keyboardFocus(page, gitTab)
-      await gitTab.press('ArrowRight')
-      const sessionTab = changesTabs.getByRole('tab', { name: 'Session', exact: true })
-      await expect(sessionTab).toBeFocused()
-      await expect(gitRoot).toBeHidden()
-      await screenshotMatrix(page, sessionTab.locator('xpath=../..'), 'session-files', info)
-      await sessionTab.press('Home')
-      await expect(gitRoot).toBeVisible()
-      await expect(changedFile).toBeVisible()
-      await screenshotMatrix(page, gitRoot, 'git', info)
-      await changedFile.locator('[data-path="sample.ts"]').click()
-      await expect(panel.locator('[class*="diffPane"]')).toBeVisible()
-      await screenshotMatrix(page, changesTabs.locator('xpath=../..'), 'git-diff', info)
-      metrics.gitTab = await controlStyle(gitTab)
-      // The branch filter is the Graph header's picker now (#1370); the lens
-      // renders no native select.
-      await expect(gitRoot.locator('select')).toHaveCount(0)
-      const branchFilter = gitRoot.locator('[data-graph-branch-trigger]').first()
-      await expect(branchFilter).toBeVisible()
-      metrics.gitSelect = await controlStyle(branchFilter)
-      const branchPicker = page.locator('[role="dialog"][aria-label="Branch filter"]')
-      await branchFilter.click()
-      await branchPicker.getByText('review', { exact: true }).click()
-      await branchPicker.getByRole('button', { name: 'Confirm', exact: true }).click()
-      await expect(branchFilter).toContainText('review')
-      await branchFilter.click()
-      await branchPicker.getByText('Auto', { exact: true }).click()
-      await branchPicker.getByRole('button', { name: 'Confirm', exact: true }).click()
-      const commit = gitRoot.getByRole('button', { name: 'Commit', exact: true })
-      await expect(commit).toBeDisabled()
-      metrics.disabled = await controlStyle(commit)
-      expect(Number.parseFloat((metrics.disabled as { opacity?: string }).opacity ?? await commit.evaluate(node => getComputedStyle(node).opacity))).toBeLessThan(1)
-
-      // Hold a real user action at its response boundary, without calling a model.
-      let release!: () => void
-      const gate = new Promise<void>((resolve) => { release = resolve })
-      await page.route('**/sidebar/api/git.suggest-message', async (route) => {
-        await gate
-        await route.fulfill({
-          status: 500,
-          json: {
-            ok: false,
-            error: { code: 'request-failed', message: 'Acceptance fixture: model unavailable' },
-          },
-        })
-      })
-      const generate = gitRoot.getByRole('button', { name: /^Generate commit message/ })
-      await generate.click()
-      await expect(generate).toHaveAttribute('aria-busy', 'true')
-      await expect(generate).toBeDisabled()
-      await expect(gitRoot.locator('[data-message-box] textarea')).toHaveAttribute('aria-busy', 'true')
-      await expect(gitRoot.getByRole('status').filter({ hasText: 'Generating commit message…' })).toBeVisible()
-      await gitRoot.screenshot({
-        path: info.outputPath('git-busy.png'),
-      })
-      release()
-      await expect(gitRoot.getByRole('alert')).toContainText('Acceptance fixture: model unavailable')
-      await gitRoot.screenshot({
-        path: info.outputPath('git-error.png'),
-      })
-      await expect(generate).toBeEnabled()
-      await page.unroute('**/sidebar/api/git.suggest-message')
 
       // A completed readonly DTO drives the actual Tasks graph/tree without
       // starting subagents or asking a model. The normal keyless session is empty.
@@ -529,17 +456,6 @@ for (const touch of [false, true]) {
           await screenshotMatrix(page, settings, `settings-${group.toLowerCase().replaceAll(' ', '-')}`, info)
         }
       }
-      expect(metrics.gitSelect).toMatchObject({
-        minHeight: touch ? '44px' : '22px',
-        borderWidth: '1px',
-        borderStyle: 'solid',
-        boxShadow: 'none',
-        backgroundImage: 'none',
-      })
-      // The plugin's own tab strips share ONE control; the changes lens's Git /
-      // session switch is upstream's conversation-page underline strip (#1236)
-      // and deliberately keeps its own shape, so it is held to the invariants
-      // every surface must meet (no shadow, no image) instead of the equality.
       const tabStyles = [metrics.editorTab, metrics.windowTab]
       for (const style of tabStyles) {
         expect(style).toEqual(tabStyles[0])
@@ -549,7 +465,6 @@ for (const touch of [false, true]) {
           backgroundImage: 'none',
         })
       }
-      expect(metrics.gitTab).toMatchObject({ boxShadow: 'none', backgroundImage: 'none' })
       for (const style of [metrics.cluesTab, metrics.settingsTab]) {
         expect(Number.parseFloat((style as { minHeight: string }).minHeight)).toBeGreaterThanOrEqual(touch ? 44 : 26)
         expect(style).toMatchObject({ boxShadow: 'none', backgroundImage: 'none' })

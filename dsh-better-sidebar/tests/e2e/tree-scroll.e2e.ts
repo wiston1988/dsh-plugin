@@ -1,5 +1,4 @@
 import type { APIRequestContext, Page } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
 /**
  * Cross-conversation state retention, on a REAL host — the comparison the
  * review asked for: build state in conversation A, switch to conversation B,
@@ -10,24 +9,17 @@ import { execFileSync } from 'node:child_process'
  * native tab ids restart in every session (`tab1`, `tab2`, …), so the entering
  * conversation's tab meets the leaving one's id. A registry keyed by the bare
  * id hands the leaving session's state to the entering one and destroys it —
- * tree expansion, the file opened in place, the unsaved commit message. A lone
+ * tree expansion, the file opened in place, and the editor draft. A lone
  * `scrollTop` assertion cannot see any of that.
  *
  * Determinism: the workspace is seeded wide enough that the tree overflows;
  * every wait is on a DOM/poll marker; the suite is serial.
  */
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { createHostApi, dismissOnboarding, hostRpc, PAGE_URL, sendFirstMessage } from './host.ts'
-
-/** Git must not pick up the developer's identity/config inside the lane. */
-const GIT_ENV = {
-  ...process.env,
-  GIT_CONFIG_GLOBAL: '/dev/null',
-  GIT_CONFIG_SYSTEM: '/dev/null',
-}
 
 /** Isolate each run from stale fixtures and other concurrent mount lanes. */
 const WORKSPACE_PATH = process.env.DSH_E2E_SCROLL_WORKSPACE ?? mkdtempSync(join(tmpdir(), 'dsh-e2e-scroll-'))
@@ -75,30 +67,6 @@ async function seedSessions(): Promise<void> {
   }
   mkdirSync(join(WORKSPACE_PATH, 'alpha', 'nested'), { recursive: true })
   writeFileSync(join(WORKSPACE_PATH, 'alpha', 'nested', 'leaf.txt'), 'nested leaf\n')
-  // A git repo with ONE staged change: the changes tab needs somewhere to put
-  // an unsaved commit message, and staging is what enables its commit button.
-  // An explicitly supplied debug workspace may persist across runs; keep its
-  // repository and history instead of deleting or resetting its .git directory.
-  const git = (...args: string[]): void => { execFileSync('git', args, { cwd: WORKSPACE_PATH, env: GIT_ENV }) }
-  if (!existsSync(join(WORKSPACE_PATH, '.git')))
-    git('init', '-q')
-  git('config', 'user.email', 'lane@example.test')
-  git('config', 'user.name', 'retention lane')
-  git('add', '-A')
-  // The first commit may have nothing to record (a re-run of a clean repo).
-  const dirty = execFileSync('git', ['status', '--porcelain'], { cwd: WORKSPACE_PATH, env: GIT_ENV }).toString()
-  if (dirty.trim() !== '')
-    git('commit', '-qm', 'seed', '--no-verify')
-  appendFileSync(join(WORKSPACE_PATH, 'seed-000.txt'), 'staged change\n')
-  git('add', 'seed-000.txt')
-
-  // A LINKED worktree: it gives the changes tab a second checkout to choose
-  // from, which is the state #712 parked in a module-level map. Created last so
-  // the staged change above belongs to the primary checkout only.
-  const linkedPath = join(WORKSPACE_PATH, 'linked-checkout')
-  if (!existsSync(linkedPath))
-    git('worktree', 'add', '-q', '-b', 'lane-linked', linkedPath)
-
   const workspace = await hostRpc<{ workspace: { workspaceId: string } }>(api, 'workspace.create', { path: WORKSPACE_PATH })
   const workspaceId = workspace.value.workspace.workspaceId
   // ONE conversation is enough: the round trip creates its own second one
@@ -326,35 +294,6 @@ test('the explorer keeps its state across a tab switch and a conversation round 
   const draftDoc = async (): Promise<string> =>
     page.locator('[data-sidebar-right-panel]:visible .cm-content').first().innerText()
 
-  // ── An UNSAVED COMMIT MESSAGE (the other typed-state loss) ────────────────
-  const COMMIT_MSG = 'fix: an unsaved message from the lane'
-  await page.locator('[data-dockkit-add-tab]').first().click()
-  await expect(page.locator(GUIDE)).toBeVisible({ timeout: 30_000 })
-  await page.locator('[data-sidebar-right-panel]:visible [data-sidebar-right-guide-entry="git"]').click()
-  const commitBox = page.locator('[data-sidebar-right-panel]:visible')
-    .locator('[data-message-box] textarea')
-    .first()
-  await expect(commitBox, 'the changes tab must render its commit box').toBeVisible({ timeout: 30_000 })
-  await commitBox.fill(COMMIT_MSG)
-  await expect(commitBox).toHaveValue(COMMIT_MSG)
-
-  // ── A CHOSEN WORKTREE (the third painted-state loss #712 covered) ─────────
-  // The lane's linked checkout is the non-auto choice: picking it must survive
-  // the round trip, not be re-derived from the inventory. Match the menu's
-  // branch/path-leaf label; `realpathSync` follows Git's canonical path.
-  const linkedPath = realpathSync(join(WORKSPACE_PATH, 'linked-checkout'))
-  await page.locator('[data-sidebar-right-panel]:visible').getByRole('button', { name: 'More Actions', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Worktree', exact: true }).click()
-  const linkedOption = page.getByRole('menuitem', { name: `lane-linked · ${basename(linkedPath)}` })
-  await expect(linkedOption, 'the linked worktree must appear in the menu').toBeVisible({ timeout: 30_000 })
-  await linkedOption.click()
-  await expect(page.locator('[data-sidebar-right-panel]:visible [data-git-footer]'), 'the linked checkout must be selected')
-    .toContainText('lane-linked', { timeout: 30_000 })
-  // Drafts are checkout-scoped: the primary draft must not leak into linked.
-  await expect(commitBox).toHaveValue('')
-  await commitBox.fill(COMMIT_MSG)
-  await expect(commitBox).toHaveValue(COMMIT_MSG)
-
   // Back to the Files window and RE-BUILD the scroll offset: opening the file
   // swapped this tab's content, so the tree remounted at the top (by design,
   // unrelated to session retention). The round trip below must then preserve
@@ -394,30 +333,6 @@ test('the explorer keeps its state across a tab switch and a conversation round 
   await page.evaluate(() => console.log('[mark] switching-back-to-A', Date.now() % 1000000))
   await selectConversation(page, sessionA!)
   await dismissOnboarding(page)
-  // A's tab strip comes back with every tab it had (Files / the file / the
-  // changes window) — asserted by the strip below, since the ACTIVE tab is
-  // whichever the lane last showed.
-  // The changes tab is where the unsaved message lives: it is the other claim
-  // `keepMounted` makes on #712's behalf. Matched through the host's tab STRIP,
-  // not by text alone: the title is a language-neutral "Git" and the tab's own
-  // lens switcher carries that same word, so an unscoped text filter would
-  // count two elements.
-  const changesTab = page.locator('[data-sidebar-right-panel]:visible [data-dockkit-strip] [role="tab"]').filter({ hasText: /Git/ })
-  await expect(changesTab, 'the changes tab survives the round trip').toHaveCount(1, { timeout: 30_000 })
-  await changesTab.first().click()
-  const backCommitBox = page.locator('[data-sidebar-right-panel]:visible')
-    .locator('[data-message-box] textarea')
-    .first()
-  await expect(backCommitBox, 'the changes tab still renders its commit box').toBeVisible({ timeout: 30_000 })
-  await expect(
-    backCommitBox,
-    'an unsaved commit message survives the conversation round trip',
-  ).toHaveValue(COMMIT_MSG)
-  await expect(
-    page.locator('[data-sidebar-right-panel]:visible [data-git-footer]'),
-    'the chosen worktree survives the conversation round trip',
-  ).toContainText('lane-linked', { timeout: 30_000 })
-  // And the tree's own tab is still there too.
   await expect(
     page.locator('[data-sidebar-right-panel]:visible [role="tab"]').filter({ hasText: /Files|文件/ }),
     'the files tab survives the round trip',

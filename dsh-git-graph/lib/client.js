@@ -122,6 +122,7 @@ window.__ModuleLoader__.load({
     const jsx = react_jsx_runtime.jsx;
     const jsxs = react_jsx_runtime.jsxs;
     const Fragment = react_jsx_runtime.Fragment;
+    const GIT_DETAIL_MIN_WIDTH = 160;
 
     // ── styles (theme-variable driven, matching the app) ────────────────────
     const css = [
@@ -211,7 +212,7 @@ window.__ModuleLoader__.load({
       ".dshGitBody[data-changes-collapsed] .dshGitHistoryBand{flex:1;max-height:none;min-height:0}",
       ".dshGitLowerSplit[hidden]{display:none}",
       ".dshGitChangesToolbar{display:flex;flex:none;justify-content:center}",
-      ".dshGitCol.dshGitFilesCol{flex:0 0 clamp(min(180px,44%),var(--dsh-git-files-width),max(44%,calc(100% - 246px)));border-right:none;box-sizing:border-box;container-type:size}",
+      `.dshGitCol.dshGitFilesCol{flex:0 0 clamp(min(180px,44%),var(--dsh-git-files-width),max(44%,calc(100% - ${GIT_DETAIL_MIN_WIDTH}px)));border-right:none;box-sizing:border-box;container-type:size}`,
       ".dshGitWorktreeLists{flex:1;min-height:0;display:flex;flex-direction:column}",
       ".dshGitWorktreeLists > .dshGitSection{flex:1;box-sizing:border-box;overflow:hidden;border-bottom:0}",
       ".dshGitWorktreeLists > .dshGitStagedSection{flex:0 0 clamp(min(64px,48%),var(--dsh-git-staged-share),max(48%,calc(100% - 70px)))}",
@@ -287,6 +288,10 @@ window.__ModuleLoader__.load({
       ".dshGitList li button{all:unset;cursor:pointer;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary);font-family:ui-monospace,Menlo,monospace;font-size:12px}",
       ".dshGitList li button:hover{color:var(--dsw-alias-label-primary);text-decoration:underline}",
       ".dshGitList li.dshGitSelected{background:var(--dsw-alias-interactive-bg-hover)}",
+      ".dshGitWorkFile{display:flex;flex:1;min-width:0;align-items:baseline;gap:6px;cursor:pointer}",
+      ".dshGitWorkFileName,.dshGitWorkFileDirectory{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+      ".dshGitWorkFileName{flex:0 0 auto;max-width:100%;color:var(--dsw-alias-label-primary)}",
+      ".dshGitWorkFileDirectory{color:var(--dsw-alias-label-secondary)}",
       ".dshGitSelected{background:var(--dsw-alias-interactive-bg-hover)}",
       ".dshGitCheck{flex:none;width:14px;height:14px;margin:0;accent-color:var(--dsw-alias-state-business-primary);cursor:pointer}",
       ".dshGitCode{display:inline-block;flex:none;min-width:26px;text-align:left;color:var(--dsw-alias-label-tertiary);font-size:11px;font-family:ui-monospace,Menlo,monospace}",
@@ -3014,7 +3019,7 @@ window.__ModuleLoader__.load({
         const pivot = total * (messageLog ? 0.42 : rows ? 0.48 : 0.44);
         const minimum = messageLog ? handle.offsetHeight + handle.nextElementSibling.offsetHeight + 18 : rows ? 64 : 180;
         const min = Math.min(pivot, minimum);
-        const max = messageLog ? pivot : Math.max(pivot, total - (rows ? 70 : 246));
+        const max = messageLog ? pivot : Math.max(pivot, total - (rows ? 70 : GIT_DETAIL_MIN_WIDTH));
         const size = Math.max(min, Math.min(max, requested));
         const percent = total ? size / total * 100 : 0;
         return { value: rows && !messageLog ? percent + "%" : size + "px", percent };
@@ -3667,6 +3672,9 @@ window.__ModuleLoader__.load({
       };
 
       const fileRow = (f, isStaged) => {
+        const split = f.path.lastIndexOf("/");
+        const name = f.path.slice(split + 1);
+        const directory = split < 0 ? "" : f.path.slice(0, split);
         // checkbox 即暂存开关：未暂存行勾选 → 暂存；已暂存行默认勾选，取消 → 取消暂存
         const toggleStage = (e) => {
           if (isStaged) {
@@ -3689,7 +3697,24 @@ window.__ModuleLoader__.load({
               onChange: toggleStage,
             }),
             jsx("span", { className: "dshGitCode " + changeClass(f.status, isStaged), children: statusLetter(f.status) }),
-            jsx("div", { role: "button", tabIndex: 0, style: { cursor: "pointer" }, title: f.path + (f.original ? " ← " + f.original : ""), onClick: () => selectWorkFile(f, isStaged), onKeyDown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectWorkFile(f, isStaged); } }, children: f.path }),
+            jsxs("div", {
+              className: "dshGitWorkFile",
+              role: "button",
+              tabIndex: 0,
+              title: f.path + (f.original ? " ← " + f.original : ""),
+              "aria-label": f.path,
+              onClick: () => selectWorkFile(f, isStaged),
+              onKeyDown: (e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  selectWorkFile(f, isStaged);
+                }
+              },
+              children: [
+                jsx("span", { className: "dshGitWorkFileName", children: name }),
+                directory && jsx("span", { className: "dshGitWorkFileDirectory", children: directory }),
+              ],
+            }),
             jsxs("span", { className: "dshGitBranchActions", children: [
               jsxs("span", { className: "dshGitMenuWrap", children: [
                 jsx("button", {
@@ -4453,6 +4478,75 @@ window.__ModuleLoader__.load({
     // ── plugin body ─────────────────────────────────────────────────────────
     const inject = ["slots", "locale"];
 
+    function registerGitGuide(ctx) {
+      const providerId = "dsh-git-graph";
+      const kind = "git-graph-guide";
+      const viewActions = new Map();
+      const headerSlot = "conversation.session.header.utilities";
+      const title = () => "Git";
+      const copy = { zh: "查看文件变更和提交历史", en: "View file changes and commit history" };
+      const description = () => ctx.locale.resolveText?.(copy)
+        ?? (ctx.locale.getSnapshot().active === "zh" ? copy.zh : copy.en);
+      const subscribeLocale = (listener) => ctx.locale.subscribe(listener);
+      const open = (sessionId) => {
+        const actions = viewActions.get(sessionId);
+        if (!actions) return false;
+        actions.setView("git");
+        return true;
+      };
+
+      // 复用会话页签的状态，卡片和会话标题栏切换的是同一个视图。
+      ctx.slots.inject(headerSlot, () => {
+        const store = ctx.slots.entriesOfSlot("conversation.session")[0]?.store;
+        if (!store) return;
+        return ctx.slots.register({ name: headerSlot, id: providerId, store }, function GitViewNavigation({ sessionId, actions }) {
+          react.useLayoutEffect(() => {
+            viewActions.set(sessionId, actions);
+            return () => {
+              if (viewActions.get(sessionId) === actions) viewActions.delete(sessionId);
+            };
+          }, [sessionId, actions]);
+          return null;
+        });
+      });
+
+      ctx.slots.inject("sidebar.right.tab.guide.entry", () => ctx.slots.register(
+        { name: "sidebar.right.tab.guide.entry", key: providerId },
+        function GitGuideCard({ sessionId }) {
+          const detail = react.useSyncExternalStore(subscribeLocale, description, description);
+          return jsx(primitives.Button, {
+            onClick: () => open(sessionId),
+            children: jsxs("span", {
+              style: { display: "grid", textAlign: "start" },
+              children: [
+                jsx("span", { children: title() }),
+                jsx("span", { style: { color: "var(--dsw-alias-label-secondary)", fontSize: 12 }, children: detail }),
+              ],
+            }),
+          });
+        },
+      ));
+
+      // 宿主「更多工具」通过类型打开入口，随后恢复开始页。
+      ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register(
+        { name: "sidebar.right.pane.tab", key: providerId },
+        function GitGuideRedirect({ sessionId, useTabInfo }) {
+          const { tab } = useTabInfo();
+          react.useEffect(() => {
+            if (tab.visible && open(sessionId)) tab.actions.openTab("guide", { replaceTab: true });
+          }, [sessionId, tab.visible, tab.actions]);
+          return null;
+        },
+      ));
+
+      ctx.inject(["sidebarRightTabs"], (scope) => scope.get("sidebarRightTabs").register({
+        id: providerId,
+        kind,
+        title,
+        guide: [{ id: "git", order: 16, title, description, icon: BranchIcon, onOpen: open }],
+      }));
+    }
+
     function apply(ctx) {
       // 手机经 dsh-pocket 代理访问时，URL 会被注入 dsh-desktop-mode（history.replaceState
       // 补齐，compatibility 模式）；桌面壳直接加载 127.0.0.1 无该参数。手机窄屏下
@@ -4460,9 +4554,6 @@ window.__ModuleLoader__.load({
       // Mobile (dsh-pocket) gets the Git tab too: the view is in-flow and
       // responsive below (see the @media rules), so it adapts to narrow
       // screens instead of being hidden.
-      // Git becomes a conversation view tab ("对话轨迹" right side): clicking
-      // it replaces the chat/trajectory area with the Git page. The old
-      // sidebar-footer entry has been removed.
       ctx.slots.inject("conversation.view", () =>
         ctx.slots.register(
           { name: "conversation.view", id: "git", order: 20, label: () => "Git", inject: () => ({}) },
@@ -4478,6 +4569,7 @@ window.__ModuleLoader__.load({
           },
         ),
       );
+      registerGitGuide(ctx);
       // 文件 page tab disabled for now (Git only): the CodeMirror file
       // editor deadlocks on dsh 0.1.2-alpha.5. Restore later if needed.
     }

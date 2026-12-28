@@ -131,7 +131,7 @@ tests/core/steady-state.spec.tsx 与 perf lane 守护这些约束。
 | 全量单测 | pnpm test |
 | 单文件 / 单用例 | pnpm exec vitest run tests/<name>.spec.ts |
 | 改了哪些文件就测哪些（5s 级） | pnpm test:fast src/client/changes/git-graph-section.tsx |
-| 挂载冒烟单跑一条 e2e（~16s） | pnpm test:mount:one git-graph |
+| 联合挂载验证右侧栏 Git 卡片 | `DSH_TEST_GIT_TARBALL=/path/to/dsh-git-graph.tgz pnpm test:mount:one "右侧栏 Git 卡片"` |
 | Windows 串行单测 | pnpm test:windows |
 | 构建 | pnpm build |
 | 打包 | pnpm pack |
@@ -145,7 +145,7 @@ tests/core/steady-state.spec.tsx 与 perf lane 守护这些约束。
 **快速循环**：全量单测在这台机器约 4.5–6.5 分钟（324 个 spec、4200+ 例，其中真起 git 的集成 spec 占大头），日常改动**不要**每轮都跑全量：
 
 - `pnpm test:fast <改过的文件…>` 走 `vitest related`，只跑依赖到这些文件的 spec（实测改一个组件 → 11 个文件 / 158 例 / 5.3s）。不带参数时是空跑（退出码 0）。
-- `pnpm test:mount:one <filter>` 只跑匹配的 e2e（实测 `git-graph` 一条 → 16s；整条 lane 3.5 分钟）。
+- `pnpm test:mount:one <filter>` 只跑匹配的 e2e（整条 lane 实测 3.5 分钟）。
 - 收尾再跑 `pnpm test` + `pnpm test:mount` 作为门禁证据。
 - **不要在全量跑的同一工作树里切分支或改文件**：vitest 读的是实时文件，中途切换会得到「混合工作树」的假失败（本项目已踩过：rebase 期间跑全量，`tests/search-select.spec.tsx` 直接报文件不存在）。
 - `vitest --changed HEAD` 在本仓**不会**收窄范围（实测仍跑满 323 个文件），别拿它当快跑。
