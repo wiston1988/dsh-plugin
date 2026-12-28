@@ -6,7 +6,7 @@
   },
   "plugins": [
     {
-      "name": "dsh-git-graph",
+      "name": "@wiston0311/dsh-git-graph",
       "title": {
         "zh": "Git 提交图",
         "en": "Git Graph"
@@ -24,36 +24,14 @@
           "version": "0.1.14",
           "publishTimestamp": 1798424733,
           "source": {
-            "type": "git",
-            "url": "https://github.com/wiston1988/dsh-plugin",
-            "commit": "4ba39c4ff17390f0586910df9f63286bbf0afb86",
-            "path": "dsh-git-graph"
-          }
-        },
-        {
-          "version": "0.1.13",
-          "publishTimestamp": 1798189767,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/wiston1988/dsh-plugin",
-            "commit": "48826d699f28284760b9836636d4d4537b35c5d7",
-            "path": "dsh-git-graph"
-          }
-        },
-        {
-          "version": "0.1.12",
-          "publishTimestamp": 1798185264,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/wiston1988/dsh-plugin",
-            "commit": "2b3bba30df89ffc3a0752b8bb981810e2dbdcc99",
-            "path": "dsh-git-graph"
+            "type": "npm",
+            "registry": "https://registry.npmjs.org/"
           }
         }
       ]
     },
     {
-      "name": "dsh-better-sidebar",
+      "name": "@wiston0311/dsh-better-sidebar",
       "title": {
         "zh": "增强侧边栏",
         "en": "Better Sidebar"
@@ -71,49 +49,8 @@
           "version": "0.36.3",
           "publishTimestamp": 1798424733,
           "source": {
-            "type": "git",
-            "url": "https://github.com/wiston1988/dsh-plugin",
-            "commit": "4ba39c4ff17390f0586910df9f63286bbf0afb86",
-            "path": "dsh-better-sidebar"
-          },
-          "engines": {
-            "dsh": ">=0.3.0-rc.1 <0.4.0"
-          }
-        },
-        {
-          "version": "0.36.2",
-          "publishTimestamp": 1798296422,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/wiston1988/dsh-plugin",
-            "commit": "52e200e16aa3f43d7fef69329f8b25d3dedd72a7",
-            "path": "dsh-better-sidebar"
-          },
-          "engines": {
-            "dsh": ">=0.3.0-rc.1 <0.4.0"
-          }
-        },
-        {
-          "version": "0.36.1",
-          "publishTimestamp": 1798189767,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/wiston1988/dsh-plugin",
-            "commit": "48826d699f28284760b9836636d4d4537b35c5d7",
-            "path": "dsh-better-sidebar"
-          },
-          "engines": {
-            "dsh": ">=0.3.0-rc.1 <0.4.0"
-          }
-        },
-        {
-          "version": "0.36.0",
-          "publishTimestamp": 1798185264,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/wiston1988/dsh-plugin",
-            "commit": "2b3bba30df89ffc3a0752b8bb981810e2dbdcc99",
-            "path": "dsh-better-sidebar"
+            "type": "npm",
+            "registry": "https://registry.npmjs.org/"
           },
           "engines": {
             "dsh": ">=0.3.0-rc.1 <0.4.0"
