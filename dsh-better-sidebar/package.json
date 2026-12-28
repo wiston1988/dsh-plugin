@@ -1,16 +1,22 @@
 {
-  "name": "dsh-better-sidebar",
+  "name": "@wiston0311/dsh-better-sidebar",
   "type": "module",
   "version": "0.36.3",
   "packageManager": "pnpm@11.8.0",
   "description": "A genuinely better sidebar & bottom workbench for DeepSeek Harness — an out-of-the-box dev workbench, deeply customizable in Settings → Side card with one-click fallback to official tabs.",
   "license": "MIT",
+  "homepage": "https://github.com/wiston1988/dsh-plugin/tree/main/dsh-better-sidebar",
   "repository": {
     "type": "git",
-    "url": "https://github.com/omdsh-dev/DSH-better-sidebar"
+    "url": "https://github.com/wiston1988/dsh-plugin",
+    "directory": "dsh-better-sidebar"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "bugs": {
+    "url": "https://github.com/wiston1988/dsh-plugin/issues"
   },
   "exports": {
     ".": {

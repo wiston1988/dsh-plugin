@@ -3,6 +3,12 @@
 > 发版只有一条路：`dev` 准备 → 门禁 → 合 `main` → 打 tag → GitHub Release 触发 npm 发布。
 > 本文是这条路的完整说明，含 Release note 的格式与写作规则。日常规则见 [AGENTS.md](../AGENTS.md)。
 
+## 本仓库的公开 npm 发布
+
+本仓库使用 `@wiston0311/dsh-better-sidebar`，Git 提交图使用 `@wiston0311/dsh-git-graph`。在子目录完成构建和核验后，用 `pnpm pack` 生成安装包。检查归档包含运行产物及 bundle patch，并确认包内清单没有 `prepare`、`preinstall`、`install` 或 `postinstall`。向公开 npm 发布该 tarball，确认对应版本可查询和下载后，再将根目录插件索引指向公开 npm。
+
+下文记录上游仓库的常规发版流程。
+
 ## 1. 版本线与 dist-tag
 
 - 版本号 `X.Y.Z`；预发布带后缀（`X.Y.Z-alpha.N` / `X.Y.Z-rc.N`）。

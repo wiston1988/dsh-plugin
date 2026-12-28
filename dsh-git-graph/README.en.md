@@ -1,5 +1,7 @@
 # dsh-git-graph
 
+The public npm package is `@wiston0311/dsh-git-graph`. To migrate, uninstall `dsh-git-graph` and install the scoped package from the DSH index or Add Plugin.
+
 > A DeepSeek Harness plugin that integrates a **Git** view.
 
 `dsh-git-graph` packages Git operations (status / branches / diff / commit / push-pull /

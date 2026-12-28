@@ -7,4 +7,4 @@
 #   current session's working directory.
 - insert:
     - id: git-graph
-      name: 'dsh-git-graph'
+      name: '@wiston0311/dsh-git-graph'

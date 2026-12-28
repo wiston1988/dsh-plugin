@@ -44,7 +44,7 @@ const SEEDED_FILE = 'hello.txt'
 const CLIENT_JS = process.env.DSH_E2E_PLUGIN_CLIENT_JS
   ?? (process.env.DSH_HOME === undefined
     ? undefined
-    : join(process.env.DSH_HOME, 'profiles/web/node_modules/dsh-better-sidebar/lib/client.js'))
+    : join(process.env.DSH_HOME, 'profiles/web/node_modules/@wiston0311/dsh-better-sidebar/lib/client.js'))
 
 /** The strip `fail()` pins to <body>; the plugin's registration failures land here. */
 const REGISTRATION_ERROR = /native register .* error/

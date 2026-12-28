@@ -4,8 +4,8 @@
 
 | 插件 | 用途 | 已收录到索引 |
 | --- | --- | --- |
-| [增强侧边栏](./dsh-better-sidebar/README_ZH.md)（`dsh-better-sidebar`） | 在主会话区打开文件树、预览和编辑文件，自动同步磁盘变化，并在侧边栏查看改动、使用终端和管理任务。 | 是 |
-| [Git 提交图](./dsh-git-graph/README.md)（`dsh-git-graph`） | 在会话中查看提交图、双栏高亮比对文件，执行合并、变基和拣选，并用三栏编辑器解决冲突。 | 是 |
+| [增强侧边栏](./dsh-better-sidebar/README_ZH.md)（`@wiston0311/dsh-better-sidebar`） | 在主会话区打开文件树、预览和编辑文件，自动同步磁盘变化，并在侧边栏查看改动、使用终端和管理任务。 | 是 |
+| [Git 提交图](./dsh-git-graph/README.md)（`@wiston0311/dsh-git-graph`） | 在会话中查看提交图、双栏高亮比对文件，执行合并、变基和拣选，并用三栏编辑器解决冲突。 | 是 |
 | [TD-DLC 工作流](./td-aidlc/README.md)（`td-aidlc`） | 在会话中运行研发流程，管理阶段、审批和交付产物。 | 是 |
 
 在 DSH 的 **设置 → 通用设置** 切换语言时，插件界面和发现页简介会跟随切换。TD-DLC 的审批正文和研发产物沿用研发流程的语言。
@@ -20,7 +20,12 @@
    https://raw.githubusercontent.com/wiston1988/dsh-plugin/main/index.json
    ```
 
-4. 在索引菜单中切换到本仓库，选中插件，点击 **安装** 并确认。 从索引安装增强侧边栏时，DSH 可能会请求批准该版本的构建脚本。确认来源为本仓库后，批准并重试安装。
+4. 在索引菜单中切换到本仓库，选中插件，点击 **安装** 并确认。Git 提交图和增强侧边栏从 npm 获取预构建包。
+
+已安装旧包 `dsh-git-graph` 或 `dsh-better-sidebar` 的用户，请在同一个 profile 卸载对应旧包，再安装带 `@wiston0311/` 前缀的包。迁移后可从该索引更新。也可在「添加插件」中直接输入以下包名：
+
+- `@wiston0311/dsh-git-graph`
+- `@wiston0311/dsh-better-sidebar`
 
 ## 方式二：下载源码并添加目录
 

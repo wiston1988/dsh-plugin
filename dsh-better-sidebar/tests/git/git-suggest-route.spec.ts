@@ -250,7 +250,7 @@ function mount(setup: {
     loader: {
       entries: () => [
         {
-          options: { id: ENTRY_ID, name: 'dsh-better-sidebar' },
+          options: { id: ENTRY_ID, name: '@wiston0311/dsh-better-sidebar' },
           fiber,
           disabled: false,
         },

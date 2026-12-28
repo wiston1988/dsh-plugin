@@ -37,7 +37,7 @@ fi
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-mkdir -p "$WORK/node_modules"
+mkdir -p "$WORK/node_modules/@wiston0311"
 # Resolve link targets to their PHYSICAL path first: under pnpm,
 # node_modules/@deepseek-ai/cordis is itself a symlink/junction into .pnpm,
 # and on Windows a native symlink pointing AT a junction does not traverse
@@ -45,14 +45,14 @@ mkdir -p "$WORK/node_modules"
 # (GetFinalPathNameByHandle on Windows) expands junctions, which bash-level
 # resolution may leave untouched; node is guaranteed here (tsc runs below).
 resolve_dir() { node -e 'process.stdout.write(require("node:fs").realpathSync.native(process.argv[1]))' "$1"; }
-ln -s "$(resolve_dir "$(pwd)")" "$WORK/node_modules/dsh-better-sidebar"
+ln -s "$(resolve_dir "$(pwd)")" "$WORK/node_modules/@wiston0311/dsh-better-sidebar"
 # The vendored cordis base (and, through its realpath, cosmokit / standard-schema)
 # must resolve so the consumer can type `Context` against the DSH runtime scope.
 mkdir -p "$WORK/node_modules/@deepseek-ai"
 ln -s "$(resolve_dir "$(pwd)/node_modules/@deepseek-ai/cordis")" "$WORK/node_modules/@deepseek-ai/cordis"
 # Loud guard: both links must resolve to a package root, or tsc below would
 # report misleading module-resolution errors.
-for pkg_json in "$WORK/node_modules/dsh-better-sidebar/package.json" "$WORK/node_modules/@deepseek-ai/cordis/package.json"; do
+for pkg_json in "$WORK/node_modules/@wiston0311/dsh-better-sidebar/package.json" "$WORK/node_modules/@deepseek-ai/cordis/package.json"; do
   if [ ! -f "$pkg_json" ]; then
     echo "[check-consumer-types] FAIL: $pkg_json does not resolve (broken link). Link layer:" >&2
     ls -la "$WORK/node_modules" "$WORK/node_modules/@deepseek-ai" >&2 || true
@@ -61,20 +61,20 @@ for pkg_json in "$WORK/node_modules/dsh-better-sidebar/package.json" "$WORK/node
 done
 
 cat > "$WORK/check.ts" <<'EOF'
-import { SIDEBAR_FEATURES, SIDEBAR_SERVICE_VERSION } from 'dsh-better-sidebar/client/service'
-import type {} from 'dsh-better-sidebar/client/service'
+import { SIDEBAR_FEATURES, SIDEBAR_SERVICE_VERSION } from '@wiston0311/dsh-better-sidebar/client/service'
+import type {} from '@wiston0311/dsh-better-sidebar/client/service'
 import type {
   BetterSidebarService, FileViewerDescriptor, OpenTabSeed, SidebarSettingsRenderProps,
   TabComponentProps, TabDescriptor,
-} from 'dsh-better-sidebar/client/service'
-import type { SessionScope, SidebarSnapshot, SidebarState, SidebarStore, SidebarTab } from 'dsh-better-sidebar/client/service'
-import type { SidebarPrefs } from 'dsh-better-sidebar/client/service'
+} from '@wiston0311/dsh-better-sidebar/client/service'
+import type { SessionScope, SidebarSnapshot, SidebarState, SidebarStore, SidebarTab } from '@wiston0311/dsh-better-sidebar/client/service'
+import type { SidebarPrefs } from '@wiston0311/dsh-better-sidebar/client/service'
 // The vendored-cordis path: `Context` from '@deepseek-ai/cordis' plus the
 // side-effect type import above must expose `ctx.betterSidebar` — the consumer
 // never needs to import this package's own Context type.
 import type { Context as VendoredContext } from '@deepseek-ai/cordis'
 
-import type { AgentCardBadgeDescriptor, AgentCardBadgeProps } from 'dsh-better-sidebar/client/service'
+import type { AgentCardBadgeDescriptor, AgentCardBadgeProps } from '@wiston0311/dsh-better-sidebar/client/service'
 const badge: AgentCardBadgeDescriptor = {
   id: 'x:badge',
   Component: (_props: AgentCardBadgeProps) => null,
@@ -125,12 +125,12 @@ EOF
 # node-free, and `installClues` reuses the Context type). This consumer
 # registers a source and raises a typed category, exactly as S2+ plugins do.
 cat > "$WORK/clues-check.ts" <<'EOF'
-import { ClueError, createCluesService, isClueError } from 'dsh-better-sidebar/clues'
+import { ClueError, createCluesService, isClueError } from '@wiston0311/dsh-better-sidebar/clues'
 import type {
   ClueEditDocument, ClueErrorCategory, ClueListResult, ClueOperationContext,
   ClueReadResult, ClueSaveEditInput, ClueSourceRegistration, ClueTypeDescriptor,
   CluesService, Locator,
-} from 'dsh-better-sidebar/clues'
+} from '@wiston0311/dsh-better-sidebar/clues'
 // The host service must be visible on the VENDORED Cordis Context (the
 // `./clues` declaration augments it), not only as an `any` from ctx.get().
 import type { Context as VendoredContext } from '@deepseek-ai/cordis'

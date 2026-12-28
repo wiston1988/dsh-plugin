@@ -47,7 +47,7 @@ function writePackage(dir: string, manifest: Record<string, unknown>): void {
 function profileFixture(options: { plugin?: boolean, subagent?: string, attachment?: string, peer?: string }): string {
   const profile = join(tempDir(), 'web')
   if (options.plugin !== false)
-    writePackage(join(profile, 'node_modules', 'dsh-better-sidebar'), { name: 'dsh-better-sidebar', version: '0.29.0' })
+    writePackage(join(profile, 'node_modules', '@wiston0311/dsh-better-sidebar'), { name: '@wiston0311/dsh-better-sidebar', version: '0.29.0' })
   if (options.subagent !== undefined) {
     writePackage(join(profile, 'node_modules', SUBAGENT), {
       name: SUBAGENT,
@@ -104,7 +104,7 @@ describe('profile host-package shadow check', () => {
   it('ignores a stale copy above the profile, where the host never looks', () => {
     const root = tempDir()
     const profile = join(root, 'web')
-    writePackage(join(profile, 'node_modules', 'dsh-better-sidebar'), { name: 'dsh-better-sidebar', version: '0.29.0' })
+    writePackage(join(profile, 'node_modules', '@wiston0311/dsh-better-sidebar'), { name: '@wiston0311/dsh-better-sidebar', version: '0.29.0' })
     writePackage(join(profile, 'node_modules', SUBAGENT), {
       name: SUBAGENT,
       version: '0.2.1-rc.5',

@@ -27,7 +27,7 @@
 </div>
 
 ```sh
-dsh plugin --profile web add dsh-better-sidebar@latest   # 要求 DSH 0.3.0-rc.1+，装完按 Cmd/Ctrl+Shift+R 硬刷新
+dsh plugin --profile web add @wiston0311/dsh-better-sidebar@latest   # 要求 DSH 0.3.0-rc.1+，装完按 Cmd/Ctrl+Shift+R 硬刷新
 ```
 
 <div align="center">
@@ -113,22 +113,22 @@ dsh plugin --profile web add dsh-better-sidebar@latest   # 要求 DSH 0.3.0-rc.1
 
 ## 🚀 安装与版本匹配
 
-> 本仓库的 **v0.36.3** 可通过 [DSH 插件索引](../README.md#方式一在发现中添加索引源)安装，适用于 DSH `>=0.3.0-rc.1 <0.4.0`。下方 npm 命令和脚本适用于上游版本。
+> 本仓库的 **v0.36.3** 可通过 [DSH 插件索引](../README.md#方式一在发现中添加索引源)安装，适用于 DSH `>=0.3.0-rc.1 <0.4.0`。从旧的 `dsh-better-sidebar` 迁移时，请先卸载旧包，再安装 `@wiston0311/dsh-better-sidebar`。下方较早的宿主版本对应上游安装命令。
 
 **方式一 · 客户端界面安装（推荐）**
-- 打开 **左侧边栏 → `插件` → 右上角「添加插件」**，输入 **`dsh-better-sidebar@0.36.0`**（或 `dsh-better-sidebar@latest`）即可安装。
+- 打开 **左侧边栏 → `插件` → 右上角「添加插件」**，输入 **`@wiston0311/dsh-better-sidebar@0.36.3`**（或 `@wiston0311/dsh-better-sidebar@latest`）即可安装。
 
 **方式二 · 命令行安装**
 
 ```sh
-dsh plugin --profile web add dsh-better-sidebar@latest
+dsh plugin --profile web add @wiston0311/dsh-better-sidebar@latest
 ```
 
 装完按 **Cmd/Ctrl + Shift + R** 硬刷新浏览器即可（命令行中的 `web` 换成你实际使用的 profile 名）。
 
 > [!IMPORTANT]
 > **插件版本必须与 DSH 宿主线严格匹配：**
-> - **v0.36.0 要求 DSH `0.3.0-rc.1+`**（`engines.dsh: ">=0.3.0-rc.1 <0.4.0"`，Cordis `4.2.0`）。
+> - **v0.36.3 要求 DSH `0.3.0-rc.1+`**（`engines.dsh: ">=0.3.0-rc.1 <0.4.0"`，Cordis `4.2.0`）。
 > - **DSH `0.2.3-alpha.4+`** 请固定 `dsh-better-sidebar@0.34.0-alpha.4`。
 > - **DSH `0.2.2-rc.3+`** 请固定上一稳定版 `dsh-better-sidebar@0.33.0`。
 > - `0.x` 的 semver caret 不会跨 minor 版本，一个构建只服务一条宿主线。请升级 DSH 或按下方矩阵显式固定版本。
@@ -138,7 +138,7 @@ dsh plugin --profile web add dsh-better-sidebar@latest
 
 | 你的 DSH 版本 | 安装命令 |
 | --- | --- |
-| **0.3.0-rc.1+** | `dsh plugin --profile web add dsh-better-sidebar@0.36.0` |
+| **0.3.0-rc.1+** | `dsh plugin --profile web add @wiston0311/dsh-better-sidebar@0.36.3` |
 | **0.2.3-alpha.4+** | `dsh plugin --profile web add dsh-better-sidebar@0.34.0-alpha.4` |
 | **0.2.3-alpha.3** | `dsh plugin --profile web add dsh-better-sidebar@0.34.0-alpha.3` |
 | **0.2.2-rc.3+** | `dsh plugin --profile web add dsh-better-sidebar@0.33.0` |
@@ -163,14 +163,14 @@ dsh plugin --profile web add dsh-better-sidebar@latest
 
 ```text
 帮我安装 dsh-better-sidebar 插件（DSH 双工作台侧边栏），步骤：
-1. 先确认 DSH 为 0.3.0-rc.1 或更新版本，再执行：dsh plugin --profile web add dsh-better-sidebar@0.36.0
+1. 先确认 DSH 为 0.3.0-rc.1 或更新版本，再执行：dsh plugin --profile web add @wiston0311/dsh-better-sidebar@0.36.3
 2. 完成后提醒我硬刷新浏览器（Cmd/Ctrl+Shift+R）
 遇到报错先查 https://github.com/omdsh-dev/DSH-better-sidebar README 的常见问题表。
 ```
 
 **一键脚本**——克隆本仓库后执行：
-- macOS / Linux / Windows Git Bash：`bash scripts/install.sh 0.36.0`
-- Windows 原生 PowerShell：`./scripts/install.ps1 -Version 0.36.0`
+- macOS / Linux / Windows Git Bash：`bash scripts/install.sh 0.36.3`
+- Windows 原生 PowerShell：`./scripts/install.ps1 -Version 0.36.3`
 
 **更新**：重跑对应宿主线的安装命令，然后硬刷新浏览器即可。
 
@@ -189,7 +189,7 @@ dsh plugin --profile web add dsh-better-sidebar@latest
 | 页面出现**两个侧边栏** | 双挂载。删掉 `~/.dsh/profiles/web/cordis.patch.yml` 里旧的手动 `- insert: ... better-sidebar ...` 行；聚合包以不同 id 挂载时会自动退让。 |
 | 升级后设置页的值去哪了 | DSH 0.1.7 起偏好存在 profile 挂载行（`better-sidebar`）上，首次启动会自动一次性回迁旧 `settings.yaml` 且不覆盖新值。 |
 | 终端无法使用 | 终端由 **DSH 自身**提供（插件不自带 PTY）；底部终端提示「宿主未提供终端能力」代表当前部署未挂载终端控制器。 |
-| 提示 `dsh: command not found` | 先安装 DSH，或用 `npx -y --package @deepseek-ai/dsh@0.3.0-rc.1 dsh plugin --profile web add dsh-better-sidebar@0.36.0`。 |
+| 提示 `dsh: command not found` | 先安装 DSH，或用 `npx -y --package @deepseek-ai/dsh@0.3.0-rc.1 dsh plugin --profile web add @wiston0311/dsh-better-sidebar@0.36.3`。 |
 
 </details>
 

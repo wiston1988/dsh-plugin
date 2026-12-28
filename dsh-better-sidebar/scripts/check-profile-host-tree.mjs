@@ -38,7 +38,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve, sep } from 'node:path'
 
-const PLUGIN = 'dsh-better-sidebar'
+const PLUGIN = '@wiston0311/dsh-better-sidebar'
 const SUBAGENT = '@deepseek-ai/dsh-subagent'
 const ATTACHMENT = '@deepseek-ai/dsh-attachment'
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Z.-]+)?$/i
