@@ -32,6 +32,22 @@ test('共享经验、模板和质量检查配置不计入源码版本或编码�
   assert.equal(await sourceVersion(root, [], signal), initial)
 })
 
+test('历史会话的 Go 缓存和工作区构建缓存不影响验证，错误字段明确提示 exclude', async t => {
+  const { root, write } = await workspace(t)
+  const signal = new AbortController().signal
+  await write('td-credit-mcp/go.mod', 'module sample')
+  await write('td-credit-mcp/main.go', 'package main')
+  const initial = await sourceVersion(root, [], signal)
+  await write('td-credit-mcp/.gomodcache/example.org/module/dependency.go', 'package external')
+  await write('td-credit-mcp/.gocache2/f0/cache', '编译缓存')
+  await write('.build-cache/.gocache/f0/cache', '迁移后的编译缓存')
+  assert.equal(await sourceVersion(root, [], signal), initial)
+  await write('.aidlc-source-paths.json', '{"version":1,"generated":[".build-cache"]}')
+  await assert.rejects(sourceVersion(root, [], signal), /未知字段：generated.*exclude/)
+  await write('.aidlc-source-paths.json', '{"version":1,"exclude":[".build-cache"]}')
+  assert.match(await sourceVersion(root, [], signal), /^[a-f0-9]{64}$/)
+})
+
 test('多仓源码指纹包含 Git 忽略文件，并应用各仓的源码排除规则', async t => {
   const { root, write, git } = await workspace(t)
   const signal = new AbortController().signal

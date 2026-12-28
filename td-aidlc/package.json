@@ -1,6 +1,6 @@
 {
   "name": "td-aidlc",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "在 DeepSeek Harness 对话中运行公司的研发流程",
   "type": "module",
   "exports": {
@@ -32,6 +32,8 @@
     "stage-playbooks.js",
     "reviewer.js",
     "unit-execution.js",
+    "unit-worktree.js",
+    "shell-policy.js",
     "quality-checks.js",
     "foreground.js",
     "verification.js",

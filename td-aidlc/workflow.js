@@ -61,7 +61,8 @@ export function stageDraftDirectory(task, stage) {
 
 export function canDispatchUnits(task) {
   const ready = new Set(readyUnits(task).map(unit => unit.id))
-  return task.unitScopes?.some(scope => ready.has(scope.id)) === true
+  return ready.size > 0 && (Boolean(task.implementation?.paths?.length)
+    || task.unitScopes?.some(scope => ready.has(scope.id)) === true)
 }
 
 export function allowsWriteCommandPath(task, stageId, path) {
@@ -93,11 +94,15 @@ function stageCallsFor(task, stage) {
     }
   }
   if (stage.id === '2.6' && task.units?.some(unit => !unit.completion)) {
-    if (canDispatchUnits(task)) calls.dispatch_units = { action: 'dispatch_units', revision }
+    if (canDispatchUnits(task)) {
+      calls.dispatch_unit = { action: 'dispatch_unit', revision }
+      calls.dispatch_units = { action: 'dispatch_units', revision }
+    }
     return { ...calls, complete_unit: { action: 'complete_unit', revision, unitId: '', summary: '' } }
   }
   if (stage.id === '1.1') {
     calls.check_codekb = { action: 'check_codekb', revision: task.revision, scan: { reposPath: '', paths: [] } }
+    calls.analyze_reverse = { action: 'analyze_reverse', revision: task.revision, scan: { reposPath: '', paths: [] }, collaborators: false }
   }
   const stageRevision = { stage: stage.id, revision: task.revision }
   if (stage.id === '1.3') {
@@ -132,6 +137,18 @@ function stageCallsFor(task, stage) {
   return calls
 }
 
+export function verificationRecovery(task, run) {
+  const category = run.cause === 'configuration' ? 'configuration'
+    : ['environment', 'sandbox'].includes(run.cause) ? 'environment' : 'unknown'
+  return {
+    checkId: run.id, cause: run.cause ?? 'unknown',
+    read: { action: 'read_verification_output', callId: run.callId, stream: 'stderr' },
+    recover: { action: 'recover_verification', revision: task.revision, checkId: run.id, callId: run.callId, reason: '',
+      test: { failure: { category, diagnosis: '', callId: run.callId } } },
+    amend: { action: 'amend_plan', revision: task.revision },
+  }
+}
+
 export function taskView(task) {
   const stage = stageOf(task)
   const draftDirectory = stageDraftDirectory(task, stage)
@@ -151,12 +168,7 @@ export function taskView(task) {
       readTools: ['grep', 'glob', 'read', 'readonly_bash'],
     } : {}),
     ...(draftDirectory ? { draftDirectory } : {}),
-    ...(failures.length ? { nextActions: failures.map(run => ({
-      checkId: run.id, cause: run.cause ?? 'unknown',
-      read: { action: 'read_verification_output', callId: run.callId, stream: 'stderr' },
-      recover: { action: 'recover_verification', revision: task.revision, checkId: run.id, callId: run.callId },
-      amend: { action: 'amend_plan', revision: task.revision },
-    })) } : {}),
+    ...(failures.length ? { nextActions: failures.map(run => verificationRecovery(task, run)) } : {}),
     units: task.units ?? [],
     readyUnits: stage?.id === '2.6' ? readyUnits(task).map(unit => unit.id) : [],
     unitScopes: task.unitScopes ?? [],

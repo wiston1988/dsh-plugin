@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { join, posix, win32 } from 'node:path'
+import { lstatSync, realpathSync } from 'node:fs'
+import { dirname, isAbsolute, join, posix, resolve, win32 } from 'node:path'
 import { digest, WorkflowError } from './store.js'
+import { createUnitWorktree, reproducibleUnit } from './unit-worktree.js'
 
 const maxFiles = 12
 const maxBody = 64_000
@@ -10,7 +12,7 @@ const outputSchema = {
   type: 'object',
   properties: {
     summary: { type: 'string' },
-    files: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, text: { type: 'string' } },
+    files: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, text: { type: ['string', 'null'] } },
       required: ['path', 'text'], additionalProperties: false } },
   },
   required: ['summary', 'files'],
@@ -53,12 +55,42 @@ export function readyUnits(task) {
   return (task.units ?? []).filter(unit => !completed.has(unit.id) && unit.dependsOn.every(id => completed.has(id)))
 }
 
-export function createUnitExecution(ctx, targetFor) {
-  const workers = new Set()
+export function approvedUnitScopes(task, parallel = false) {
+  const pending = readyUnits(task)
+  return pending.flatMap(unit => {
+    const explicit = task.unitScopes?.find(scope => scope.id === unit.id)
+    const approved = task.implementation?.unitPaths?.find(scope => scope.id === unit.id)?.paths
+    const paths = approved?.length ? approved : explicit?.paths ?? (parallel ? [] : task.implementation?.paths ?? [])
+    return paths.length ? [{ id: unit.id, paths, assignment: explicit?.assignment ?? `按编码计划实施 ${unit.id} 并满足该单元的验证目标。` }] : []
+  })
+}
+
+export function createUnitExecution(ctx, targetFor, destinations) {
+  const workers = new Map()
   function denial(execution) {
-    if (workers.has(execution.agent?.session.id) && (!readTools.has(execution.name) || execution.host !== undefined)) {
-      return '并行工作单元通过结构化结果交付改动，由主对话统一合入。'
+    const worker = workers.get(execution.agent?.session.id)
+    if (!worker) return
+    if (execution.host === undefined && readTools.has(execution.name)) return
+    if (worker.worktree && execution.host === undefined) {
+      const { cwd, files } = worker.worktree
+      const allowed = new Set(files.map(path => join(cwd, path)))
+      const pathArgs = destinations(execution)
+      const actualCwd = ctx.workingDirectory.get?.(execution.agent.session)
+      const paths = pathArgs.filter(path => isAbsolute(path) || actualCwd === cwd).map(path => resolve(cwd, path))
+      if (paths.length && paths.length === pathArgs.length && paths.every(path => {
+        if (!allowed.has(path)) return false
+        try {
+          let existing = path
+          while (!lstatSync(existing, { throwIfNoEntry: false })) existing = dirname(existing)
+          return realpathSync(existing) === existing
+        } catch (error) {
+          ctx.logger.warn('无法核对工作树写入路径\n%s', error instanceof Error ? error.stack : String(error))
+          return false
+        }
+      })) return
     }
+    return worker.worktree ? '只允许写入本单元工作树内已批准的文件。'
+      : '串行工作单元通过结构化结果交付改动，由主对话统一合入。'
   }
 
   async function inspect(workspace, file, signal) {
@@ -82,20 +114,34 @@ export function createUnitExecution(ctx, targetFor) {
         })
       }
     }
-    const { scope, input } = slot
-    workers.add(childId)
+    const { scope, input, baseline } = slot
+    let worktree
     try {
-      if (input.reduce((bytes, file) => bytes + Buffer.byteLength(file.text ?? ''), 0) > 256_000) {
-        throw new WorkflowError(`${scope.id} 输入文本超出子 Agent 本次材料限额，请拆分范围或逐个处理。`)
+      if (baseline) {
+        worktree = await createUnitWorktree(workspace, baseline, exec.signal)
+        const initial = await Promise.all(worktree.files.map(file => inspect(worktree.cwd, file, exec.signal)))
+        if (initial.some((file, index) => file.hash !== input[index].hash)) {
+          throw new WorkflowError(`${scope.id} 的工作树与当前批准范围内的文件内容不一致，请串行实施。`)
+        }
       }
+      workers.set(childId, { worktree })
+      let remaining = 96_000
+      const material = input.map(({ path, text }, index) => {
+        const size = Buffer.byteLength(text ?? '')
+        const entry = { path: worktree?.files[index] ?? path }
+        if (worktree || size > remaining) return entry
+        remaining -= size
+        return { ...entry, text }
+      })
       const prompt = [
         '你负责单个研发工作单元，按已批准的编码计划实施。先理解相关代码，使用中文说明改动。',
-        '工作区仅供读取。只对分配的路径生成完整 UTF-8 文件正文，不返回未修改文件。通过 structured_output 返回 summary 和 files。超出范围、需要删除文件或者缺少必要决策时，说明阻塞并返回空 files。',
+        worktree ? '你在独立 Git 工作树中。使用文件工具实施分配的路径，通过 structured_output 返回 summary 和空 files，由父对话提取并验证改动。'
+          : '工作区仅供读取。只返回本单元改动的文件及完整 UTF-8 正文。删除文件时将 text 设为 null。通过 structured_output 返回 summary 和 files。未附正文的文件可使用 read 查阅。',
         JSON.stringify({ task: task.request, unit: scope.id, assignment: scope.assignment, context,
-          files: input.map(({ path, text }) => ({ path, text })) }),
+          files: material }),
       ].join('\n')
       activation = await runtime.startActivation({
-        provider: 'spawn', delivery: 'caller', parent: exec.agent, cwd: workspace, childId, label: `编码 ${scope.id}`,
+        provider: 'spawn', delivery: 'caller', parent: exec.agent, cwd: worktree?.cwd ?? workspace, childId, label: `编码 ${scope.id}`,
         maxDepth: runtime.resolveMaxDepth(), signal: exec.signal, outputSchema, prompt: [{ type: 'text', text: prompt }],
       })
       exec.signal.addEventListener('abort', stop, { once: true })
@@ -107,18 +153,20 @@ export function createUnitExecution(ctx, targetFor) {
         || summary.length > 6_000 || !Array.isArray(files) || files.length > scope.paths.length) {
         throw new WorkflowError(`${scope.id} 未返回有效的单元实现。`)
       }
+      const edited = worktree ? (await Promise.all(input.map(async (file, index) => ({ path: file.path,
+        text: (await inspect(worktree.cwd, worktree.files[index], exec.signal)).text })))) : files
       const allowed = new Map(input.map(file => [file.path, file]))
       const seen = new Set()
       const changes = []
-      for (const change of files) {
+      for (const change of edited) {
         const original = allowed.get(change?.path)
-        if (!original || seen.has(change.path) || typeof change.text !== 'string'
-          || Buffer.byteLength(change.text) > maxBody || change.text.includes('\0')) {
+        if (!original || seen.has(change.path) || (change.text !== null && (typeof change.text !== 'string'
+          || Buffer.byteLength(change.text) > maxBody || change.text.includes('\0')))) {
           throw new WorkflowError(`${scope.id} 返回了未分配的路径、重复路径或无效文本。`)
         }
         seen.add(change.path)
-        const text = change.text.replace(/\r\n/g, '\n')
-        const after = digest(text)
+        const text = change.text?.replace(/\r\n/g, '\n') ?? null
+        const after = text === null ? null : digest(text)
         if (after !== original.hash) changes.push({ path: change.path, before: original.hash, after, text })
       }
       return { id: scope.id, summary: summary.trim(), changes }
@@ -130,35 +178,47 @@ export function createUnitExecution(ctx, targetFor) {
       exec.signal.removeEventListener('abort', stop)
       await closing
       workers.delete(childId)
+      if (worktree) await worktree.dispose().catch(error => {
+        ctx.logger.warn('清理单元工作树失败\n%s', error instanceof Error ? error.stack : String(error))
+      })
     }
   }
 
-  async function dispatch(workspace, task, context, exec) {
+  async function dispatch(workspace, task, context, exec, parallel = false) {
     const runtime = ctx.get('subagents')
     if (!runtime?.getProvider('spawn')) throw new WorkflowError('DSH 未启用独立子 Agent，可继续在主对话逐个完成工作单元。')
     const capacity = runtime.capacityOf(exec.agent)
-    const limit = Math.min(maxWave, capacity.limit - capacity.running)
+    const limit = Math.min(parallel ? maxWave : 1, capacity.limit - capacity.running)
     if (limit < 1) throw new WorkflowError('DSH 子 Agent 当前没有空闲执行槽。')
-    const ready = new Set(readyUnits(task).map(unit => unit.id))
     const assignedPaths = new Set()
     const scopes = []
-    for (const scope of task.unitScopes ?? []) {
-      if (!ready.has(scope.id) || scope.paths.some(path => assignedPaths.has(path.toLowerCase()))) continue
+    for (const scope of approvedUnitScopes(task, parallel)) {
+      if (scope.paths.some(path => assignedPaths.has(path.toLowerCase()))) continue
       scopes.push(scope)
       scope.paths.forEach(path => assignedPaths.add(path.toLowerCase()))
       if (scopes.length === limit) break
     }
-    if (!scopes.length) throw new WorkflowError('没有具备已批准文件范围的可执行单元，可在主对话继续实施。')
-    const input = await Promise.all(scopes.map(async scope => ({
+    if (!scopes.length && parallel) return dispatch(workspace, task, context, exec)
+    if (!scopes.length) throw new WorkflowError('当前单元没有已批准的文件范围。请用 amend_plan 登记文件范围，或在主对话实施。')
+    const baselines = parallel && scopes.length > 1 ? await Promise.all(scopes.map(scope =>
+      reproducibleUnit(workspace, scope.paths, exec.signal).catch(error => {
+        exec.signal.throwIfAborted()
+        ctx.logger.warn('无法核对并行单元的 Git 基线\n%s', error instanceof Error ? error.stack : String(error))
+        return undefined
+      }))) : []
+    if (parallel && (baselines.length < 2 || baselines.some(baseline => !baseline))) return dispatch(workspace, task, context, exec)
+    const input = await Promise.all(scopes.map(async (scope, index) => ({
       scope,
+      baseline: baselines[index],
       input: await Promise.all(scope.paths.map(async path => ({ path, ...(await inspect(workspace, path, exec.signal)) }))),
     })))
     const runs = await Promise.allSettled(input.map(slot => runWorker(runtime, task, slot, context, workspace, exec)))
     exec.signal.throwIfAborted()
-    return runs.map(run => {
+    const proposals = runs.map(run => {
       if (run.status === 'rejected') throw run.reason
       return run.value
     })
+    return { mode: parallel ? 'parallel' : 'serial', proposals }
   }
 
   async function integrate(workspace, proposals, exec) {
@@ -174,6 +234,10 @@ export function createUnitExecution(ctx, targetFor) {
     for (const { edit, current } of planned) {
       exec.signal.throwIfAborted()
       if (current.hash === edit.after) continue
+      if (edit.text === null) {
+        await ctx.fs.deleteFile(current.target, { version: current.info.version }, exec.signal, policy)
+        continue
+      }
       const intent = current.info ? { kind: 'replaceIfVersion', version: current.info.version } : { kind: 'createIfAbsent' }
       await ctx.fs.writeText(current.target, edit.text, intent, exec.signal, policy)
     }
