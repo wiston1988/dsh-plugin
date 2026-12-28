@@ -3,6 +3,7 @@ import { submissionFiles, writingFor } from './artifact-rules.js'
 import { readyUnits } from './unit-execution.js'
 import { stageMemoryPath } from './learnings.js'
 import { releaseFields } from './release-plan.js'
+import { interviewHistory, priorRequirements } from './requirements-interview.js'
 
 const stages = [
   { id: '1.1', directory: 'inception/reverse-engineering', name: '逆向理解存量系统', rule: '仅存量项目适用。扫描相关代码、依赖和现有测试，以证据描述现状。',
@@ -27,7 +28,7 @@ const stages = [
     files: ['performance-design.md', 'security-design.md', 'scalability-design.md', 'reliability-design.md', 'observability-design.md', 'logical-components.md', 'nfr-design-questions.md', 'traceability.json'], optional: true },
   { id: '2.4', directory: 'construction/infrastructure-design', name: '基础设施设计', rule: '按工作单元说明需要改变的资源、环境、监控和流水线依赖，记录验证方式。',
     files: ['infrastructure-specification.md', 'monitoring-design.md', 'cicd-pipeline.md', 'infrastructure-design-questions.md', 'traceability.json'], optional: true },
-  { id: '2.5', directory: 'construction/code-generation-plan', name: '编码计划', rule: '写明拟改文件、实施步骤、验收映射和拟执行的测试。功能开发按工作单元依赖排序，确认精确文件范围和验证目标后再写应用代码。',
+  { id: '2.5', directory: 'construction/code-generation-plan', name: '编码计划', rule: '写明实施范围、实施步骤、验收映射和拟执行的测试。功能开发按工作单元依赖排序，确认实施范围和验证目标后再写应用代码。',
     files: ['code-generation-plan.md', 'code-generation-questions.md', 'unit-test-instructions.md'], gate: '编码计划确认' },
   { id: '2.6', directory: 'construction/code-generation', name: '代码生成', rule: '读取已确认的编码计划，按依赖实现。补充适用的用例和回归测试，记录改动。需要实质性改变需求或编码计划时先请求回退。',
     files: ['code-summary.md', 'traceability.json'] },
@@ -56,13 +57,6 @@ export const isVerificationStage = stageId => stageId === '2.6' || stageId === '
 export function stageDraftDirectory(task, stage) {
   if (task.status !== 'active' || !task.intentDirectory || !stage || stage.id === '3.1' || task.pending) return undefined
   return `aidlc/intents/${task.intentDirectory}/.drafts/${stage.id}/r${task.revision}`
-}
-
-export function writeCommandAmendmentCall(revision) {
-  return {
-    action: 'amend_plan', revision, reason: '',
-    amendment: { writeCommands: [{ id: '', command: '', cwd: '.', paths: [] }] },
-  }
 }
 
 export function canDispatchUnits(task) {
@@ -106,6 +100,16 @@ function stageCallsFor(task, stage) {
     calls.check_codekb = { action: 'check_codekb', revision: task.revision, scan: { reposPath: '', paths: [] } }
   }
   const stageRevision = { stage: stage.id, revision: task.revision }
+  if (stage.id === '1.3') {
+    const interview = { taskId: task.id, revision: task.revision }
+    calls.research_requirements = { ...interview, action: 'research_requirements', fact: '' }
+    calls.clarify_requirements = { ...interview, action: 'clarify_requirements',
+      decisions: [{ id: '', question: '', recommendation: '', reason: '', dependsOn: [] }] }
+    calls.record_requirement_doc = { ...interview, action: 'record_requirement_doc',
+      requirementDoc: { path: '', decisionId: '', content: '' } }
+  } else if (task.artifacts['1.3'] && routes[task.route].indexOf(stage) > routes[task.route].findIndex(step => step.id === '1.3')) {
+    calls.rewind_requirements = { taskId: task.id, action: 'rewind', stage: '1.3', reason: '' }
+  }
   const submit = { action: 'submit', taskId: task.id, ...stageRevision, summary: '' }
   if (stage.id === '3.1') {
     submit.release = Object.fromEntries(Object.keys(releaseFields).map(field => [field, []]))
@@ -116,11 +120,11 @@ function stageCallsFor(task, stage) {
   if (stage.id === '2.5') {
     const unitIds = (task.units ?? []).filter(unit => !unit.completion).map(unit => unit.id)
     submit.implementation = {
-      paths: [], newPaths: [], writeCommands: [],
+      scope: '',
       checks: unitIds.length ? unitIds.map(unitId => ({ id: '', target: '', unitId, command: '' })) : [{ id: '', target: '' }],
       ...(task.repairInProgress && task.repairs?.at(-1)?.sourceRoots?.length
         ? { sourceRoots: task.repairs.at(-1).sourceRoots } : {}),
-      ...(unitIds.length ? { unitPaths: unitIds.map(id => ({ id, paths: [] })) } : {}),
+
     }
   }
   calls.submit = submit
@@ -161,12 +165,14 @@ export function taskView(task) {
     learningProposals: task.learningProposals ?? [],
     memoryPath: stage && task.intentDirectory ? stageMemoryPath(task, stage) : null,
     implementation: task.implementation ?? null,
-    automaticRepair: task.automaticRepair === true,
+    automaticRepair: task.automaticRepair !== false,
     repair: task.repairInProgress ? task.repairs?.at(-1) : null,
     writing: task.status === 'completed' ? [] : writingFor(stage, task.route),
     pending: task.pending ? { files: task.pending.files.map(file => file.path), summary: task.pending.summary, outcome: task.pending.outcome ?? null } : null,
     testRisk: task.testRisk ?? null,
     artifacts: task.artifacts,
+    requirementsInterview: interviewHistory(task),
+    ...(stage?.id === '1.3' && { priorRequirements: priorRequirements(task) ?? [] }),
     decisions: task.history.map(event => {
       if (!event.stage) return event
       const decisionStage = stagesById.get(event.stage)

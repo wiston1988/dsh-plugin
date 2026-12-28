@@ -40,7 +40,7 @@ export function renderRepairLog(attempts = [], candidate) {
   ].join('\n')
 }
 
-export function reopenForRepair(task, route, candidate, files, automatic = Boolean(task.automaticRepair)) {
+export function reopenForRepair(task, route, candidate, files, automatic = task.automaticRepair !== false) {
   if (!candidate?.fix) return null
   task.repairs ??= []
   const preserved = Object.fromEntries([planStage, codeStage, buildStage].map(id => [id, task.artifacts[id] ?? []]))
@@ -58,14 +58,12 @@ export function reopenForRepair(task, route, candidate, files, automatic = Boole
     delete unit.completion
     delete unit.verification
   }
-  delete task.implementation
-  delete task.planDigest
   delete task.verification
   delete task.acceptedVerification
   delete task.unitWave
   delete task.pending
   delete task.testRisk
-  for (const id of [planStage, codeStage, buildStage]) delete task.artifacts[id]
-  task.index = route.findIndex(stage => stage.id === planStage)
-  return '根据失败证据回到编码计划。确认本次修复方案后，修复受影响的单元并重新构建与测试。'
+  for (const id of [codeStage, buildStage]) delete task.artifacts[id]
+  task.index = route.findIndex(stage => stage.id === codeStage)
+  return '已复用获批计划，直接修复受影响的单元并重新构建与测试。'
 }

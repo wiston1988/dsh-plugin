@@ -59,7 +59,7 @@ const sections = {
 
 const guidance = {
   'requirements.md': '用标题或表格明确列出 FR1、FR1.1、NFR1 等编号。每项功能需求写明适用的角色、目标、使用场景、正常行为和异常分支。验收条件直接写在对应的 FR 下，明确前置条件、操作和可观察结果。非功能需求写可验证目标。阐明假设及其理由，不能确定的事项单独标记。至少定义一项功能需求。',
-  'requirements-analysis-questions.md': '按编号记录影响验收的未决事项、建议答案和理由，保留真人原答。记录直接复用的已确认事实及出处，模型假设单独标注。问题已解决时把结论写回适用的 FR。',
+  'requirements-analysis-questions.md': '按编号和依赖记录各轮决策、建议及理由、核实的事实及出处，保留真人原答。将结论关联适用的 FR 或 NFR，并引用当轮确认的项目词表和 ADR。宿主会追加访谈工具取得的真人原答和文档写入记录。',
   'architecture.md': '写出组件/系统职责和调用方式。交互时序用 Mermaid 或文本呈现，区分证据和推断。',
   'interaction-spec.md': '按功能需求组织交互规则。使用 UX1.1.1 标识界面决策并引用对应的 FR，记录信息来源、操作结果和异常状态。',
   'components.md': '给出 fenced yaml 或 json 的对象，键 components 是数组，每项含 id、responsibilities、depends_on、external_dependencies、entities 字段。随后附组件图、数据归属和关键理由。YAML 块可以使用 JSON 语法。',
@@ -68,10 +68,10 @@ const guidance = {
   'unit-of-work-dependency.md': '在 fenced yaml 或 json 中写工作单元依赖图。对象键 units 为数组，每项包含 id、depends_on 数组和可选 kind。kind 可用 service、spec、ui、packaging、library。只把必须先完成的单元列入 depends_on，在正文说明相应的阻塞条件。顺序必须无环。',
   'unit-of-work-story-map.md': '将上游 FR 映射到工作单元和相应完成条件，允许列适用的 NFR。每个工作单元要有覆盖项。',
   'contract-summary.md': '按跨单元边界或对外使用者列接口，写请求、响应、版本、错误、鉴权和幂等约定。协议适用时内联 OpenAPI、AsyncAPI 或共享 schema。',
-  'entities.md': '用 fenced yaml 或 json 的 entities 数组记录实体，每项含 id、attributes、relationships。属性写类型、约束、引用和默认值。',
+  'entities.md': '用 fenced yaml 或 json 的 entities 数组记录实体，每项含 id、attributes 数组、relationships 数组。属性写类型、约束、引用和默认值。',
   'rules.md': '用 fenced yaml 或 json 的 rules 数组记录规则。每项含稳定编号 BR1.1、适用条件、判断逻辑、失败行为及来源需求。字段 id、condition、logic、onViolation、source。',
   'functional-spec.md': '一个单元的业务行为以本文件为准。列用例顺序、状态转移、外部交互、异常与验收，并引用实体、规则和对应的 FR。',
-  'code-generation-plan.md': '写最小可实施步骤及顺序、受影响路径、各项需求对应的实现和验证方法。适用时把工作单元与其完成条件、验证目标及精确路径关联。缺陷修复计划记录最小复现输入、触发条件、预期与实际结果和拟执行的回归命令。测试约定说明需跑的单元、集成和端到端层级、环境、依赖及覆盖要求。设计有实质性变化时重新审批编码计划。',
+  'code-generation-plan.md': '写最小可实施步骤及顺序、受影响路径、各项需求对应的实现和验证方法。适用时把工作单元与其完成条件、验证目标及主要模块关联。缺陷修复计划记录最小复现输入、触发条件、预期与实际结果和拟执行的回归命令。测试约定说明需跑的单元、集成和端到端层级、环境、依赖及覆盖要求。设计有实质性变化时重新审批编码计划。',
   'code-summary.md': '按实际改动记录文件、需求和测试覆盖。适用时引用复现及修复后的验证调用，说明判定症状一致的依据、排除的假设和剩余证据缺口。',
   'unit-execution-plan.json': 'feature 有适合独立实施的工作单元时随编码计划提交。格式为 {"units":[{"id":"U1","assignment":"本单元职责和实现边界","paths":["子项目/源码文件"]}]}。列出准备新增或修改的实际文件，工作区内多个子仓库使用相对路径。',
   'integration-test-instructions.md': '明确哪些检查用模拟系统、哪些要求真实下游，写准备环境、命令、测试数据和证据。真实联调只能在有实际运行证据时写通过。',
@@ -79,7 +79,7 @@ const guidance = {
   'test-results.md': '记录实际执行的命令、环境、结果和证据。失败记录异常栈、预期与实际结果、验证调用及对应症状。适用时对照修复前后的检查或性能基线。没有证据的适用测试写未验证，明确影响与补验方案。',
   'cross-unit-traceability.md': '汇总跨单元的 FR、NFR、UX 到代码和测试的证据，标出缺口，以及是否能进入发布准备。',
   'traceability.json': '使用 coverage 数组，逐项覆盖 status 返回的 expectedTraceability，每个编号只写一条。OK 优先用本次提交的完整文件名，例如 {"id":"FR1","status":"OK","target":"decisions.md"}。正文编号仅支持 FR1、FR1.1、NFR1、NFR1.1、UX1.1.1、BR1.1、U1 对应的格式，且编号必须出现在本次产物中。自定义组件或决策编号请用其所在文件名。多个有效目标可用空白、逗号或顿号分隔。N/A 的 target 填不适用原因。Deferred 的 target 填当前路线中负责验证的后续阶段编号。',
-  'source-manifest.json': '记录本阶段真实创建、修改或删除的项目源文件，使用 {"files":[{"path":"仓库相对路径","operation":"created"}]}，操作支持 created、modified、deleted。',
+  'source-manifest.json': '由插件根据源码基线自动生成。旧版任务可记录本阶段真实创建、修改或删除的项目源文件，使用 {"files":[{"path":"仓库相对路径","operation":"created"}]}，操作支持 created、modified、deleted。',
 }
 
 const optionalArtifacts = {
