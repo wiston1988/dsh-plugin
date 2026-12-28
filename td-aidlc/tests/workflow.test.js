@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { appendFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { mkdtemp, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -70,6 +71,7 @@ async function harness(t, subagents, executeCheck) {
         questions.push(...batch)
         return { answers: batch.map(question => {
           const incoming = answers.shift()
+          if (typeof incoming === 'function') return incoming(question)
           if (incoming instanceof Error) throw incoming
           const choice = typeof incoming === 'string' ? incoming : incoming?.choice
           return { id: question.id, selected: choice ? [choice] : [], custom: incoming?.comment }
@@ -87,8 +89,17 @@ async function harness(t, subagents, executeCheck) {
   }
   const first = agent('chat-1')
   apply(context)
-  function run(args, owner = first) {
-    return tool.execute(args, { agent: owner, signal: new AbortController().signal })
+  async function run(args, owner = first) {
+    const execution = { agent: owner, signal: new AbortController().signal }
+    if (!args.artifacts || args.stage === '3.1') return tool.execute(args, execution)
+    const { artifacts, ...call } = args
+    const task = (await tool.execute({ action: 'status' }, execution)).active
+    if (task?.artifactDirectory && (call.stage ?? call.reportId?.split(':')[1]) === task.stage.id) {
+      for (const doc of artifacts) {
+        await projectFile({ workspace }, join(task.artifactDirectory, doc.name), doc.content)
+      }
+    }
+    return tool.execute(call, execution)
   }
   async function full(receipt) {
     if (!receipt.details) return receipt
@@ -193,8 +204,9 @@ test('快速路线支持确认启动和斜杠启动，并按小型功能的验�
   assert.equal(h.questions.length, 3)
   task = await skip(h, task)
   task = await advanceTo(h, task, '2.5')
-  const artifacts = [...fixtureDocuments(task.stage), { name: 'unit-execution-plan.json', content: '{"units":[]}' }]
-  assert.match((await submit(h, task, { artifacts })).error, /并行工作单元计划适用于 feature/)
+  assert.match(h.guard({ name: 'write', arguments: {
+    file_path: join(task.artifactDirectory, 'unit-execution-plan.json'),
+  } }), /本阶段定义的产物/)
 
   task = await advanceTo(h, task, '2.7')
   assert.match(task.playbook.testing, /按验收条件验证本次改动/)
@@ -219,7 +231,6 @@ test('跳过非适用扫描，区分计划与编码，人工接受未验证后�
   let task = await h.run(payload)
   assert.equal(task.stage.id, '1.1')
   task = await skip(h, task)
-  const requirementsRevision = task.revision
   const { active } = await h.run({ action: 'status' })
   assert.match(active.playbook.check, /每轮只问前置决定已经明确的问题/)
   assert.match(active.writing.find(file => file.name === 'requirements-analysis-questions.md').note, /保留真人原答/)
@@ -227,11 +238,11 @@ test('跳过非适用扫描，区分计划与编码，人工接受未验证后�
   assert.equal(task.stage.id, '1.3')
   assert.match(task.intentDirectory, /^\d{6}-修复订单超时$/)
   assert.equal(task.pending.files[0], join('aidlc', 'intents', task.intentDirectory,
-    'inception', 'requirements-analysis', `r${requirementsRevision}`, 'requirements.md'))
+    'inception', 'requirements-analysis', 'requirements.md'))
   assert.match(h.questions.at(-1).question, /1\.3 需求分析（需求确认）/)
   assert.match(h.questions.at(-1).id, /^td-aidlc-review:/)
-  assert.match(h.questions.at(-1).detail, /- \[requirements\.md\]\(<\/[^\n]+\/inception\/requirements-analysis\/r\d+\/requirements\.md>\)/)
-  assert.match(h.questions.at(-1).detail, /- \[阶段评审记录\.md\]\(<\/[^\n]+\/inception\/requirements-analysis\/r\d+\/%E9%98%B6%E6%AE%B5%E8%AF%84%E5%AE%A1%E8%AE%B0%E5%BD%95\.md>\)/)
+  assert.match(h.questions.at(-1).detail, /- \[requirements\.md\]\(<\/[^\n]+\/inception\/requirements-analysis\/requirements\.md>\)/)
+  assert.match(h.questions.at(-1).detail, /- \[阶段评审记录\.md\]\(<\/[^\n]+\/inception\/requirements-analysis\/%E9%98%B6%E6%AE%B5%E8%AF%84%E5%AE%A1%E8%AE%B0%E5%BD%95\.md>\)/)
   assert.equal(task.decisions.at(-1).stage, '1.3')
   assert.equal(task.decisions.at(-1).stageName, '需求分析')
   assert.ok(task.pending)
@@ -280,7 +291,7 @@ test('跳过非适用扫描，区分计划与编码，人工接受未验证后�
   assert.match(phaseReport, /发布前补验：上线前验证库存服务真实联调/)
 })
 
-test('团队模板和需求编号校验通过后才写入产物、请求确认', async t => {
+test('团队模板和需求编号校验通过后才登记产物并请求确认', async t => {
   const h = await harness(t)
   const path = join(h.workspace, 'aidlc/memory/templates/requirements.md')
   await mkdir(dirname(path), { recursive: true })
@@ -301,7 +312,7 @@ test('团队模板和需求编号校验通过后才写入产物、请求确认',
   assert.equal(h.questions.length, 1)
 })
 
-test('阶段结果提供当前修订和草稿入口，草稿经过正式提交校验', async t => {
+test('阶段结果提供当前修订和产物入口，产物经过正式提交校验', async t => {
   const h = await harness(t)
   h.answers.push('开始')
   const scan = await h.run({ action: 'start', route: 'express', title: '调整订单查询', request: '调整订单查询。' })
@@ -311,37 +322,39 @@ test('阶段结果提供当前修订和草稿入口，草稿经过正式提交�
   assert.equal(h.guard(bash('cd service-a && find cmd -type f | sort && ls docs/*.md | head -20')), undefined)
   assert.equal(h.guard(bash('git status --short 2>/dev/null')), undefined)
   assert.match(h.guard(bash('ls docs && touch source.go')), /下一步.*td_aidlc/)
-  assert.match(h.guard(bash(`mkdir -p "${scan.draftDirectory}"`)), /用 write 写入/)
+  assert.match(h.guard(bash(`mkdir -p "${scan.artifactDirectory}"`)), /用 write 写入/)
   const checked = await h.run({ ...scan.stageCalls.check_codekb, scan: { reposPath: '.', paths: ['.'] } })
   assert.equal(checked.stageCalls.submit.revision, scan.revision + 1)
-  assert.notEqual(checked.draftDirectory, scan.draftDirectory)
+  assert.equal(checked.artifactDirectory, scan.artifactDirectory)
   assert.match((await h.run({ ...checked.stageCalls.submit, revision: undefined })).error, /当前修订号/)
-  const requirements = await h.run({ ...checked.stageCalls.skip, reason: '此处仅测试需求草稿提交。' })
+  const requirements = await h.run({ ...checked.stageCalls.skip, reason: '此处仅测试需求产物提交。' })
   const call = requirements.stageCalls.submit
   const docs = fixtureDocuments(requirements.stage)
   const create = file => ({ name: 'write', arguments: { file_path: file } })
-  const draft = join(requirements.draftDirectory, docs[0].name)
-  assert.equal(h.guard(create(draft)), undefined)
-  assert.match(h.guard(create(join(scan.draftDirectory, 'business-overview.md'))), /当前修订/)
-  assert.match(h.guard(create(join(requirements.draftDirectory, '自定义文件.md'))), /本阶段/)
+  const documentPath = join(requirements.artifactDirectory, docs[0].name)
+  assert.equal(h.guard(create(documentPath)), undefined)
+  assert.match(h.guard(create(join(scan.artifactDirectory, 'business-overview.md'))), /当前阶段/)
+  assert.match(h.guard(create(join(requirements.artifactDirectory, '自定义文件.md'))), /本阶段/)
   assert.match(h.guard(create(join('aidlc', 'intents', requirements.intentDirectory, 'requirements.md'))), /td_aidlc.*report/)
-  await projectFile(h, join(requirements.draftDirectory, 'target.md'), docs[0].content)
-  await symlink('target.md', join(h.workspace, draft))
-  assert.match(h.guard(create(draft)), /符号链接/)
-  const submitDraft = { ...call, draftArtifacts: [docs[0].name], artifacts: docs.slice(1) }
-  const denied = await h.run(submitDraft)
+  await projectFile(h, join(requirements.artifactDirectory, 'target.md'), docs[0].content)
+  await symlink('target.md', join(h.workspace, documentPath))
+  assert.match(h.guard(create(documentPath)), /符号链接/)
+  for (const doc of docs.slice(1)) await projectFile(h, join(requirements.artifactDirectory, doc.name), doc.content)
+  const submitFiles = call
+  const denied = await h.run(submitFiles)
   assert.match(denied.error, /符号链接/)
   assert.match(denied.error, /summary/)
   assert.deepEqual(denied.stageCalls.submit, call)
   assert.equal(h.questions.length, 1)
-  await rm(join(h.workspace, draft))
-  await projectFile(h, draft, docs[0].content)
-  const pending = await h.run({ ...submitDraft, summary: '已核对需求。' })
+  await rm(join(h.workspace, documentPath))
+  await projectFile(h, documentPath, docs[0].content)
+  const pending = await h.run({ ...submitFiles, summary: '已核对需求。' })
   assert.deepEqual(pending.stageCalls, { review: { action: 'review' } })
-  assert.equal(pending.draftDirectory, undefined)
-  assert.match(h.guard(create(draft)), /当前修订/)
+  assert.equal(pending.artifactDirectory, undefined)
+  assert.match(h.guard(create(documentPath)), /当前阶段/)
   const official = pending.pending.files.find(path => path.endsWith('/' + docs[0].name))
-  assert.notEqual(official, draft)
+  assert.equal(official, documentPath)
+  assert.match(h.guard({ ...create(official), agent: h.agent('other-chat') }), /冻结/)
   assert.equal(await readFile(join(h.workspace, official), 'utf8'), docs[0].content.trim())
 })
 
@@ -349,7 +362,7 @@ test('阶段调用骨架随阶段和修订更新，格式问题一次退回且�
   const h = await harness(t)
   await h.send('/express 调整订单查询')
   const scan = (await h.run({ action: 'status' })).active
-  assert.deepEqual(scan.stageCalls.submit.artifacts.map(file => file.name), scan.stage.files)
+  assert.deepEqual(scan.writing.filter(file => file.required).map(file => file.name), scan.stage.files)
   const artifacts = fixtureDocuments(scan.stage)
   artifacts.find(file => file.name === 'component-inventory.md').content = '# 组件清单'
   const scanFailure = await h.run({ ...scan.stageCalls.submit, artifacts })
@@ -389,7 +402,7 @@ test('阶段调用骨架随阶段和修订更新，格式问题一次退回且�
   await h.run(pending.stageCalls.review)
 
   const plan = (await h.run({ action: 'status' })).active
-  assert.deepEqual(plan.stageCalls.submit.artifacts.map(file => file.name), plan.stage.files)
+  assert.deepEqual(plan.writing.filter(file => file.required).map(file => file.name), plan.stage.files)
   assert.ok(plan.stageCalls.submit.implementation)
   assert.ok(plan.writing.every(file => !['traceability.json', 'unit-execution-plan.json'].includes(file.name)))
   h.answers.push('确认并继续')
@@ -481,7 +494,7 @@ test('任务暂停后可恢复待确认状态并回退', async t => {
   assert.equal(firstTask.stage.id, '1.3')
   firstTask = await submit(h, firstTask)
   const path = firstTask.pending.files[0]
-  assert.match(path, /^aidlc\/intents\/[^/]+\/inception\/requirements-analysis\/r\d+\//)
+  assert.match(path, /^aidlc\/intents\/[^/]+\/inception\/requirements-analysis\//)
   h.answers.push('暂停')
   await h.run({ action: 'pause' })
   h.answers.push('开始')
@@ -553,7 +566,7 @@ test('同日同名的新任务使用不同目录并各自保留任务编号', as
   }
 })
 
-test('旧的带 UUID 目录可按原路径恢复和写入产物', async t => {
+test('新版状态按任务中记载的目录恢复和写入产物', async t => {
   const h = await harness(t)
   await h.send('/bugfix 修复订单查询')
   const task = (await h.run({ action: 'status' })).active
@@ -584,7 +597,8 @@ test('改动待审批产物会使旧审批失效', async t => {
   task = await submit(h, task)
   await writeFile(join(h.workspace, task.pending.files[0]), '未经审批的变更')
   h.answers.push('确认并继续')
-  assert.match((await h.run({ action: 'review' })).error, /已变更或缺失/)
+  assert.match((await h.run({ action: 'review' })).error, /缺少|标题|FR/)
+  assert.equal((await h.run({ action: 'status' })).active.pending, null)
   assert.equal((await h.run({ action: 'status' })).active.stage.id, '1.3')
   assert.ok(h.logs.some(log => log.includes('at ')))
 })
@@ -843,10 +857,10 @@ test('feature 逐阶段通过，真实前台证据可提交为通过', async t =
     const files = task.artifacts[id]
     assert.ok(files.length)
     const folder = join(intentRoot, directory)
-    assert.ok(files.every(({ path }) => dirname(dirname(path)) === folder))
+    assert.ok(files.every(({ path }) => dirname(path) === folder))
   }
   assert.ok(task.artifacts['1.1'].some(({ path }) =>
-    path === join(intentRoot, 'inception', 'reverse-engineering', 'r1', 'business-overview.md')))
+    path === join(intentRoot, 'inception', 'reverse-engineering', 'business-overview.md')))
 })
 
 test('只有真人发送路线和任务才直接启动，启动后需求仍须确认', async t => {
@@ -1530,10 +1544,10 @@ test('研发指引随会话恢复，长模板分段读取，重复提交不会�
     assert.equal(page.kind, 'continue')
     body += page.text
   }
-  assert.match(JSON.parse(body).nextCall.artifacts[0].content, /## 分项需求及验收依据499/)
+  assert.match(JSON.parse(body).templates[0].content, /## 分项需求及验收依据499/)
   await rm(join(h.workspace, 'aidlc/memory/templates/requirements.md'))
   const call = { ...requirements.nextCall, summary: '确认登录需求。',
-    artifacts: fixtureDocuments({ id: '1.3', files: requirements.nextCall.artifacts.map(item => item.name) }) }
+    artifacts: fixtureDocuments({ id: '1.3', files: requirements.templates.map(item => item.name) }) }
   const bad = await h.run({ ...call, artifacts: [] })
   assert.equal(bad.kind, 'correct')
   assert.ok(bad.issues.length)
@@ -1578,7 +1592,7 @@ test('功能开发按工作单元提交实施范围，获批后可自行补充�
   const report = await h.run({ action: 'next' })
   assert.deepEqual(report.coverageRules.Deferred, ['2.7', '3.1'])
   assert.deepEqual(Object.keys(report.coverageRules), ['OK', 'N/A', 'Deferred'])
-  assert.equal(JSON.parse(report.nextCall.artifacts.find(file => file.name === 'traceability.json').content).coverage[0].id, 'FR1')
+  assert.equal(JSON.parse(report.templates.find(file => file.name === 'traceability.json').content).coverage[0].id, 'FR1')
   const testing = await h.run({ ...report.nextCall, summary: '迁移完成，同时更新共享配置。',
     artifacts: fixtureDocuments(complete.stage) })
   assert.equal(testing.stage, '2.7')
@@ -1793,4 +1807,104 @@ test('审批挂起后重报只返回审批入口，不重新评审或消耗拒�
   assert.equal(h.questions.length, count)
   h.answers.push('确认并继续')
   assert.equal((await h.run(waiting.reviewCall)).stage.id, '2.5')
+})
+
+test('审批打开后外部编辑会触发重新评审，旧回答不能批准新内容', async t => {
+  const h = await harness(t)
+  await h.send('/bugfix 修复查询')
+  const task = await skip(h, (await h.run({ action: 'status' })).active)
+  const path = join(h.workspace, task.artifactDirectory, 'requirements.md')
+  h.answers.push(question => {
+    assert.match(h.guard({ name: 'edit', arguments: { file_path: path } }), /冻结/)
+    appendFileSync(path, '\n新增验收说明。\n')
+    return { id: question.id, selected: ['确认并继续'] }
+  }, '稍后处理')
+  const waiting = await submit(h, task)
+  assert.equal(waiting.stage.id, '1.3')
+  assert.ok(waiting.pending)
+  assert.match(waiting.notice, /requirements\.md/)
+  assert.notEqual(h.questions.at(-2).id, h.questions.at(-1).id)
+  assert.match(await readFile(path, 'utf8'), /新增验收说明/)
+  h.answers.push('确认并继续')
+  const approved = await h.run({ action: 'review', taskId: task.id, revision: waiting.revision })
+  assert.equal(approved.stage.id, '2.5')
+  assert.equal(approved.artifacts['1.3'][0].sha256, digest(await readFile(path, 'utf8')))
+})
+
+test('2.5 按问题连续计数并同时检查多个验证字段', async t => {
+  const h = await harness(t)
+  await h.send('/bugfix 更新接口')
+  const plan = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
+  const step = await h.run({ action: 'next' })
+  for (const doc of fixtureDocuments(plan.stage)) await projectFile(h, join(step.artifactDirectory, doc.name), doc.content)
+  const report = checks => h.run({ ...step.nextCall, summary: '核对接口', implementation: { scope: '接口目录', checks } })
+  const first = await report([{ id: '', target: '', timeoutMs: 1 }])
+  assert.equal(first.refusals, 1)
+  assert.match(first.issues.join(' '), /\.id.*\.target.*\.timeoutMs/)
+  const second = await report([{ id: 'a', target: '验证', cwd: '../bad' }])
+  assert.equal(second.kind, 'correct')
+  assert.equal(second.refusals, 1)
+  await h.run({ action: 'next' })
+  const third = await report([{ id: 'a', target: '验证回归', cwd: '../bad' }])
+  assert.equal(third.reason, 'refusal_limit')
+  assert.match(third.repeatedIssues.join(' '), /cwd/)
+})
+
+test('2.5 单元超限时报告串行原因，实施范围和验证目标仍须有效', async t => {
+  const h = await harness(t)
+  await h.send('/feature 服务迁移')
+  const plan = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
+  const step = await h.run({ action: 'next' })
+  const unit = { id: 'U1', assignment: '迁移', paths: Array.from({ length: 17 }, (_, i) => 'src/' + i + '.go') }
+  await projectFile(h, join(step.artifactDirectory, 'unit-execution-plan.json'), JSON.stringify({ units: [unit] }))
+  for (const doc of fixtureDocuments(plan.stage)) await projectFile(h, join(step.artifactDirectory, doc.name), doc.content)
+  const call = { ...step.nextCall, summary: '迁移服务', implementation: { scope: '', checks: [] } }
+  const invalid = await h.run(call)
+  assert.match(invalid.issues.join(' '), /scope.*验证目标/)
+  h.answers.push('确认并继续')
+  const result = await h.run({ ...call, implementation: { scope: 'src/', checks: fixtureImplementation(plan).checks } })
+  assert.equal(result.stage, '2.6')
+  assert.match(h.questions.at(-1).detail, /U1.*串行.*17.*12/)
+  assert.equal(result.tools.dispatch_units, undefined)
+  assert.equal(result.tools.complete_unit.unitId, 'U1')
+})
+
+test('旧格式进行中任务保留原文件且不占用新工作区', async t => {
+  const h = await harness(t)
+  await h.send('/bugfix 旧任务')
+  const task = (await h.run({ action: 'status' })).active
+  const path = join(h.workspace, 'aidlc/intents', task.intentDirectory, 'aidlc-state.md')
+  const old = (await readFile(path, 'utf8')).replace('td-aidlc-state:2', 'td-aidlc-state:1')
+  await writeFile(path, old)
+  h.restart()
+  assert.equal((await h.run({ action: 'next' })).kind, 'start')
+  await h.send('/bugfix 新任务')
+  const next = (await h.run({ action: 'status' })).active
+  assert.notEqual(next.id, task.id)
+  assert.equal(await readFile(path, 'utf8'), old)
+})
+
+test('同批次超限单元转串行，另外两个单元仍可并行派发', async t => {
+  const h = await harness(t)
+  git(h, 'init', '-q')
+  git(h, 'commit', '--allow-empty', '-qm', '初始版本')
+  await h.send('/feature 拆分服务')
+  let task = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.6')
+  const artifacts = fixtureDocuments(task.stage)
+  const graph = artifacts.find(file => file.name === 'unit-of-work-dependency.md')
+  graph.content = graph.content.replace('}]', '},{"id":"U2","depends_on":[],"kind":"service"},{"id":"U3","depends_on":[],"kind":"service"}]')
+  task = await advanceTo(h, await submit(h, task, { artifacts }), '2.5')
+  const units = [
+    { id: 'U1', assignment: '批量迁移', paths: Array.from({ length: 17 }, (_, i) => 'src/' + i + '.go') },
+    { id: 'U2', assignment: '接口', paths: ['api.go'] },
+    { id: 'U3', assignment: '测试', paths: ['api_test.go'] },
+  ]
+  h.answers.push('确认并继续')
+  const coding = await submit(h, task, {
+    implementation: { scope: '迁移服务', checks: fixtureImplementation(task).checks },
+    artifacts: [...fixtureDocuments(task.stage), { name: 'unit-execution-plan.json', content: JSON.stringify({ units }) }],
+  })
+  assert.deepEqual(coding.unitScopes.map(unit => unit.id), ['U2', 'U3'])
+  assert.deepEqual(coding.implementation.serialUnits.map(unit => unit.id), ['U1'])
+  assert.equal(coding.stageCalls.dispatch_units.action, 'dispatch_units')
 })

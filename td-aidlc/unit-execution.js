@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { lstatSync, realpathSync } from 'node:fs'
-import { dirname, isAbsolute, join, posix, resolve, win32 } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { digest, WorkflowError } from './store.js'
+import { isProjectPath } from './verification.js'
 import { createUnitWorktree, reproducibleUnit } from './unit-worktree.js'
 
 const maxFiles = 12
@@ -20,34 +21,82 @@ const outputSchema = {
 }
 
 function safePath(path) {
-  return typeof path === 'string' && path.length > 0 && path.length <= 310 && !/[\\\u0000-\u001f]/u.test(path)
-    && !posix.isAbsolute(path) && !win32.isAbsolute(path)
-    && path.split('/').every(part => part && !['.', '..', '.git', '.dsh'].includes(part.toLowerCase()))
-    && !/^aidlc\/(?:spaces|intents|codekb)(?:\/|$)/i.test(path)
+  return isProjectPath(path) && !path.split('/').some(part => part.toLowerCase() === '.dsh')
+    && !/^aidlc\/spaces(?:\/|$)/i.test(path)
 }
 
-export function unitScopes(doc, units) {
+export async function unitScopes(doc, units, workspace, exec, logger, issues, serial) {
   if (!doc) return []
   let plan
   try {
     plan = JSON.parse(doc.content)
   } catch (error) {
-    throw new WorkflowError('unit-execution-plan.json 无法解析。', { cause: error })
+    logger.warn('无法解析并行计划\n%s', error.stack)
+    issues.push(new WorkflowError('unit-execution-plan.json 无法解析。', { cause: error }))
+    return []
   }
-  if (!Array.isArray(plan?.units) || !plan.units.length || plan.units.length > units.length) {
-    throw new WorkflowError('并行编码计划需要列出已定义的工作单元。')
+  if (!Array.isArray(plan?.units) || !plan.units.length) {
+    issues.push(new WorkflowError('unit-execution-plan.json 需要列出已定义的工作单元。'))
+    return []
   }
   const names = new Set()
-  return plan.units.map(unit => {
-    if (!units.some(item => item.id === unit?.id) || names.has(unit.id) || typeof unit.assignment !== 'string'
-      || !unit.assignment.trim() || unit.assignment.length > 8_000 || !Array.isArray(unit.paths)
-      || !unit.paths.length || unit.paths.length > maxFiles || unit.paths.some(path => !safePath(path))
-      || new Set(unit.paths).size !== unit.paths.length) {
-      throw new WorkflowError('并行编码计划的单元、职责或文件范围无效。')
+  const owners = new Map()
+  const scopes = []
+  for (const [index, unit] of plan.units.entries()) {
+    const id = unit?.id
+    if (!units.some(item => item.id === id && !item.completion) || names.has(id)) {
+      issues.push(new WorkflowError('unit-execution-plan.json 中单元编号未知或重复：' + (id ?? index)))
+      continue
     }
-    names.add(unit.id)
-    return { id: unit.id, assignment: unit.assignment.trim(), paths: unit.paths }
-  })
+    names.add(id)
+    const paths = unit.paths
+    let reason
+    if (typeof unit.assignment !== 'string' || !unit.assignment.trim() || unit.assignment.length > 8_000) {
+      reason = 'assignment 缺失或超过 8000 字符'
+    } else if (!Array.isArray(paths) || !paths.length) {
+      reason = 'paths 未列出具体文件'
+    } else if (paths.length > maxFiles) {
+      reason = 'paths 共 ' + paths.length + ' 项，超过上限 ' + maxFiles
+    } else if (paths.some(path => !safePath(path))) {
+      reason = 'paths 含无效的工作区相对路径'
+    } else {
+      for (const path of paths) {
+        const key = path.toLowerCase()
+        if (owners.has(key)) {
+          reason = '路径 ' + path + ' 与 ' + owners.get(key) + ' 重叠'
+          break
+        }
+        let existing = join(workspace, path)
+        while (!lstatSync(existing, { throwIfNoEntry: false })) existing = dirname(existing)
+        if (realpathSync(existing) !== existing) {
+          reason = path + ' 经过符号链接'
+          break
+        }
+        const info = lstatSync(join(workspace, path), { throwIfNoEntry: false })
+        if (info && (!info.isFile() || info.size > maxBody || info.nlink !== 1)) {
+          reason = path + ' 不是可独立编辑的 64 KB 以内普通文件'
+          break
+        }
+        owners.set(key, id)
+      }
+      if (!reason) {
+        try {
+          if (!await reproducibleUnit(workspace, paths, exec.signal)) reason = '无法复现独立工作树的 Git 基线'
+        } catch (error) {
+          logger.warn('核对工作单元 Git 基线失败\n%s', error.stack)
+          exec.signal.throwIfAborted()
+          reason = '无法核对 Git 基线'
+        }
+      }
+    }
+    if (reason) {
+      serial.push({ id, reason })
+      for (const [path, owner] of owners) if (owner === id) owners.delete(path)
+    } else {
+      scopes.push({ id, assignment: unit.assignment.trim(), paths })
+    }
+  }
+  return scopes
 }
 
 export function readyUnits(task) {
@@ -58,6 +107,7 @@ export function readyUnits(task) {
 export function approvedUnitScopes(task, parallel = false) {
   const pending = readyUnits(task)
   return pending.flatMap(unit => {
+    if (task.implementation?.serialUnits?.some(item => item.id === unit.id)) return []
     const explicit = task.unitScopes?.find(scope => scope.id === unit.id)
     const approved = task.implementation?.unitPaths?.find(scope => scope.id === unit.id)?.paths
     const paths = approved?.length ? approved : explicit?.paths ?? (parallel ? [] : task.implementation?.paths ?? [])
@@ -206,7 +256,14 @@ export function createUnitExecution(ctx, targetFor, destinations) {
         ctx.logger.warn('无法核对并行单元的 Git 基线\n%s', error instanceof Error ? error.stack : String(error))
         return undefined
       }))) : []
-    if (parallel && (baselines.length < 2 || baselines.some(baseline => !baseline))) return dispatch(workspace, task, context, exec)
+    if (parallel) {
+      for (let i = baselines.length - 1; i >= 0; i--) {
+        if (baselines[i]) continue
+        scopes.splice(i, 1)
+        baselines.splice(i, 1)
+      }
+      if (baselines.length < 2) return dispatch(workspace, task, context, exec)
+    }
     const input = await Promise.all(scopes.map(async (scope, index) => ({
       scope,
       baseline: baselines[index],

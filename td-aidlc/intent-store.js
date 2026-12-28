@@ -7,7 +7,7 @@ import { renderAudit } from './audit.js'
 import { digest, WorkflowError } from './store.js'
 import { routes, stageOf } from './workflow.js'
 
-const marker = '<!-- td-aidlc-state:1'
+const marker = '<!-- td-aidlc-state:2'
 const directoryPattern = /^\d{6}-[\p{L}\p{N}-]+$/u
 const taskIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const fileStat = path => lstatSync(path, { throwIfNoEntry: false })

@@ -178,21 +178,22 @@ try {
     path: 'aidlc/memory/adr/0001-login-timeout.md', decisionId: 'Q1', content: '# 登录超时统一判定\n\n由登录服务记录超时结果。',
   } })
   task = (await run({ action: 'status' })).active
-  const [draft, ...artifacts] = fixtureDocuments(task.stage)
-  await run({ file_path: join(task.draftDirectory, draft.name), content: draft.content }, 'write')
-  task = await run({ ...task.stageCalls.submit, summary: '验收规则已确认。',
-    draftArtifacts: [draft.name], artifacts })
+  for (const doc of fixtureDocuments(task.stage)) {
+    await run({ file_path: join(task.artifactDirectory, doc.name), content: doc.content }, 'write')
+  }
+  task = await run({ ...task.stageCalls.submit, summary: '验收规则已确认。' })
   assert.equal(task.stage.id, '2.5')
   const requirements = task.artifacts['1.3'].find(file => file.path.endsWith('/requirements.md')).path
   assert.match(await readFile(join(workspace, requirements), 'utf8'), /## 功能需求/)
   const planStep = await run({ action: 'next' })
   assert.ok(planStep.approvedRequirements.includes(requirements))
   assert.deepEqual(planStep.projectKnowledge, { glossary: glossary.path, adrs: [adr.path] })
-  const submit = (stage, extra = {}) => run({
-    action: 'submit', stage: stage.stage.id, revision: stage.revision, summary: '阶段已完成。',
-    artifacts: fixtureDocuments(stage.stage),
-    ...extra,
-  })
+  async function submit(stage, extra = {}) {
+    for (const doc of fixtureDocuments(stage.stage)) {
+      await run({ file_path: join(stage.artifactDirectory, doc.name), content: doc.content }, 'write')
+    }
+    return run({ ...stage.stageCalls.submit, summary: '阶段已完成。', ...extra })
+  }
   const commands = []
   const stdout = '构建输出\n'.repeat(800) + '[ERROR] 找不到符号 McpBillingService\n'
   let exitCode = 0
@@ -305,9 +306,13 @@ try {
   await run({ action: 'start', route: 'express', title: '迁移服务', request: '迁移处理器到新服务。' })
   let step = await run({ action: 'next' })
   step = await run({ ...step.skipCall, reason: '已掌握旧服务结构。' })
-  const report = extra => run({ ...step.nextCall, summary: '已核对迁移结果。',
-    artifacts: fixtureDocuments({ id: step.stage, files: step.nextCall.artifacts.map(item => item.name) }), ...extra })
-  const correction = await report({ artifacts: [] })
+  async function report(extra = {}) {
+    for (const doc of fixtureDocuments({ id: step.stage, files: step.templates.map(item => item.name) })) {
+      await run({ file_path: join(step.artifactDirectory, doc.name), content: doc.content }, 'write')
+    }
+    return run({ ...step.nextCall, summary: '已核对迁移结果。', ...extra })
+  }
+  const correction = await run({ ...step.nextCall, summary: '缺少产物。' })
   assert.equal(correction.kind, 'correct')
   assert.equal(correction.error, undefined)
   assert.equal(correction.nextCall.reportId, step.nextCall.reportId)
@@ -333,7 +338,7 @@ try {
   assert.equal((await run(last)).kind, 'done')
   assert.equal((await run(last)).replayed, true)
   assert.equal(answers.length, 0)
-  console.log(`DSH ${useProgram ? 'PTC' : '原生'} 工具管线、草稿提交、问答、经验读取、阶段检查与发布计划落盘通过`)
+  console.log(`DSH ${useProgram ? 'PTC' : '原生'} 工具管线、阶段目录直写、问答、经验读取、阶段检查与发布计划落盘通过`)
 } finally {
   await ctx.fiber.dispose()
   await rm(dir, { recursive: true, force: true })

@@ -92,13 +92,9 @@ function artifactTemplate(name, task) {
   return sections.join('')
 }
 
-function reportCall(call, task) {
+function reportCall(call) {
   const reportId = [call.taskId, call.stage, call.revision, call.action].join(':')
-  const result = { ...call, action: 'report', outcome: call.action, reportId }
-  if (call.artifacts) {
-    result.artifacts = call.artifacts.map(({ name }) => ({ name, content: artifactTemplate(name, task) }))
-  }
-  return result
+  return { ...call, action: 'report', outcome: call.action, reportId }
 }
 
 export function directive(snapshot, args, holds = {}) {
@@ -110,18 +106,18 @@ export function directive(snapshot, args, holds = {}) {
       nextCall: { action: 'start', route: '', title: '', request: '' } }
   }
   const { id: taskId, title, revision, stage, stageCalls, writing, playbook, expectedTraceability,
-    draftDirectory, readyUnits, repair, implementation, nextActions, learnings, qualityChecks,
+    artifactDirectory, readyUnits, repair, implementation, nextActions, learnings, qualityChecks,
     upstreamIssue, testEvidence, units, unitWave, artifacts, priorRequirements, requirementsInterview, projectKnowledge } = task
   const header = { taskId, title, stage: stage.id, revision }
   if (task.pending) return { ...header, kind: 'review', nextCall: { action: 'review', taskId, revision } }
   const { submit, skip, ...tools } = stageCalls
   const approvedRequirements = artifacts['1.3']?.map(file => file.path)
   if (tools.complete_unit && readyUnits.length) tools.complete_unit = { ...tools.complete_unit, unitId: readyUnits[0] }
-  const nextCall = submit && !holds.submit && reportCall(submit, task)
+  const nextCall = submit && !holds.submit && reportCall(submit)
   if (holds.submit && (!skip || holds.skip)) return { ...header, ...holds.submit }
   const step = { ...header, kind: 'run_stage', name: stage.name, rule: stage.rule, playbook,
     request: task.request, automaticRepair: task.automaticRepair,
-    writing, expectedTraceability, draftDirectory, readyUnits, units, unitWave, repair, nextActions,
+    writing, expectedTraceability, artifactDirectory, readyUnits, units, unitWave, repair, nextActions,
     learnings, qualityChecks, upstreamIssue, testEvidence, implementation, tools, projectKnowledge,
     ...(approvedRequirements && { approvedRequirements }),
     ...(priorRequirements?.length && { priorRequirements: priorRequirements.map(file => file.path) }),
@@ -130,12 +126,13 @@ export function directive(snapshot, args, holds = {}) {
       interviewHistoryCall: { action: 'read_details', taskId, section: 'requirementsInterview' },
     }),
     upstream: Object.entries(artifacts).map(([stage, files]) => ({ stage, files: files.map(file => file.path) })),
-    ...(nextCall?.artifacts?.some(file => file.name === 'traceability.json') && stage.id !== '1.3' && {
+    templates: writing.filter(file => file.required).map(({ name }) => ({ name, content: artifactTemplate(name, task) })),
+    ...(writing.some(file => file.name === 'traceability.json') && stage.id !== '1.3' && {
       coverageRules: { OK: '填写本次产物名或支持的编号', 'N/A': '填写不适用原因',
         Deferred: routes[task.route].slice(routes[task.route].findIndex(item => item.id === stage.id) + 1).map(item => item.id) },
     }),
     ...(Object.keys(holds).length && { holds }),
-    ...(skip && !holds.skip && { skipCall: reportCall({ ...skip, taskId }, task) }),
+    ...(skip && !holds.skip && { skipCall: reportCall({ ...skip, taskId }) }),
     ...(nextCall && { nextCall }) }
   const body = JSON.stringify(step)
   if (!args.offset && Buffer.byteLength(body) <= 22000) return JSON.parse(body)
