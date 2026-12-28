@@ -9,7 +9,7 @@ const infrastructure = new Set(['.git', 'node_modules'])
 const sourceRegistry = '.aidlc-source-paths.json'
 const cacheNames = new Set(['.cache', '.codegraph', '.git', '.gradle', '.idea', '.mypy_cache', '.next', '.nuxt',
   '.pytest_cache', '.ruff_cache', '.tox', '.venv', '.vs', 'DerivedData', '__pycache__', 'node_modules', 'venv'])
-const outputNames = new Set(['build', 'coverage', 'dist', 'logs', 'target', 'tmp'])
+const outputNames = new Set(['.build-cache', 'build', 'coverage', 'dist', 'logs', 'target', 'tmp'])
 const byproductNames = new Set(['.DS_Store', '.coverage', 'Thumbs.db', 'desktop.ini'])
 const manifestOutputs = {
   'composer.json': ['vendor'], 'go.mod': ['vendor'], Podfile: ['Pods'], 'mix.exs': ['deps', '_build'],
@@ -35,13 +35,10 @@ function text(value, label, max = 4000) {
   return value.trim()
 }
 
-export function implementationPlan(input, task, scopes) {
+export function implementationPlan(input, task, scopes, issues) {
   const scope = input?.scope === undefined ? undefined : text(input.scope, '实施范围')
   const paths = pathsOf(input?.paths ?? [...new Set(scopes.flatMap(unit => unit.paths))])
   const newPaths = input.newPaths === undefined ? undefined : pathsOf(input.newPaths)
-  if (newPaths?.some(path => !paths.includes(path))) {
-    throw new WorkflowError('implementation.newPaths 中的新增文件必须包含在 implementation.paths 中。')
-  }
   const testRepairPaths = pathsOf(input?.testRepairPaths ?? [])
   const generatedPaths = pathsOf(input?.generatedPaths ?? [])
   const sourceRoots = input.sourceRoots === undefined ? undefined : pathsOf(input.sourceRoots)
@@ -49,10 +46,14 @@ export function implementationPlan(input, task, scopes) {
     throw new WorkflowError('参与验证的仓库根必须位于研发状态和依赖缓存目录之外。')
   }
   const excluded = path => generatedPaths.some(entry => path === entry || path.startsWith(entry + '/'))
-  if (testRepairPaths.some(path => !paths.includes(path)) || paths.some(excluded)
-    || scopes.flatMap(scope => scope.paths).some(path => !paths.includes(path))) {
-    throw new WorkflowError('验证修复文件和并行单元文件必须包含在编码范围内，生成物目录不能覆盖批准的编码文件。')
+  const rangeIssues = []
+  for (const [field, entries] of [['implementation.newPaths', newPaths ?? []], ['implementation.testRepairPaths', testRepairPaths],
+    ['unit-execution-plan.json', scopes.flatMap(unit => unit.paths)]]) {
+    const missing = entries.filter(path => !paths.includes(path))
+    if (missing.length) rangeIssues.push(`${field} 的下列文件必须包含在 implementation.paths 中：${missing.join('、')}。`)
   }
+  const overlaps = paths.filter(excluded)
+  if (overlaps.length) rangeIssues.push(`implementation.generatedPaths 覆盖了编码文件：${overlaps.join('、')}。请缩小生成物范围。`)
   const ids = new Set()
   const units = task.units ?? []
   const pendingUnits = units.filter(unit => !unit.completion)
@@ -80,19 +81,22 @@ export function implementationPlan(input, task, scopes) {
     const target = text(check.target, '验证目标', 600)
     const cwd = check.cwd ?? '.'
     const unitId = check.unitId
-    const command = check.command === undefined ? undefined : text(check.command, '验证命令')
+    const command = check.command === undefined || check.command === '' ? undefined : text(check.command, `验证目标 ${id} 的命令`)
     const timeoutMs = check.timeoutMs ?? 120_000
     if (!/^[\w-]+$/.test(id) || ids.has(id) || (cwd !== '.' && !isProjectPath(cwd)) || excluded(cwd)
-      || (unitId !== undefined && (!command || !units.some(unit => unit.id === unitId)))
+      || (unitId !== undefined && !units.some(unit => unit.id === unitId))
       || !Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 300_000) {
       throw new WorkflowError(`验证目标 ${id} 的编号、工作目录、单元或超时无效。`)
     }
+    if (unitId !== undefined && !command) rangeIssues.push(`验证目标 ${id} 属于单元 ${unitId}，请填写 implementation.checks 中该目标的 command。`)
     ids.add(id)
     return { id, target, cwd, ...(command ? { command, timeoutMs } : {}), ...(unitId ? { unitId } : {}) }
   })
-  if (units.some(unit => !unit.completion && !checks.some(check => check.unitId === unit.id && check.command))) {
-    throw new WorkflowError('每个待完成的工作单元至少需要一项可执行的验证命令。')
-  }
+  const unchecked = pendingUnits.filter(unit => !checks.some(check => check.unitId === unit.id && check.command))
+  if (unchecked.length) rangeIssues.push(`每个待完成的工作单元至少需要一项可执行的验证命令，缺少命令的单元：${unchecked.map(unit => unit.id).join('、')}。`)
+  const rangeErrors = rangeIssues.map(issue => new WorkflowError(issue))
+  if (issues) issues.push(...rangeErrors)
+  else if (rangeErrors.length) throw new WorkflowError(rangeIssues.join('\n'), { cause: new AggregateError(rangeErrors) })
   let writeCommands
   if (input.writeCommands !== undefined) {
     if (!Array.isArray(input.writeCommands) || input.writeCommands.length > 20) throw new WorkflowError('写入命令最多允许 20 项。')
@@ -139,9 +143,9 @@ async function registryAt(folder, signal) {
   } catch (error) {
     throw new WorkflowError(`无法读取源码范围配置 ${path}。`, { cause: error })
   }
-  if (config?.version !== 1 || Object.keys(config).some(key => !['version', 'paths', 'exclude'].includes(key))) {
-    throw new WorkflowError(`源码范围配置 ${path} 必须使用版本 1。`)
-  }
+  if (config?.version !== 1) throw new WorkflowError(`源码范围配置 ${path} 必须使用版本 1，例如 {"version":1,"exclude":[".build-cache"]}。`)
+  const unknown = Object.keys(config).filter(key => !['version', 'paths', 'exclude'].includes(key))
+  if (unknown.length) throw new WorkflowError(`源码范围配置 ${path} 含未知字段：${unknown.join('、')}。用 exclude 排除缓存，用 paths 纳入源码。`)
   const paths = pathsOf(config.paths ?? [])
   const exclude = pathsOf(config.exclude ?? [])
   if ([...paths, ...exclude].some(entry => isFrameworkPath(entry) || entry === sourceRegistry
@@ -166,7 +170,7 @@ export async function sourceSnapshot(workspace, generatedPaths, signal, { roots 
 
   function count(path, size = 0) {
     if (++visited > maxSourceEntries || (bytes += size) > maxSourceBytes) {
-      throw new WorkflowError(`源码范围超过扫描上限，涉及 ${path}。可在 ${sourceRegistry} 登记生成物目录。`)
+      throw new WorkflowError(`源码范围超过扫描上限，涉及 ${path}。确认生成物目录后，将其工作区相对路径加入 ${sourceRegistry} 的 exclude 数组，例如 {"version":1,"exclude":[".build-cache"]}。`)
     }
   }
 
@@ -246,6 +250,7 @@ export async function sourceSnapshot(workspace, generatedPaths, signal, { roots 
       }
       const directory = entry.isDirectory() || entry.isSymbolicLink()
       const generated = directory && (outputNames.has(name) || dependencies.has(name)
+        || (names.has('go.mod') && /^\.(?:gomodcache|gocache\d*)$/u.test(name))
         || (dotnet && ['bin', 'obj', 'out'].includes(name)))
       const ignored = excludedAncestor || excluded || generated || byproductNames.has(name) || /^\.coverage\..+|\.sw[pon]$|~$/u.test(name)
         || (roof && directory)

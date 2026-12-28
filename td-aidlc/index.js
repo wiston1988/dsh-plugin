@@ -1,4 +1,4 @@
-import { directive, registerWorkflowSkills, reportKey, skill, workflowInstruction } from './orchestration.js'
+import { directive, registerWorkflowSkills, reportCoordinates, reportKey, skill, workflowInstruction } from './orchestration.js'
 import { randomUUID } from 'node:crypto'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
@@ -9,7 +9,7 @@ import { digest, WorkflowError } from './store.js'
 import { createIntentStore } from './intent-store.js'
 import { createCodeKb, identifyCodebase, scanScope } from './codekb.js'
 import { releaseFields, renderReleasePlan } from './release-plan.js'
-import { allowsWriteCommandPath, canDispatchUnits, isVerificationStage, routeLabels, routes, stageDraftDirectory,
+import { allowsWriteCommandPath, canDispatchUnits, isVerificationStage, routeLabels, routes, stageDraftDirectory, verificationRecovery,
   stageOf, taskView } from './workflow.js'
 import { submissionFiles, writingFor } from './artifact-rules.js'
 import { headings, requiredCoverage, submissionDocumentIssues, workUnits } from './artifact-checks.js'
@@ -23,6 +23,7 @@ import { createForegroundRunner, readonlyBashTool } from './foreground.js'
 import { approvalDigest, implementationPlan, isProjectPath, outcomeOf, resultsFor, sourceSnapshot, verificationSource } from './verification.js'
 import { renderRepairLog, reopenForRepair, repairCandidate } from './test-repair.js'
 import { runIsolatedWrite } from './write-command.js'
+import { readonlyBashArgs } from './shell-policy.js'
 
 export const name = 'td-aidlc'
 export const inject = ['profileContext', 'workingDirectory', 'fs', 'tools', 'userQuestions', 'systemPrompt', 'skills']
@@ -34,7 +35,7 @@ const testLabels = { passed: '通过', failed: '失败', unverified: '未验证'
 const ordinaryTools = new Set(['read', 'read_image', 'glob', 'grep', 'run_code', 'ask_user_question', 'update_plan', 'todo_write', 'readonly_bash',
   'structured_output', 'job_kill', 'job_list', 'job_output', toolName])
 const actions = ['next', 'report', 'status', 'start', 'pause', 'resume', 'rewind', 'submit', 'review', 'skip', 'complete_unit',
-  'dispatch_units', 'integrate_units', 'discard_unit_wave', 'note_memory', 'propose_learning', 'remember', 'check_codekb', 'run_verification',
+  'dispatch_unit', 'dispatch_units', 'integrate_units', 'discard_unit_wave', 'note_memory', 'propose_learning', 'remember', 'check_codekb', 'analyze_reverse', 'run_verification',
   'read_verification_output', 'read_details', 'amend_plan', 'run_write_command', 'recover_verification', 'set_repair_mode',
   'research_requirements', 'clarify_requirements', 'record_requirement_doc']
 const description = '公司研发流程使用 td-aidlc 技能。实施、修复、继续研发任务时先加载该技能，首次调用 td_aidlc({"action":"next"})，按引擎返回的指令工作。普通问答和只读分析直接回答。'
@@ -47,6 +48,7 @@ const writeCommandsSchema = { type: 'array', items: spec({
 }, ['id', 'command', 'paths']) }
 const parameters = spec({
   action: { type: 'string', enum: actions },
+  reportId: { ...string, description: '从 nextCall 原样复制。提供后由插件确定任务、阶段、修订和提交类型。' },
   outcome: { type: 'string', enum: ['submit', 'skip'], description: 'report 使用指令给出的结果类型。' },
   route: { type: 'string', enum: Object.keys(routes), description: 'start 时指定路线。bugfix 用于修复已知缺陷，express 用于需求明确的小范围改动，feature 用于需要完整设计和交付流程的开发。' },
   title: string,
@@ -56,6 +58,7 @@ const parameters = spec({
   revision: { type: 'integer', description: 'submit、skip、run_verification、阶段观察、经验提议和工作单元使用当前任务的修订号。独立 remember 不传修订号。' },
   reason: string,
   fact: { ...string, description: 'research_requirements 要从工作区查证的具体事实。' },
+  collaborators: { type: 'boolean', description: '逆向时是否在开发扫描后启动架构综合子代理。' },
   decisions: { type: 'array', description: 'clarify_requirements 当前一轮的全部可答决策。',
     items: spec({ id: string, question: string, recommendation: string,
       reason: string, dependsOn: { type: 'array', items: string } }, ['id', 'question', 'recommendation', 'reason', 'dependsOn']) },
@@ -214,7 +217,7 @@ async function submissionInput(task, stage, args, readDraft) {
     if (!allowed.has(name)) {
       const message = stage.id === '2.5' && name === 'unit-execution-plan.json'
         ? '并行工作单元计划适用于 feature 路线。'
-        : `本阶段没有定义产物 ${name}。请按 status 的 stageCalls.submit 和 writing 提交。`
+        : `本阶段没有定义产物 ${name}。请按 next 的 nextCall 和 writing 提交。`
       issues.push(new WorkflowError(message))
       continue
     }
@@ -315,14 +318,14 @@ function destinations({ name, arguments: args }) {
 }
 
 function shellDenial(task, args) {
-  const command = args?.command?.trim()
-  if (task.pending) return '当前有待确认的阶段产物，请先处理审批。验证通过 run_verification 记录。'
-  if (command && /^(?:rg|grep|find|ls|cat|head|tail|pwd|which|git\s+(?:status|log|diff|show|ls-files))(?:\s|$)/u.test(command)) {
-    const probe = command.length <= 4000
-      ? `\nreadonly_bash ${JSON.stringify({ command, workdir: args.workdir })}` : ''
-    return readOnlyGuidance + probe
+  const command = typeof args?.command === 'string' ? args.command.trim() : ''
+  const draftDirectory = stageDraftDirectory(task, stageOf(task))
+  if (draftDirectory && /^mkdir\s/u.test(command ?? '') && command.includes(draftDirectory)) {
+    return `阶段草稿用 write 写入 ${draftDirectory} 下的模板文件，宿主会创建父目录。完成后用 report 的 draftArtifacts 提交。`
   }
-  return readOnlyGuidance + '工作区实施需先确认编码计划，正式验证通过 run_verification 记录。'
+  const next = '\n下一步：td_aidlc({"action":"next"})。按返回的阶段指令处理，获得授权后再判断该命令是否适用。'
+  if (task.pending) return '当前有待确认的阶段产物，先处理审批。' + next
+  return '当前阶段未授权执行该 Bash 操作。复杂只读探查可使用 readonly_bash，项目写入需先确认编码计划，正式验证使用 run_verification。' + next
 }
 
 function approvedPath(workspace, path) {
@@ -335,7 +338,7 @@ function approvedPath(workspace, path) {
   return target
 }
 
-function verifyImplementationPaths(workspace, task, implementation) {
+function verifyImplementationPaths(workspace, task, implementation, previouslyApproved = []) {
   const { paths, newPaths, checks } = implementation
   const roots = [...new Set([task.scanRepoPath ?? task.codebaseScan?.reposPath, ...checks.map(check => check.cwd)].filter(isProjectPath))]
   const problems = []
@@ -355,7 +358,7 @@ function verifyImplementationPaths(workspace, task, implementation) {
       problems.push(`${path} 指向的目标不是文件。`)
       continue
     }
-    if (newPaths?.includes(path)) continue
+    if (newPaths?.includes(path) || previouslyApproved.includes(path)) continue
     const candidates = roots.filter(root => !path.startsWith(`${root}/`)).map(root => `${root}/${path}`)
       .filter(candidate => {
         if (!isProjectPath(candidate)) return false
@@ -393,8 +396,10 @@ export function apply(ctx) {
   const store = createIntentStore(ctx.profileContext.dir, ctx.logger)
   const codekb = createCodeKb(ctx, artifactTarget)
   const reviewer = createReviewer(ctx)
+  const readonlyTool = readonlyBashTool(ctx)
+  const readonlyCalls = new WeakSet()
   const requirementsResearch = createRequirementsResearch(ctx)
-  const unitExecution = createUnitExecution(ctx, artifactTarget)
+  const unitExecution = createUnitExecution(ctx, artifactTarget, destinations)
   const foreground = createForegroundRunner(ctx)
   let parseYaml
   if (ctx.profileContext.installAnchor) {
@@ -405,6 +410,44 @@ export function apply(ctx) {
     }
   }
   const busy = new Set()
+  // 拒绝按操作和目标计数。修订号、参数和中间查询均不改变目标。
+  const refusals = new Map()
+  function targetKey(task, outcome) {
+    return [task.id, task.stage?.id ?? stageOf(task)?.id, outcome].join(':')
+  }
+  function held(task, outcome) {
+    const key = targetKey(task, outcome)
+    if (refusals.get(key) !== 2) return
+    const label = outcome === 'skip' ? '跳过' : '提交'
+    return { kind: 'waiting', reason: 'refusal_limit', outcome, refusals: 2,
+      notice: `本阶段的${label}已被拒绝两次，请停止重试。用户可发送“放弃本次${label}”结束此尝试，已保存的产物和审批状态保持不变。` }
+  }
+  function stageDirective(snapshot, args) {
+    const task = snapshot.active
+    const holds = {}
+    if (task) {
+      for (const outcome of ['submit', 'skip']) {
+        const hold = held(task, outcome)
+        if (hold) holds[outcome] = hold
+      }
+    }
+    return directive(snapshot, args, holds)
+  }
+  function correction(report, result, session) {
+    const { task, outcome } = report
+    const key = targetKey(task, outcome)
+    const count = Math.min(2, (refusals.get(key) ?? 0) + 1)
+    refusals.set(key, count)
+    const { issues, checks, details, errorCode } = compactReceipt(result, session)
+    const revision = result.revision ?? task.revision
+    const stage = stageOf(task).id
+    const reportId = [task.id, stage, revision, outcome].join(':')
+    const retry = !result.needsClarification && revision === report.revision && taskView(task).stageCalls?.[outcome]
+    return { taskId: task.id, stage, revision, committed: result.committed === true, issues,
+      ...(checks && { checks }), ...(details && { details }), ...(errorCode && { errorCode }),
+      ...(held(task, outcome) ?? { kind: 'correct', refusals: count,
+        nextCall: retry ? { action: 'report', reportId } : { action: 'next' } }) }
+  }
   const lifetime = new AbortController()
   const receipts = new Map()
   const receiptLimit = 24_000
@@ -418,7 +461,7 @@ export function apply(ctx) {
     function brief(task) {
       const result = {}
       for (const key of ['id', 'title', 'route', 'status', 'revision', 'intentDirectory', 'draftDirectory', 'decision',
-        'committed', 'errorCode', 'memoryPath', 'automaticRepair', 'readyUnits', 'nextActions', 'readTools', 'approvedWriteCommandIds']) {
+        'committed', 'errorCode', 'memoryPath', 'automaticRepair', 'readyUnits', 'nextActions', 'readTools', 'approvedWriteCommandIds', 'mode']) {
         if (task[key] !== undefined) result[key] = task[key]
       }
       for (const key of ['notice', 'error', 'upstreamIssue']) {
@@ -710,35 +753,42 @@ export function apply(ctx) {
         throw new WorkflowError(`问题编号 ${id} 已重复或已回答，请复用原答。需要重新确认时请使用新的编号。`)
       }
       ids.add(id)
-      if (!Array.isArray(item.dependsOn) || item.dependsOn.some(dependency => !settled.has(dependency))) {
-        throw new WorkflowError(`问题 ${id} 的前置决定尚未回答，请放到后续轮次。`)
-      }
+      if (!Array.isArray(item.dependsOn)) throw new WorkflowError(`问题 ${id} 的 dependsOn 必须是编号数组。`)
       const question = required(item.question, '问题', 3000)
       const recommendation = required(item.recommendation, '建议答案', 2000)
       const reason = required(item.reason, '建议理由', 2000)
       return { id, question, recommendation, reason, dependsOn: item.dependsOn }
     })
+    const ready = decisions.filter(decision => decision.dependsOn.every(id => settled.has(id)))
+    const deferred = decisions.filter(decision => !ready.includes(decision))
+    if (!ready.length) return { kind: 'waiting', id: task.id, revision: task.revision, deferred,
+      notice: '前置决定尚未回答，请先提交可回答的前置问题。' }
     const agree = '是，接受建议'
     const response = await ctx.userQuestions.ask({
       agent: exec.agent, signal: exec.signal,
-      questions: decisions.map(({ id, question, recommendation, reason }) => ({
+      questions: ready.map(({ id, question, recommendation, reason }) => ({
         id, header: '需求澄清', question,
         detail: `建议：${recommendation}\n\n理由：${reason}`,
         options: [{ label: agree, description: recommendation }, { label: '补充或更正', description: '在自定义答复中填写你的决定。' }],
       })),
     })
     exec.signal.throwIfAborted()
-    const answers = decisions.map(decision => {
+    const answers = ready.map(decision => {
       const answer = response.answers.find(item => item.id === decision.id)
       return { ...decision, selected: answer?.selected ?? [], custom: answer?.custom ?? '',
         settled: Boolean(answer?.custom?.trim() || answer?.selected?.includes(agree)) }
     })
-    event(task, '需求澄清问答', task.owner, { stage: '1.3', answers })
+    event(task, '需求澄清问答', task.owner, { stage: '1.3', answers, ...(deferred.length && { deferred }) })
     store.commit(state, task)
-    return { id: task.id, revision: task.revision, answers }
+    return { id: task.id, revision: task.revision, answers, ...(deferred.length ? { deferred,
+      notice: '本轮只询问前置决定已确认的问题。请核对答案，更新后续问题再提交。' } : {}) }
   }
 
   async function recordRequirementDoc(workspace, state, task, input, exec) {
+    if (!input) return { kind: 'correct', id: task.id, revision: task.revision,
+      issues: ['项目文档必须放在 requirementDoc 内，填写 path、decisionId 和 content。'],
+      nextCall: { action: 'record_requirement_doc', taskId: task.id, revision: task.revision,
+        requirementDoc: { path: projectGlossary, decisionId: '', content: '' } } }
     const path = required(input?.path, '项目文档路径', 310)
     const glossary = path === projectGlossary
     const adr = isProjectAdr(path)
@@ -994,7 +1044,7 @@ export function apply(ctx) {
     const units = (task.units ?? []).map(unit => ({ ...unit, completion: existing.some(item => item.id === unit.id) ? unit.completion : undefined }))
     const next = implementationPlan(proposed, { units }, [])
     next.unitPaths.push(...existing)
-    verifyImplementationPaths(workspace, task, next)
+    verifyImplementationPaths(workspace, task, next, previous.paths)
     if (JSON.stringify(previous) === JSON.stringify(next)) throw new WorkflowError('局部修订未改变编码计划。')
     const before = await sourceFor(workspace, previous, exec.signal)
     const after = await sourceFor(workspace, next, exec.signal)
@@ -1086,13 +1136,20 @@ export function apply(ctx) {
       throw new WorkflowError('请在代码生成或构建与测试阶段使用当前修订处理验证失败。')
     }
     await verifyPlan(workspace, task, exec.signal)
-    const check = task.implementation.checks.find(entry => entry.id === args.checkId)
-    const run = check && task.verification?.[check.id]
-    if (!check?.command || !run?.callId || run.callId !== args.callId || run.outcome === 'passed') {
-      throw new WorkflowError('请提供最近一次未通过的验证目标和调用编号。')
-    }
-    const candidate = repairCandidate(task, args.test?.failure, [run])
-    if (!candidate) throw new WorkflowError('请先读取失败输出，再填写失败分类与诊断。')
+    const failures = Object.values(task.verification ?? {}).filter(run => run.callId && run.outcome !== 'passed')
+    const matching = failures.filter(run => (args.checkId === undefined || run.id === args.checkId)
+      && (args.callId === undefined || run.callId === args.callId))
+    const [run] = matching
+    const check = matching.length === 1 && task.implementation.checks.find(entry => entry.id === run.id)
+    if (!check?.command) return { kind: 'correct', id: task.id, revision: task.revision,
+      issues: ['请选择仍未通过的验证目标，从 nextActions 复制读输出和恢复调用。'],
+      nextActions: failures.map(failure => verificationRecovery(task, failure)) }
+    const recovery = verificationRecovery(task, run)
+    const failure = args.test?.failure
+    if (!failure?.category || !failure.diagnosis?.trim()) return { kind: 'correct', id: task.id, revision: task.revision,
+      issues: ['请读取实际失败输出，再填写 test.failure.category、test.failure.diagnosis 和处理措施 reason。'],
+      nextCall: recovery.read, nextActions: [recovery] }
+    const candidate = repairCandidate(task, { ...failure, callId: failure.callId ?? run.callId }, [run])
     if (['environment', 'configuration'].includes(candidate.category) || candidate.category === 'test' && !candidate.fix) {
       const id = digest(JSON.stringify([check.id, check.command, check.cwd]))
       const lastPassed = task.history.findLastIndex(entry => entry.type === '执行验证'
@@ -1123,7 +1180,7 @@ export function apply(ctx) {
     const state = store.load(workspace)
     const task = Object.values(state.tasks).find(item => item.status === 'active')
     const current = task?.owner === session ? task : null
-    if (args.action === 'next') return directive(await status(workspace, state, session, exec), args)
+    if (args.action === 'next') return stageDirective(await status(workspace, state, session, exec), args)
     if (args.action === 'status') return status(workspace, state, session, exec)
     if (args.action === 'read_details') return readDetails(workspace, state, session, args, exec)
     if (args.action === 'start') {
@@ -1191,22 +1248,31 @@ export function apply(ctx) {
       return { ...taskView(selected), ...(notice ? { notice } : {}) }
     }
     if (args.action === 'report') {
+      args = reportCoordinates(args)
       const target = state.tasks[args.taskId]
-      if (!target || target.owner !== session || !['submit', 'skip'].includes(args.outcome)) {
-        throw new WorkflowError('请使用 next 返回的任务编号与 report 模板。')
-      }
+      if (!target || target.owner !== session) throw new WorkflowError('报告的 taskId 不属于当前对话，请使用 nextCall 的 reportId。')
+      if (!['submit', 'skip'].includes(args.outcome)) throw new WorkflowError('报告缺少有效的 outcome，请使用 nextCall 的 reportId。')
       const key = reportKey(args)
       if (target.reports?.[args.revision] === key) {
         return { ...taskView(target), replayed: true }
       }
       if (target !== current) throw new WorkflowError('任务已结束或暂停，请重新查询 next。')
+      if (current.pending) return taskView(current)
+      if (args.stage === stageOf(current).id) {
+        const hold = held(current, args.outcome)
+        if (hold) return { ...hold, taskId: current.id, revision: current.revision }
+        exec.report = { key, revision: args.revision, task: current, outcome: args.outcome }
+      }
       assertSubmissionState(current, args)
       current.reports ??= {}
       // 仅在阶段结果落盘时记录，校验失败允许按原修订重提。
-      exec.report = { key, revision: args.revision }
       args = { ...args, action: args.outcome }
     }
     if (!current) throw new WorkflowError('当前对话没有进行中的研发任务。')
+    if (!exec.report && ['submit', 'skip'].includes(args.action)) {
+      const hold = held(current, args.action)
+      if (hold) return { ...hold, taskId: current.id, revision: current.revision }
+    }
     if (['research_requirements', 'clarify_requirements', 'record_requirement_doc'].includes(args.action)) {
       if (stageOf(current).id !== '1.3' || current.pending || args.taskId !== current.id || args.revision !== current.revision) {
         throw new WorkflowError('请使用 next 返回的当前 1.3 访谈工具参数。')
@@ -1412,6 +1478,19 @@ export function apply(ctx) {
       return { ...taskView(current), verification: withVerificationOutput(results, exec) }
     }
     let cachedScan
+    if (args.action === 'analyze_reverse') {
+      if (stage.id !== '1.1' || args.revision !== current.revision || current.pending) {
+        throw new WorkflowError('请使用当前 1.1 阶段返回的 analyze_reverse 调用。')
+      }
+      const scope = scanScope(args.scan)
+      const root = await artifactTarget(ctx, workspace, scope.reposPath === '.' ? '' : scope.reposPath, exec.signal)
+      if ((await ctx.fs.stat(root, exec.signal))?.type !== 'directory') throw new WorkflowError('逆向范围的仓库目录不存在。')
+      const brief = JSON.stringify({ scope, request: current.request, artifacts: stage.files })
+      const scan = await requirementsResearch.run(`以开发代理身份扫描现有代码，按列出的逆向产物整理可定位的证据。\n${brief}`, exec, '逆向开发扫描')
+      if (!scan.evidence || !args.collaborators) return scan
+      const synthesis = await requirementsResearch.run(`以架构代理身份验证扫描结论，说明系统边界、契约、依赖和风险，按列出的产物组织综合结果。\n${brief}\n开发扫描材料\n${scan.evidence}`, exec, '逆向架构综合')
+      return { scan: scan.evidence, ...synthesis }
+    }
     if (args.action === 'check_codekb') {
       if (stage.id !== '1.1' || args.revision !== current.revision) {
         throw new WorkflowError('请在逆向理解阶段使用当前修订核对仓库知识库。')
@@ -1425,7 +1504,7 @@ export function apply(ctx) {
         event(current, '检查仓库知识库', session, { stage: stage.id,
           reason: scan ? '没有覆盖本次范围的已核验分析。' : '当前仓库无法建立可复用的代码基线。' })
         store.commit(state, current)
-        return { notice: '请扫描本次任务涉及的代码并提交九份逆向分析文档。', ...taskView(current) }
+        return { notice: '仓库知识库未覆盖本次范围。调用 analyze_reverse 查证后提交九份逆向分析文档。', ...taskView(current) }
       }
       args = { ...args, action: 'submit', stage: stage.id, artifacts: cachedScan.docs,
         summary: '自动复用覆盖本次范围且与当前代码基线一致的仓库知识库。' }
@@ -1441,26 +1520,29 @@ export function apply(ctx) {
       }
       return { notice, ...taskView(current) }
     }
-    if (['dispatch_units', 'integrate_units', 'discard_unit_wave'].includes(args.action)) {
+    if (['dispatch_unit', 'dispatch_units', 'integrate_units', 'discard_unit_wave'].includes(args.action)) {
       if (stage.id !== '2.6' || current.revision !== args.revision) {
         throw new WorkflowError('请在代码生成阶段使用当前任务修订号管理并行单元。')
       }
       await verifyPlan(workspace, current, exec.signal)
-      if (args.action === 'dispatch_units') {
+      if (['dispatch_unit', 'dispatch_units'].includes(args.action)) {
         if (current.unitWave) throw new WorkflowError('请先合入或撤销上一批单元实现。')
+        if (!ctx.get('subagents')?.getProvider('spawn')) return { ...taskView(current), kind: 'waiting',
+          notice: '当前没有可用的开发子代理，可由主对话逐个实施并验证工作单元。' }
         const upstream = await upstreamDocuments(workspace, current, exec.signal)
         const approved = ['requirements.md', 'contract-summary.md', 'functional-spec.md', 'code-generation-plan.md']
           .map(name => ({ name, content: (upstream.get(name) ?? '').slice(0, 12_000) })).filter(doc => doc.content)
         const learnings = (await readLearnings(ctx, artifactTarget, workspace, exec.signal)).slice(0, 12)
-        const proposals = await unitExecution.dispatch(workspace, current, { approved, learnings }, exec)
+        const { mode, proposals } = await unitExecution.dispatch(workspace, current, { approved, learnings }, exec, args.action === 'dispatch_units')
         const file = await writeArtifacts(ctx, workspace, current, [{ name: 'unit-proposals.json', content: JSON.stringify(proposals, null, 2) + '\n' }], exec)
         const ready = proposals.filter(item => item.changes.length > 0)
         if (ready.length) current.unitWave = { file: file[0], units: ready.map(item => item.id) }
-        event(current, '并行单元返回', session, { stage: stage.id, units: proposals.map(({ id, summary, changes }) =>
+        event(current, '编码子代理返回', session, { stage: stage.id, mode, units: proposals.map(({ id, summary, changes }) =>
           ({ id, summary, ready: changes.length > 0 })), files: file })
         store.commit(state, current)
-        return { notice: ready.length ? '并行实现已生成，请核对提案并用 integrate_units 合入。' : '这批单元未返回可合入的改动，请查看执行记录后重试或逐个实施。',
-          ...taskView(current) }
+        const fallback = args.action === 'dispatch_units' && mode === 'serial' ? '本批没有至少两个可独立复现的工作树单元，已按串行方式调度。' : ''
+        return { notice: fallback + (ready.length ? '编码子代理已交付改动，请核对提案并用 integrate_units 合入。'
+          : '本次未返回可合入的改动，请查看执行记录后重试或在主对话继续实施。'), mode, ...taskView(current) }
       }
       if (!current.unitWave) throw new WorkflowError('没有待合入的并行单元。')
       const wave = current.unitWave
@@ -1475,13 +1557,13 @@ export function apply(ctx) {
         if (outcomeOf(results) !== 'passed') {
           store.commit(state, current)
           return { ...taskView(current), verification: withVerificationOutput(results, exec),
-            error: '已应用并行改动，工作单元待验证。修复后可重试或撤下批次后逐个完成。' }
+            kind: 'waiting', notice: '已应用改动，工作单元待验证。查看验证证据，处理失败后再合入确认。' }
         }
         for (const candidate of candidates) {
           const unit = current.units.find(item => item.id === candidate.id)
           unit.completion = candidate.summary
           unit.verification = results.filter(result => checks.find(check => check.id === result.id)?.unitId === unit.id)
-          event(current, '并行工作单元已合入', session, { stage: stage.id, unit: unit.id,
+          event(current, '工作单元已合入', session, { stage: stage.id, unit: unit.id,
             files: candidate.changes.map(({ path, after }) => ({ path, sha256: after })) })
         }
       } else {
@@ -1544,12 +1626,14 @@ export function apply(ctx) {
     })
     const { issues } = submission
     let { docs } = submission
+    let needsClarification = false
     if (stage.id === '1.3') {
       const history = interviewHistory(current)
       const settled = settledDecisions(current)
-      const unanswered = new Set(history.flatMap(entry => (entry.answers ?? [])
+      const unanswered = new Set(history.flatMap(entry => [...(entry.answers ?? []), ...(entry.deferred ?? [])]
         .filter(answer => !settled.has(answer.id)).map(answer => answer.id)))
-      if (unanswered.size) issues.push(new WorkflowError(`还有未收到有效答复的问题：${[...unanswered].join('、')}。请完成本轮澄清再提交。`))
+      needsClarification = unanswered.size > 0
+      if (needsClarification) issues.push(new WorkflowError(`还有未收到有效答复的问题：${[...unanswered].join('、')}。请完成本轮澄清再提交。`))
       const questions = docs.find(doc => doc.name === 'requirements-analysis-questions.md')
       if (questions && history.length) {
         const lines = JSON.stringify(history, null, 2).split('\n').map(line => '    ' + line)
@@ -1576,6 +1660,23 @@ export function apply(ctx) {
           issues.push(new WorkflowError(`${doc.name}：JSON 格式错误，请先修正文档。`, { cause: error }))
         }
       }
+    }
+    let scopes
+    let implementation
+    if (stage.id === '2.5' && args.implementation) {
+      try {
+        const unitPlan = docs.find(doc => doc.name === 'unit-execution-plan.json')
+        scopes = unitScopes(unitPlan, current.units ?? [])
+        implementation = implementationPlan(args.implementation, current, scopes, issues)
+        verifyImplementationPaths(workspace, current, implementation)
+      } catch (error) {
+        if (!(error instanceof WorkflowError)) throw error
+        ctx.logger.warn('编码计划预检发现问题\n%s', error.stack)
+        issues.push(...(error.cause instanceof AggregateError ? error.cause.errors : [error]))
+      }
+    }
+    if (exec.report && issues.length) {
+      return { issues: issues.map(issue => issue.message), needsClarification, revision: current.revision, id: current.id }
     }
     assertSubmissionIssues(issues)
     const summary = args.summary.trim()
@@ -1617,13 +1718,7 @@ export function apply(ctx) {
         `- ${run.id} · ${run.target} · ${run.cwd} · ${run.command ?? '人工补验'} · ${testLabels[run.outcome]}${run.callId ? ` · ${run.callId}` : ''}`).join('\n') + '\n'
       results.content += renderRepairLog(current.repairs, repair)
     }
-    let scopes
-    let implementation
     if (stage.id === '2.5') {
-      const unitPlan = docs.find(doc => doc.name === 'unit-execution-plan.json')
-      scopes = unitScopes(unitPlan, current.units ?? [])
-      implementation = implementationPlan(args.implementation, current, scopes)
-      verifyImplementationPaths(workspace, current, implementation)
       const repair = current.repairInProgress && current.repairs?.at(-1)
       if (repair && (implementation.paths.some(path => !repair.scope?.includes(path))
         || repair.checks?.some(previous => !implementation.checks.some(check => JSON.stringify(check) === JSON.stringify(previous)))
@@ -1771,6 +1866,8 @@ export function apply(ctx) {
     let acquired = false
     let previousRevision
     let previousTaskId
+    let previousTask
+    let exec
     let session
     try {
       if (!actions.includes(args?.action)) throw new WorkflowError('未识别的研发流程操作。')
@@ -1779,7 +1876,7 @@ export function apply(ctx) {
       }
       session = String(execution.agent.session.id)
       const signal = AbortSignal.any([execution.signal, lifetime.signal])
-      const exec = { ...execution, signal }
+      exec = { ...execution, signal }
       signal.throwIfAborted()
       if (args.action === 'read_verification_output') {
         return foreground.readOutput(exec.agent, required(args.callId, '验证调用编号', 100), args.stream, args.offset)
@@ -1795,11 +1892,16 @@ export function apply(ctx) {
         busy.add(workspace)
         acquired = true
         const active = Object.values(store.load(workspace).tasks).find(task => task.owner === session && task.status === 'active')
+        previousTask = active
         previousRevision = active?.revision
         previousTaskId = active?.id
       }
       const result = await handle(workspace, args, exec, commandMessageId)
-      if (args.action === 'next') return result
+      if (args.action === 'next' || result.reason === 'refusal_limit') return result
+      if (previousTask && result.id === previousTask.id && (result.status === 'completed'
+        || result.stage?.id && result.stage.id !== stageOf(previousTask).id)) {
+        for (const outcome of ['submit', 'skip']) refusals.delete(targetKey(previousTask, outcome))
+      }
       if (result.status === 'active' && result.memoryPath && !result.error) {
         try {
           await stageMemory(ctx, artifactTarget, workspace, result.memoryPath, exec)
@@ -1809,17 +1911,22 @@ export function apply(ctx) {
         }
       }
       if (result.revision !== undefined && acquired) result.committed = result.id !== previousTaskId || result.revision !== previousRevision
-      if (args.action === 'report' && result.error) {
-        return { ...compactReceipt(result, session), kind: 'correct', nextCall: { action: 'next' } }
+      if (exec.report && (result.error || result.issues?.length)) {
+        return correction(exec.report, result, session)
+      }
+      if (exec.report) refusals.delete(targetKey(previousTask, exec.report.outcome))
+      else if (previousTask && ['submit', 'skip'].includes(args.action) && !result.error) {
+        refusals.delete(targetKey(previousTask, args.action))
       }
       if (args.action === 'report') {
         const receipt = { committed: !result.replayed && result.committed === true,
           ...(result.replayed && { replayed: true }), ...(result.notice && { notice: result.notice }) }
-        if (result.pending) return { ...receipt, kind: 'waiting', taskId: result.id, revision: result.revision }
+        if (result.pending) return { ...receipt, kind: 'waiting', reason: 'approval', taskId: result.id,
+          revision: result.revision, reviewCall: { action: 'review', taskId: result.id, revision: result.revision } }
         if (result.status === 'completed') return { ...receipt, kind: 'done', taskId: result.id, artifacts: result.artifacts['3.1'] }
         if (result.status === 'paused') return { ...receipt, kind: 'parked', taskId: result.id }
         const snapshot = await status(workspace, store.load(workspace), session, exec)
-        return { ...receipt, ...directive(snapshot, {}) }
+        return { ...receipt, ...stageDirective(snapshot, {}) }
       }
       return compactReceipt(result, session)
     } catch (error) {
@@ -1828,7 +1935,7 @@ export function apply(ctx) {
       const expected = error instanceof WorkflowError
       const result = { error: expected ? error.message : '研发流程操作失败。请查看 DSH Host 日志。',
         errorCode: expected ? error.code ?? 'workflow_input' : 'host_failure', committed: false }
-      if (['submit', 'report'].includes(args?.action) && expected) {
+      if (expected) {
         result.issues = error.cause instanceof AggregateError ? error.cause.errors.map(issue => issue.message) : [error.message]
       }
       if (acquired) {
@@ -1847,7 +1954,10 @@ export function apply(ctx) {
         }
       }
       if (['report', 'next'].includes(args?.action)) {
-        return { ...compactReceipt(result, session), kind: expected ? 'correct' : 'error', nextCall: { action: 'next' } }
+        if (!expected || args.action === 'next') return { ...compactReceipt(result, session), kind: 'error' }
+        if (exec?.report && !result.committed) return correction(exec.report, result, session)
+        const { error, ...receipt } = compactReceipt(result, session)
+        return { ...receipt, kind: 'correct', nextCall: { action: 'next' } }
       }
       return compactReceipt(result, session)
     } finally {
@@ -1881,6 +1991,9 @@ export function apply(ctx) {
     } catch (error) {
       ctx.logger.warn('恢复研发指引失败\n%s', error instanceof Error ? error.stack : String(error))
     }
+    if (active && ['放弃本次提交', '放弃本次跳过'].includes(text)) {
+      refusals.delete(targetKey(active, text.endsWith('跳过') ? 'skip' : 'submit'))
+    }
     const development = /(?:开发|实现|新增|新建|修复|重构|迁移|改造|继续研发|修改代码|修一下|加个|增加|添加|修正|\b(?:implement|fix|refactor|build)\b)/iu.test(text)
     if (!active && !match && !development) return decision
     const content = workflowInstruction(agent.session, active, decision.messages)
@@ -1899,6 +2012,19 @@ export function apply(ctx) {
   ctx.effect(() => ctx.tools.guard(reviewer.denial))
   ctx.effect(() => ctx.tools.guard(requirementsResearch.denial))
   ctx.effect(() => ctx.tools.guard(unitExecution.denial))
+  ctx.on('tools/execute', async (execution, next) => {
+    if (!readonlyCalls.has(execution.token)) return next()
+    const args = readonlyBashArgs(execution.arguments)
+    const result = await readonlyTool.execute(args, execution)
+    if (result.error) return { isError: true, error: { message: result.error },
+      content: [{ type: 'text', text: result.error }] }
+    const { cwd, exitCode, timedOut, stdout, stderr, denied, stdoutTruncated, stderrTruncated } = result
+    const value = { kind: 'foreground', cwd, exitCode, timedOut, aborted: false, signal: null, timeoutMs: 30_000,
+      stdout: { text: stdout, truncated: stdoutTruncated }, stderr: { text: stderr, truncated: stderrTruncated },
+      sandbox: { mode: 'read-only', enforcement: 'full', denied } }
+    const status = timedOut ? '只读终端超时' : `只读终端退出状态 ${exitCode}`
+    return { isError: false, value, content: [{ type: 'text', text: [status, stdout, stderr].filter(Boolean).join('\n') }] }
+  }, { global: true })
   ctx.effect(() => ctx.tools.guard(execution => {
     const agent = execution.agent
     if (!agent) return undefined
@@ -1913,13 +2039,21 @@ export function apply(ctx) {
       if (!task || foreground.permits(execution)) return undefined
       if (execution.name === 'subagent') {
         if (task.unitWave) return '当前有待处理的并行批次，请使用 stageCalls.integrate_units 或 stageCalls.discard_unit_wave。'
-        if (stageOf(task).id === '2.6' && !task.pending && canDispatchUnits(task)) {
-          return '请使用 td_aidlc 的 stageCalls.dispatch_units 按批准范围派发工作单元。源码盘点可在主对话使用只读工具。'
+        const stage = stageOf(task).id
+        if (stage === '1.1' && !task.pending) return '请使用 stageCalls.analyze_reverse 调度逆向子代理，主对话也可使用 readonly_bash 盘点。'
+        if (stage === '1.3' && !task.pending) return '请使用 stageCalls.research_requirements 调度只读查证子代理。'
+        if (stage === '2.6' && !task.pending && canDispatchUnits(task)) {
+          return '请使用 td_aidlc 的 stageCalls.dispatch_unit 串行派发，或使用 stageCalls.dispatch_units 调度并行工作树。'
         }
         return '当前阶段请在主对话完成盘点。' + readOnlyGuidance
       }
       const stage = stageOf(task)
       const implementing = isVerificationStage(stage.id) && !task.pending
+      if (!implementing && execution.name === 'bash' && execution.host === undefined
+        && typeof execution.token === 'symbol' && readonlyBashArgs(execution.arguments)) {
+        readonlyCalls.add(execution.token)
+        return undefined
+      }
       const targets = destinations(execution)
       if (implementing && (execution.name === 'bash' || targets.length)) {
         if (busy.has(workspace)) return '研发流程正在校验或更新状态，请等待完成后再写入。'
@@ -1950,7 +2084,7 @@ export function apply(ctx) {
         }
         if (folder?.managed || (folder && tasks.some(item => item.intentDirectory === folder.intent))) {
           const hint = draftDirectory ? '可先在当前 draftDirectory 写草稿，再用 draftArtifacts 提交文件名。' : ''
-          return `TD-DLC 阶段产物请通过 ${toolName} 的 submit 提交。${hint}`
+          return `TD-DLC 阶段产物请通过 ${toolName} 的 report 提交。${hint}`
         }
         projectWrite = true
       }
@@ -1961,7 +2095,7 @@ export function apply(ctx) {
     }
     return undefined
   }))
-  ctx.effect(() => ctx.tools.register(readonlyBashTool(ctx)))
+  ctx.effect(() => ctx.tools.register(readonlyTool))
   ctx.effect(() => ctx.tools.register({
     name: toolName,
     description: '公司研发流程。首次调用 {"action":"next"}，按返回的 kind、nextCall 和阶段模板执行。用 report 提交阶段结果，等待原生确认。',

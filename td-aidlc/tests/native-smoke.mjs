@@ -209,7 +209,13 @@ try {
         stderr: { text: 'WARNING: JVM 启动警告\n', truncated: true, spillPath: '/tmp/stderr.log' } }
     },
   })
-  await run({ command: 'npm test', description: '检查未经批准的终端调用' }, 'bash', /run_verification/)
+  const directoryProbe = await run({ command: 'cd aidlc && find stages -type f | sort && ls sensors 2>/dev/null',
+    description: '盘点当前阶段目录' }, 'bash')
+  assert.equal(directoryProbe.sandbox.mode, 'read-only')
+  assert.match(directoryProbe.stdout.text, /code-generation\.md/)
+  await run({ command: 'ls && touch guard-denied.txt', description: '检查未经批准的写入' }, 'bash', /下一步.*td_aidlc/)
+  await assert.rejects(readFile(join(workspace, 'guard-denied.txt')), { code: 'ENOENT' })
+  await run({ command: 'npm test', description: '检查未经批准的终端调用' }, 'bash', /下一步.*td_aidlc/)
   assert.equal(commands.length, 0)
   const implementation = fixtureImplementation(task)
   await writeFile(join(workspace, 'generated.txt'), '原内容')
@@ -301,6 +307,10 @@ try {
   step = await run({ ...step.skipCall, reason: '已掌握旧服务结构。' })
   const report = extra => run({ ...step.nextCall, summary: '已核对迁移结果。',
     artifacts: fixtureDocuments({ id: step.stage, files: step.nextCall.artifacts.map(item => item.name) }), ...extra })
+  const correction = await report({ artifacts: [] })
+  assert.equal(correction.kind, 'correct')
+  assert.equal(correction.error, undefined)
+  assert.equal(correction.nextCall.reportId, step.nextCall.reportId)
   step = await report()
   const checks = [{ id: 'migrate', target: '验证迁移后的模块', cwd: 'td-oper-mcp',
     command: "node -e \"require('node:assert').equal(require('./internal/handler'), 42)\"" }]

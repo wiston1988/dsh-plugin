@@ -61,6 +61,19 @@ export function reportKey(args) {
   }))
 }
 
+export function reportCoordinates(args) {
+  if (args.reportId === undefined) return args
+  const match = /^([\da-f-]{36}):(\d+\.\d+):(\d+):(submit|skip)$/u.exec(args.reportId)
+  if (!match || !Number.isSafeInteger(Number(match[3]))) throw new WorkflowError('reportId 无效，请从 nextCall 复制。')
+  const [, taskId, stage, revision, outcome] = match
+  const fields = { taskId, stage, revision: Number(revision), outcome }
+  for (const [key, value] of Object.entries(fields)) {
+    if (args[key] !== undefined && args[key] !== value) throw new WorkflowError(`reportId 与 ${key} 不一致，请使用同一条 nextCall。`)
+  }
+  const { reportId, ...body } = args
+  return { ...body, ...fields }
+}
+
 function artifactTemplate(name, task) {
   if (name === 'traceability.json') {
     if (task.stage.id === '1.3') return JSON.stringify({ ids: [] })
@@ -80,14 +93,15 @@ function artifactTemplate(name, task) {
 }
 
 function reportCall(call, task) {
-  const result = { ...call, action: 'report', outcome: call.action }
+  const reportId = [call.taskId, call.stage, call.revision, call.action].join(':')
+  const result = { ...call, action: 'report', outcome: call.action, reportId }
   if (call.artifacts) {
     result.artifacts = call.artifacts.map(({ name }) => ({ name, content: artifactTemplate(name, task) }))
   }
   return result
 }
 
-export function directive(snapshot, args) {
+export function directive(snapshot, args, holds = {}) {
   const task = snapshot.active
   if (!task) {
     const occupied = snapshot.tasks.find(item => item.status === 'active')
@@ -103,25 +117,34 @@ export function directive(snapshot, args) {
   const { submit, skip, ...tools } = stageCalls
   const approvedRequirements = artifacts['1.3']?.map(file => file.path)
   if (tools.complete_unit && readyUnits.length) tools.complete_unit = { ...tools.complete_unit, unitId: readyUnits[0] }
+  const nextCall = submit && !holds.submit && reportCall(submit, task)
+  if (holds.submit && (!skip || holds.skip)) return { ...header, ...holds.submit }
   const step = { ...header, kind: 'run_stage', name: stage.name, rule: stage.rule, playbook,
     request: task.request, automaticRepair: task.automaticRepair,
     writing, expectedTraceability, draftDirectory, readyUnits, units, unitWave, repair, nextActions,
     learnings, qualityChecks, upstreamIssue, testEvidence, implementation, tools, projectKnowledge,
     ...(approvedRequirements && { approvedRequirements }),
     ...(priorRequirements?.length && { priorRequirements: priorRequirements.map(file => file.path) }),
+    ...(tools.dispatch_unit && { preferredCall: tools.dispatch_unit }),
     ...(stage.id === '1.3' && requirementsInterview.length && {
       interviewHistoryCall: { action: 'read_details', taskId, section: 'requirementsInterview' },
     }),
     upstream: Object.entries(artifacts).map(([stage, files]) => ({ stage, files: files.map(file => file.path) })),
-    ...(skip && { skipCall: reportCall({ ...skip, taskId }, task) }),
-    ...(submit && { nextCall: reportCall(submit, task) }) }
+    ...(nextCall?.artifacts?.some(file => file.name === 'traceability.json') && stage.id !== '1.3' && {
+      coverageRules: { OK: '填写本次产物名或支持的编号', 'N/A': '填写不适用原因',
+        Deferred: routes[task.route].slice(routes[task.route].findIndex(item => item.id === stage.id) + 1).map(item => item.id) },
+    }),
+    ...(Object.keys(holds).length && { holds }),
+    ...(skip && !holds.skip && { skipCall: reportCall({ ...skip, taskId }, task) }),
+    ...(nextCall && { nextCall }) }
   const body = JSON.stringify(step)
   if (!args.offset && Buffer.byteLength(body) <= 22000) return JSON.parse(body)
   const token = digest(body)
   const offset = args.offset ?? 0
-  if (!Number.isSafeInteger(offset) || offset < 0 || offset >= body.length
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset >= body.length || offset % 3500 !== 0
     || (offset && args.callId !== token)) {
-    throw new WorkflowError('阶段指令已变化或续读位置无效，请重新调用 next。')
+    return { ...header, kind: 'correct', issues: ['阶段指令已变化或续读位置无效，请从第一页重新读取。'],
+      nextCall: { action: 'next' } }
   }
   const text = body.slice(offset, offset + 3500)
   const end = offset + text.length

@@ -134,6 +134,12 @@ function verifyCoverage(stage, value, docs, context, future) {
   const name = 'traceability.json'
   if (!Array.isArray(value.coverage)) fail(name, '需要 coverage 数组。')
   const expected = requiredCoverage(stage, context)
+  if (['1.6', '2.4'].includes(stage)) {
+    const requirements = new Set(demandIds(context.get('requirements.md') ?? ''))
+    const references = [...docs].filter(([file]) => !file.endsWith('.json') && !file.endsWith('-questions.md'))
+      .flatMap(([, text]) => demandIds(text))
+    expected.push(...new Set(references.filter(id => requirements.has(id) && !expected.includes(id))))
+  }
   const known = new Set([...expected, ...Array.from(context.values()).flatMap(idsOf)])
   const targets = new Set([...docs.keys(), ...Array.from(docs.values()).flatMap(idsOf)])
   const rows = new Set()
@@ -166,7 +172,7 @@ function verifyCoverage(stage, value, docs, context, future) {
     }
     if (row.status === 'Deferred' && !future.includes(row.target)) {
       const available = future.length ? `可选后续阶段为 ${future.join('、')}` : '当前路线没有可延后的阶段'
-      issues.push(`${entry}.target 中的阶段「${row.target}」无效，${available}。`)
+      issues.push(`${entry}.target 中的阶段「${row.target}」无效，${available}。只填阶段编号，已完成事项和延后原因写入正文。`)
     }
     if (row.status === 'OK') {
       const destination = row.target.split(/[\s,，、]+/).filter(Boolean)
