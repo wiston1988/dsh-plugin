@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 0.1.15 (2026-12-28)
+
+- The Git card opens Git Graph in the right sidebar for new and existing conversations. The sidebar follows workspace changes in a new conversation. The Git tab above the conversation opens Git Graph in the main area.
+
 ## 0.1.14 (2026-12-28)
 
 - The Git card on the right sidebar's Start page opens the current conversation's Git view and keeps the sidebar expanded.

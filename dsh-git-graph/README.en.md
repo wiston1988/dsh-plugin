@@ -75,7 +75,7 @@ dsh plugin --profile web add dsh-git-graph
 ## Usage
 
 1. Install the plugin and open a workspace (a repository directory) in a session.
-2. Click the **Git** tab in the conversation area or the **Git** card on the right sidebar's **Start** page. Staged and unstaged rows show the filename followed by its dimmed repository-relative directory. Drag the file-list divider to reveal a clipped directory, or hover to read the full path.
+2. Click the **Git** card on the right sidebar's **Start** page to open Git Graph there. In a new conversation, choose a workspace to use it before sending a message. The sidebar follows workspace changes. Click the **Git** tab above the conversation to open Git Graph in the main area. File rows show the filename followed by its dimmed repository-relative directory. Hover to read the full path, or widen the file list in the main area.
 3. Inside the panel: branch bar + commit graph at the top; select a commit to inspect changes / diff;
    select worktree files to stage / commit / discard.
 4. The panel binds to the "current session's working directory".

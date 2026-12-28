@@ -426,6 +426,16 @@ window.__ModuleLoader__.load({
       ".dshGitIconTipText{max-width:min(240px,calc(100vw - 40px))}",
       "}",
       ".dshGitView{width:100%;flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column}",
+      ".dshGitSidebar{height:100%;min-height:0;container:dsh-git-sidebar / inline-size}",
+      "@container dsh-git-sidebar (max-width: 640px){",
+      ".dshGitSidebar .dshGitTop{gap:6px;padding:6px 8px}",
+      ".dshGitSidebar .dshGitTopActions,.dshGitSidebar .dshGitCommitBar{flex-wrap:wrap}",
+      ".dshGitSidebar .dshGitCommitBar .dshGitMsgInput{flex-basis:100%}",
+      ".dshGitSidebar .dshGitLowerSplit{flex-direction:column;overflow:auto}",
+      ".dshGitSidebar .dshGitFilesCol{flex:0 0 180px;width:100%;height:auto;max-height:none}",
+      ".dshGitSidebar .dshGitLowerSplit > .dshGitCol:not(.dshGitFilesCol){flex:1 0 180px;width:100%;max-height:none}",
+      ".dshGitSidebar .dshGitLowerSplit > .dshGitSplitHandleColumns{display:none}",
+      "}",
       // While the Git view is the active conversation view, hide the composer
       // (input bar) below it — Git replaces the chat/trajectory area entirely.
       // `:has()` works in the WKWebView (Safari 15.4+); on older systems the
@@ -1742,6 +1752,7 @@ window.__ModuleLoader__.load({
       "扫描 Git 仓库": "Scan for Git repositories",
       "正在查找 Git 仓库…": "Looking for Git repositories…",
       "当前会话没有工作目录": "This conversation has no working directory",
+      "请选择工作区": "Choose a workspace",
       "扫描范围内未找到 Git 仓库，部分目录尚未扫描": "No Git repository found. Some directories were outside the scan limits.",
       "当前工作目录及其扫描范围内未找到 Git 仓库": "No Git repository found in the working directory or the scanned paths",
       "读取工作区状态": "Read working tree status",
@@ -3086,20 +3097,8 @@ window.__ModuleLoader__.load({
 
     function GitView(props) {
       const t = react.useContext(GitLanguage);
-      // Conversation view standard kit guarantees useSessions — call it
-      // UNCONDITIONALLY (a conditional call would make React's hook count flip
-      // between renders and crash the whole view ring). Resolve the current
-      // session's workspace cwd so Git auto-enters that repository.
-      const sessionCwd = props.useSessions((s) => {
-        // dsh 0.1.6-alpha.2 dropped the 'current' field from the sessions list
-        // store; the conversation.view slot now passes the active Session id to
-        // the view. Prefer it, with 'current' as a fallback for older runtimes.
-        const cur = props.sessionId || s.current;
-        if (!cur) return "";
-        const entry = s.byId ? s.byId[cur] : undefined;
-        return entry && typeof entry.cwd === "string" ? entry.cwd : "";
-      });
-      const changesSession = props.sessionId || sessionCwd;
+      const { sessionCwd, sessionId, sidebar } = props;
+      const changesSession = sidebar ? JSON.stringify(["sidebar", sessionId || sessionCwd]) : sessionId || sessionCwd;
       const changesId = react.useId();
       const [, refreshChangesVisibility] = react.useReducer((revision) => revision + 1, 0);
       const changesCollapsed = collapsedChangesBySession.has(changesSession);
@@ -3373,7 +3372,7 @@ window.__ModuleLoader__.load({
       const scanningRepos = Boolean(sessionCwd && reposTag !== sessionCwd);
       const repoNotice = scanningRepos ? t("正在查找 Git 仓库…")
         : repoScanError ? ""
-        : !sessionCwd ? t("当前会话没有工作目录")
+        : !sessionCwd ? t(sidebar ? "请选择工作区" : "当前会话没有工作目录")
         : reposTruncated ? t("扫描范围内未找到 Git 仓库，部分目录尚未扫描")
         : t("当前工作目录及其扫描范围内未找到 Git 仓库");
 
@@ -4478,100 +4477,100 @@ window.__ModuleLoader__.load({
     // ── plugin body ─────────────────────────────────────────────────────────
     const inject = ["slots", "locale"];
 
-    function registerGitGuide(ctx) {
+    function LocalizedGitView(props) {
+      const { locale, sessionId, sidebar } = props;
+      const snapshot = react.useSyncExternalStore(
+        react.useCallback((listener) => locale.subscribe(listener), [locale]),
+        react.useCallback(() => locale.getSnapshot(), [locale]),
+      );
+      const language = locale.resolveText?.({ zh: "zh", en: "en" }) ?? snapshot.active;
+      const t = react.useMemo(() => translateGit.bind(null, language), [language]);
+      const sessionCwd = props.useSessions((s) => {
+        const cur = props.sessionId || s.current;
+        if (!cur) return "";
+        const entry = s.byId?.[cur];
+        return typeof entry?.cwd === "string" ? entry.cwd : "";
+      });
+      return jsx(GitLanguage.Provider, {
+        value: t,
+        children: jsx(GitView, { sessionId, sessionCwd, sidebar }, sidebar ? sessionCwd : undefined),
+      });
+    }
+
+    function registerGitSidebar(ctx) {
       const providerId = "dsh-git-graph";
       const kind = "git-graph-guide";
-      const viewActions = new Map();
-      const headerSlot = "conversation.session.header.utilities";
       const title = () => "Git";
       const copy = { zh: "查看文件变更和提交历史", en: "View file changes and commit history" };
       const description = () => ctx.locale.resolveText?.(copy)
         ?? (ctx.locale.getSnapshot().active === "zh" ? copy.zh : copy.en);
-      const subscribeLocale = (listener) => ctx.locale.subscribe(listener);
-      const open = (sessionId) => {
-        const actions = viewActions.get(sessionId);
-        if (!actions) return false;
-        actions.setView("git");
-        return true;
-      };
 
-      // 复用会话页签的状态，卡片和会话标题栏切换的是同一个视图。
-      ctx.slots.inject(headerSlot, () => {
-        const store = ctx.slots.entriesOfSlot("conversation.session")[0]?.store;
-        if (!store) return;
-        return ctx.slots.register({ name: headerSlot, id: providerId, store }, function GitViewNavigation({ sessionId, actions }) {
-          react.useLayoutEffect(() => {
-            viewActions.set(sessionId, actions);
-            return () => {
-              if (viewActions.get(sessionId) === actions) viewActions.delete(sessionId);
-            };
-          }, [sessionId, actions]);
-          return null;
+      ctx.inject(["sidebarRightTabs", "sidebarRight"], (scope) => {
+        const right = scope.get("sidebarRight");
+        const tabs = scope.get("sidebarRightTabs");
+        let nextBlankSession;
+
+        const disposeTab = tabs.register({
+          id: providerId,
+          kind,
+          title,
+          guide: [{ id: "git", order: 16, title, description, icon: BranchIcon }],
         });
+        const disposeBody = scope.slots.inject("sidebar.right.pane.tab", () => scope.slots.register(
+          { name: "sidebar.right.pane.tab", key: providerId },
+          function GitSidebarTab(props) {
+            const { sessionId, useSessions, useTabInfo } = props;
+            const { tab } = useTabInfo();
+            const blank = useSessions((state) => state.byId?.[sessionId]?.blank === true);
+            react.useLayoutEffect(() => {
+              if (!blank || !tab.visible) return;
+              return right.mounted.subscribe(() => {
+                const next = right.mounted.getSnapshot();
+                if (next !== sessionId) nextBlankSession = next;
+              });
+            }, [blank, sessionId, tab.visible]);
+            return jsx("div", {
+              className: "dshGitSidebar",
+              "data-git-sidebar": true,
+              children: jsx(LocalizedGitView, { ...props, locale: ctx.locale, sidebar: true }),
+            });
+          },
+        ));
+
+        // 切换新会话的工作区时，宿主会把主区指向该工作区对应的空白会话。
+        // 等目标会话挂载后再打开右侧栏，让 Git 读取目标会话自己的目录。
+        const disposeFollow = scope.slots.inject("conversation.hero.options", () => scope.slots.register(
+          { name: "conversation.hero.options", id: providerId },
+          function FollowGitWorkspace({ sessionId, useSessions }) {
+            const blank = useSessions((state) => state.byId?.[sessionId]?.blank === true);
+            react.useEffect(() => {
+              if (!blank || nextBlankSession !== sessionId || right.mounted.getSnapshot() !== sessionId) return;
+              nextBlankSession = undefined;
+              try {
+                right.openTab(kind);
+              } catch (error) {
+                console.error("[dsh-git-graph] 切换工作区后打开右侧栏 Git 失败", { sessionId }, error);
+              }
+            }, [blank, sessionId]);
+            return null;
+          },
+        ));
+        return () => {
+          disposeFollow();
+          disposeBody();
+          disposeTab();
+        };
       });
-
-      ctx.slots.inject("sidebar.right.tab.guide.entry", () => ctx.slots.register(
-        { name: "sidebar.right.tab.guide.entry", key: providerId },
-        function GitGuideCard({ sessionId }) {
-          const detail = react.useSyncExternalStore(subscribeLocale, description, description);
-          return jsx(primitives.Button, {
-            onClick: () => open(sessionId),
-            children: jsxs("span", {
-              style: { display: "grid", textAlign: "start" },
-              children: [
-                jsx("span", { children: title() }),
-                jsx("span", { style: { color: "var(--dsw-alias-label-secondary)", fontSize: 12 }, children: detail }),
-              ],
-            }),
-          });
-        },
-      ));
-
-      // 宿主「更多工具」通过类型打开入口，随后恢复开始页。
-      ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register(
-        { name: "sidebar.right.pane.tab", key: providerId },
-        function GitGuideRedirect({ sessionId, useTabInfo }) {
-          const { tab } = useTabInfo();
-          react.useEffect(() => {
-            if (tab.visible && open(sessionId)) tab.actions.openTab("guide", { replaceTab: true });
-          }, [sessionId, tab.visible, tab.actions]);
-          return null;
-        },
-      ));
-
-      ctx.inject(["sidebarRightTabs"], (scope) => scope.get("sidebarRightTabs").register({
-        id: providerId,
-        kind,
-        title,
-        guide: [{ id: "git", order: 16, title, description, icon: BranchIcon, onOpen: open }],
-      }));
     }
 
     function apply(ctx) {
-      // 手机经 dsh-pocket 代理访问时，URL 会被注入 dsh-desktop-mode（history.replaceState
-      // 补齐，compatibility 模式）；桌面壳直接加载 127.0.0.1 无该参数。手机窄屏下
-      // Git / 文件页签没有意义（且与移动端抽屉布局叠加），这里按参数判断跳过注册。
-      // Mobile (dsh-pocket) gets the Git tab too: the view is in-flow and
-      // responsive below (see the @media rules), so it adapts to narrow
-      // screens instead of being hidden.
-      ctx.slots.inject("conversation.view", () =>
-        ctx.slots.register(
-          { name: "conversation.view", id: "git", order: 20, label: () => "Git", inject: () => ({}) },
-          function LocalizedGitView(props) {
-            const locale = ctx.locale;
-            const snapshot = react.useSyncExternalStore(
-              react.useCallback((listener) => locale.subscribe(listener), [locale]),
-              react.useCallback(() => locale.getSnapshot(), [locale]),
-            );
-            const language = locale.resolveText?.({ zh: "zh", en: "en" }) ?? snapshot.active;
-            const t = react.useMemo(() => translateGit.bind(null, language), [language]);
-            return jsx(GitLanguage.Provider, { value: t, children: jsx(GitView, props) });
-          },
-        ),
-      );
-      registerGitGuide(ctx);
-      // 文件 page tab disabled for now (Git only): the CodeMirror file
-      // editor deadlocks on dsh 0.1.2-alpha.5. Restore later if needed.
+      ctx.slots.inject("conversation.view", () => ctx.slots.register(
+        { name: "conversation.view", id: "git", order: 20, label: () => "Git", inject: () => ({}) },
+        function ConversationGitView(props) {
+          return jsx(LocalizedGitView, { ...props, locale: ctx.locale });
+        },
+      ));
+      registerGitSidebar(ctx);
     }
 
     exports.apply = apply;
