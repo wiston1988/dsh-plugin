@@ -73,13 +73,12 @@ const guidance = {
   'functional-spec.md': '一个单元的业务行为以本文件为准。列用例顺序、状态转移、外部交互、异常与验收，并引用实体、规则和对应的 FR。',
   'code-generation-plan.md': '写最小可实施步骤及顺序、受影响路径、各项需求对应的实现和验证方法。适用时把工作单元与其完成条件、验证目标及主要模块关联。缺陷修复计划记录最小复现输入、触发条件、预期与实际结果和拟执行的回归命令。测试约定说明需跑的单元、集成和端到端层级、环境、依赖及覆盖要求。设计有实质性变化时重新审批编码计划。',
   'code-summary.md': '按实际改动记录文件、需求和测试覆盖。适用时引用复现及修复后的验证调用，说明判定症状一致的依据、排除的假设和剩余证据缺口。',
-  'unit-execution-plan.json': 'feature 有适合独立实施的工作单元时随编码计划提交。格式为 {"units":[{"id":"U1","assignment":"本单元职责和实现边界","paths":["子项目/源码文件"]}]}。列出准备新增或修改的实际文件，工作区内多个子仓库使用相对路径。',
+  'unit-execution-plan.json': 'feature 有适合独立实施的工作单元时随编码计划提交。格式为 {"units":[{"id":"U1","assignment":"本单元职责和实现边界","paths":["子项目/源码文件"]}]}。每个单元最多 12 个互不冲突的具体文件，使用工作区相对路径。不能独立执行的单元改为串行。',
   'integration-test-instructions.md': '明确哪些检查用模拟系统、哪些要求真实下游，写准备环境、命令、测试数据和证据。真实联调只能在有实际运行证据时写通过。',
   'build-and-test-summary.md': '目标验证矩阵逐条写来源、预期、实际、证据及通过、不满足、未验证结论。说明没测试到的需求及阻塞原因。',
   'test-results.md': '记录实际执行的命令、环境、结果和证据。失败记录异常栈、预期与实际结果、验证调用及对应症状。适用时对照修复前后的检查或性能基线。没有证据的适用测试写未验证，明确影响与补验方案。',
   'cross-unit-traceability.md': '汇总跨单元的 FR、NFR、UX 到代码和测试的证据，标出缺口，以及是否能进入发布准备。',
   'traceability.json': '使用 coverage 数组，逐项覆盖 status 返回的 expectedTraceability，每个编号只写一条。OK 优先用本次提交的完整文件名，例如 {"id":"FR1","status":"OK","target":"decisions.md"}。正文编号仅支持 FR1、FR1.1、NFR1、NFR1.1、UX1.1.1、BR1.1、U1 对应的格式，且编号必须出现在本次产物中。自定义组件或决策编号请用其所在文件名。多个有效目标可用空白、逗号或顿号分隔。N/A 的 target 填不适用原因。Deferred 的 target 填当前路线中负责验证的后续阶段编号。',
-  'source-manifest.json': '由插件根据源码基线自动生成。旧版任务可记录本阶段真实创建、修改或删除的项目源文件，使用 {"files":[{"path":"仓库相对路径","operation":"created"}]}，操作支持 created、modified、deleted。',
 }
 
 const optionalArtifacts = {
@@ -87,7 +86,6 @@ const optionalArtifacts = {
   '1.4': ['mockups-preview.html'],
   '2.1': ['frontend-components.md'],
   '2.5': ['unit-execution-plan.json'],
-  '2.6': ['source-manifest.json'],
   '2.7': ['integration-test-instructions.md', 'performance-test-instructions.md', 'security-test-instructions.md',
     'contract-test-instructions.md', 'e2e-test-instructions.md', 'accessibility-test-instructions.md'],
 }

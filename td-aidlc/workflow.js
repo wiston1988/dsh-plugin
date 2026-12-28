@@ -1,5 +1,5 @@
 import { stageInstructions } from './stage-playbooks.js'
-import { submissionFiles, writingFor } from './artifact-rules.js'
+import { writingFor } from './artifact-rules.js'
 import { readyUnits } from './unit-execution.js'
 import { stageMemoryPath } from './learnings.js'
 import { releaseFields } from './release-plan.js'
@@ -54,13 +54,14 @@ export function stageOf(task) {
 
 export const isVerificationStage = stageId => stageId === '2.6' || stageId === '2.7'
 
-export function stageDraftDirectory(task, stage) {
+export function editableDirectory(task, stage) {
   if (task.status !== 'active' || !task.intentDirectory || !stage || stage.id === '3.1' || task.pending) return undefined
-  return `aidlc/intents/${task.intentDirectory}/.drafts/${stage.id}/r${task.revision}`
+  return `aidlc/intents/${task.intentDirectory}/${stage.directory}`
 }
 
 export function canDispatchUnits(task) {
   const ready = new Set(readyUnits(task).map(unit => unit.id))
+  for (const unit of task.implementation?.serialUnits ?? []) ready.delete(unit.id)
   return ready.size > 0 && (Boolean(task.implementation?.paths?.length)
     || task.unitScopes?.some(scope => ready.has(scope.id)) === true)
 }
@@ -118,9 +119,6 @@ function stageCallsFor(task, stage) {
   const submit = { action: 'submit', taskId: task.id, ...stageRevision, summary: '' }
   if (stage.id === '3.1') {
     submit.release = Object.fromEntries(Object.keys(releaseFields).map(field => [field, []]))
-  } else {
-    submit.artifacts = submissionFiles(stage, task.route).filter(file => file.required)
-      .map(({ name }) => ({ name, content: '' }))
   }
   if (stage.id === '2.5') {
     const unitIds = (task.units ?? []).filter(unit => !unit.completion).map(unit => unit.id)
@@ -151,7 +149,7 @@ export function verificationRecovery(task, run) {
 
 export function taskView(task) {
   const stage = stageOf(task)
-  const draftDirectory = stageDraftDirectory(task, stage)
+  const artifactDirectory = editableDirectory(task, stage)
   const failures = isVerificationStage(stage?.id) && !task.pending
     ? Object.values(task.verification ?? {}).filter(run => run.callId && run.outcome !== 'passed').slice(-4) : []
   return {
@@ -167,7 +165,7 @@ export function taskView(task) {
       stageCalls: stageCallsFor(task, stage),
       readTools: ['grep', 'glob', 'read', 'readonly_bash'],
     } : {}),
-    ...(draftDirectory ? { draftDirectory } : {}),
+    ...(artifactDirectory ? { artifactDirectory } : {}),
     ...(failures.length ? { nextActions: failures.map(run => verificationRecovery(task, run)) } : {}),
     units: task.units ?? [],
     readyUnits: stage?.id === '2.6' ? readyUnits(task).map(unit => unit.id) : [],

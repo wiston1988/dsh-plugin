@@ -9,7 +9,7 @@ import { digest, WorkflowError } from './store.js'
 import { createIntentStore } from './intent-store.js'
 import { createCodeKb, identifyCodebase, scanScope } from './codekb.js'
 import { releaseFields, renderReleasePlan } from './release-plan.js'
-import { allowsWriteCommandPath, canDispatchUnits, isVerificationStage, routeLabels, routes, stageDraftDirectory, verificationRecovery,
+import { allowsWriteCommandPath, canDispatchUnits, isVerificationStage, routeLabels, routes, editableDirectory, verificationRecovery,
   stageOf, taskView } from './workflow.js'
 import { submissionFiles, writingFor } from './artifact-rules.js'
 import { headings, requiredCoverage, submissionDocumentIssues, workUnits } from './artifact-checks.js'
@@ -71,9 +71,6 @@ const parameters = spec({
   scan: spec({ reposPath: { ...string, description: '仓库相对于工作区的路径。工作区本身是仓库时使用点号。' },
     paths: { type: 'array', items: string, description: '当前任务涉及的仓库相对路径，只有需要覆盖整个仓库时才填写点号。' } }, ['reposPath', 'paths']),
   unitId: { ...string, description: '功能开发进入代码生成后，当前工作单元编码完成时调用 complete_unit。提交单元编号以及改动和验证证据的 summary，再按依赖完成其余单元。' },
-  artifacts: { type: 'array', description: '当前阶段列出的文件名和完整正文。JSON 文件也传正文字符串；不适用的设计维度应说明原因。',
-    items: spec({ name: string, content: string }, ['name', 'content']) },
-  draftArtifacts: { type: 'array', items: string, description: 'submit 可传已写入当前 draftDirectory 的产物文件名。只传文件名，可和 artifacts 一起使用，每个文件名只提交一次。' },
   learning: spec({ text: string, topic: { type: 'string', enum: topics } }, ['text', 'topic']),
   observation: spec({ text: string, topic: { type: 'string', enum: observationTopics } }, ['text', 'topic']),
   implementation: spec({
@@ -188,7 +185,7 @@ function assertSubmissionState(task, args) {
   if (task.pending) throw new WorkflowError('已有待验收的产物，请先处理当前确认。')
 }
 
-async function submissionInput(task, stage, args, readDraft) {
+async function submissionInput(task, stage, args, readArtifact, cachedScan) {
   const issues = []
   const summaryIssue = textIssue(args.summary, '阶段说明（summary）', 6_000)
   if (summaryIssue) issues.push(summaryIssue)
@@ -196,44 +193,27 @@ async function submissionInput(task, stage, args, readDraft) {
   if (args.implementation && stage.id !== '2.5') issues.push(new WorkflowError('只在编码计划阶段提交 implementation。'))
   if (!args.implementation && stage.id === '2.5') issues.push(new WorkflowError('编码计划必须提交 implementation，填写实施范围和验证目标。'))
 
-  const drafts = args.draftArtifacts ?? []
-  const submitted = [...(args.artifacts ?? []), ...drafts.map(name => ({ name, draft: true }))]
   const files = submissionFiles(stage, task.route)
-  const allowed = new Set(files.map(file => file.name))
   const seen = new Set()
   const docs = []
   if (stage.id === '3.1') {
-    if (submitted.length) issues.push(new WorkflowError('发布计划由插件按模板生成，请提交 release 字段并省略 artifacts 和 draftArtifacts。'))
+    if (args.artifacts?.length) issues.push(new WorkflowError('发布计划由插件按模板生成，请提交 release 字段。'))
     issues.push(...releaseIssues(args.release))
     return { docs, issues }
   }
-  for (const entry of submitted) {
-    const { name } = entry
-    if (seen.has(name)) {
-      issues.push(new WorkflowError(`产物文件 ${name} 重复。`))
-      continue
+  if (args.artifacts?.length) issues.push(new WorkflowError('请将产物直接写入 artifactDirectory，再提交阶段说明。'))
+  for (const { name } of files) {
+    try {
+      const content = cachedScan ? cachedScan.docs.find(doc => doc.name === name)?.content : await readArtifact(name)
+      if (content === undefined) continue
+      seen.add(name)
+      const issue = textIssue(content, name, 160_000)
+      if (issue) issues.push(issue)
+      else docs.push({ name, content, original: content })
+    } catch (error) {
+      if (!(error instanceof WorkflowError)) throw error
+      issues.push(error)
     }
-    seen.add(name)
-    if (!allowed.has(name)) {
-      const message = stage.id === '2.5' && name === 'unit-execution-plan.json'
-        ? '并行工作单元计划适用于 feature 路线。'
-        : `本阶段没有定义产物 ${name}。请按 next 的 nextCall 和 writing 提交。`
-      issues.push(new WorkflowError(message))
-      continue
-    }
-    let { content } = entry
-    if (entry.draft) {
-      try {
-        content = await readDraft(name)
-      } catch (error) {
-        if (!(error instanceof WorkflowError)) throw error
-        issues.push(error)
-        continue
-      }
-    }
-    const issue = textIssue(content, name, 160_000)
-    if (issue) issues.push(issue)
-    else docs.push({ name, content: content.trim() })
   }
   const missing = files.filter(file => file.required && !seen.has(file.name)).map(file => file.name)
   if (missing.length) issues.push(new WorkflowError(`缺少本阶段产物：${missing.join('、')}。`))
@@ -268,22 +248,66 @@ async function verifyArtifacts(ctx, workspace, files, signal) {
   }
 }
 
+// 保留用户正文，只替换插件标记内的派生记录。
+function generatedSection(doc, body) {
+  const start = '<!-- td-aidlc:generated -->'
+  const end = '<!-- /td-aidlc:generated -->'
+  const from = doc.content.indexOf(start)
+  const to = doc.content.indexOf(end)
+  const block = start + '\n' + body + '\n' + end
+  if (from === -1 && to === -1) {
+    doc.content = doc.content.trimEnd() + '\n\n' + block + '\n'
+    return
+  }
+  if (from < 0 || to < from) throw new WorkflowError(doc.name + ' 的自动记录标记不完整，请核对。')
+  doc.content = doc.content.slice(0, from) + block + doc.content.slice(to + end.length)
+}
+
+async function changedArtifacts(ctx, workspace, task, signal) {
+  const stage = stageOf(task)
+  const folder = join('aidlc', 'intents', task.intentDirectory, stage.directory)
+  const files = new Map(task.pending.files.map(file => [file.path, file.sha256]))
+  for (const { name } of submissionFiles(stage, task.route)) {
+    const path = join(folder, name)
+    if (!files.has(path)) files.set(path, null)
+  }
+  const changed = []
+  for (const [path, hash] of files) {
+    const info = regularFileInfo(workspace, path)
+    if (!info && !hash) continue
+    const target = await artifactTarget(ctx, workspace, path, signal)
+    if (!info || !hash || !matchesArtifact(await ctx.fs.readText(target, signal), hash)) {
+      changed.push(path)
+    }
+  }
+  return changed
+}
+
 async function writeArtifacts(ctx, workspace, task, docs, exec) {
   const stage = stageOf(task)
-  const folder = join('aidlc', 'intents', task.intentDirectory, stage.directory, `r${task.revision}`)
+  const folder = join('aidlc', 'intents', task.intentDirectory, stage.directory)
   const files = []
   const policy = ctx.get('sandboxPolicy')?.resolve({ session: exec.agent.session })
   for (const doc of docs) {
     const content = doc.content.replace(/\r\n/g, '\n')
     const sha256 = digest(content)
-    const target = await artifactTarget(ctx, workspace, join(folder, doc.name), exec.signal)
+    const path = join(folder, doc.name)
+    const target = await artifactTarget(ctx, workspace, path, exec.signal)
+    regularFileInfo(workspace, path)
     const stat = await ctx.fs.stat(target, exec.signal)
+    if (stat === undefined && doc.original !== undefined) throw new WorkflowError(path + ' 在评审期间被删除，请重新提交。')
     if (stat === undefined) {
       await ctx.fs.writeText(target, content, { kind: 'createIfAbsent' }, exec.signal, policy)
-    } else if (stat.type !== 'file' || !matchesArtifact(await ctx.fs.readText(target, exec.signal), sha256)) {
-      throw new WorkflowError(`已有不同内容的产物 ${target.displayPath}，请回退该阶段开启新修订。`)
+    } else {
+      const existing = await ctx.fs.readText(target, exec.signal)
+      if (doc.original !== undefined && existing !== doc.original) {
+        throw new WorkflowError(path + ' 在评审期间已变化，请重新提交。')
+      }
+      if (!matchesArtifact(existing, sha256)) {
+        await ctx.fs.writeText(target, content, { kind: 'replaceIfVersion', version: stat.version }, exec.signal, policy)
+      }
     }
-    files.push({ path: join(folder, doc.name), sha256 })
+    files.push({ path, sha256 })
   }
   return files
 }
@@ -319,9 +343,9 @@ function destinations({ name, arguments: args }) {
 
 function shellDenial(task, args) {
   const command = typeof args?.command === 'string' ? args.command.trim() : ''
-  const draftDirectory = stageDraftDirectory(task, stageOf(task))
-  if (draftDirectory && /^mkdir\s/u.test(command ?? '') && command.includes(draftDirectory)) {
-    return `阶段草稿用 write 写入 ${draftDirectory} 下的模板文件，宿主会创建父目录。完成后用 report 的 draftArtifacts 提交。`
+  const artifactDirectory = editableDirectory(task, stageOf(task))
+  if (artifactDirectory && /^mkdir\s/u.test(command ?? '') && command.includes(artifactDirectory)) {
+    return `阶段产物用 write 写入 ${artifactDirectory} 下的模板文件，宿主会创建父目录。完成后调用 report。`
   }
   const next = '\n下一步：td_aidlc({"action":"next"})。按返回的阶段指令处理，获得授权后再判断该命令是否适用。'
   if (task.pending) return '当前有待确认的阶段产物，先处理审批。' + next
@@ -338,20 +362,31 @@ function approvedPath(workspace, path) {
   return target
 }
 
-function verifyImplementationPaths(workspace, task, implementation, previouslyApproved = []) {
+function verifyImplementationPaths(workspace, task, implementation, previouslyApproved = [], issues) {
   const { paths, newPaths, checks } = implementation
   const roots = [...new Set([task.scanRepoPath ?? task.codebaseScan?.reposPath, ...checks.map(check => check.cwd)].filter(isProjectPath))]
   const problems = []
+  function checkedPath(path) {
+    try {
+      return approvedPath(workspace, path)
+    } catch (error) {
+      if (!(error instanceof WorkflowError) || !issues) throw error
+      issues.push(error)
+      return null
+    }
+  }
   for (const { id, cwd } of [...checks, ...(implementation.writeCommands ?? [])]) {
-    if (cwd === '.') continue
-    const path = approvedPath(workspace, cwd)
+    if (cwd === '.' || !isProjectPath(cwd)) continue
+    const path = checkedPath(cwd)
+    if (!path) continue
     const entry = lstatSync(path, { throwIfNoEntry: false })
     if (!entry?.isDirectory() && (entry || !implementation.scope && !newPaths?.some(file => file.startsWith(cwd + '/')))) {
       problems.push(`${id} 的执行目录 ${cwd} 不存在或不是普通目录。`)
     }
   }
   for (const path of paths) {
-    const target = approvedPath(workspace, path)
+    const target = checkedPath(path)
+    if (!target) continue
     const entry = lstatSync(target, { throwIfNoEntry: false })
     if (entry?.isFile()) continue
     if (entry) {
@@ -371,21 +406,22 @@ function verifyImplementationPaths(workspace, task, implementation, previouslyAp
       problems.push(`${path} 在工作区内不存在。请核对修改或删除的路径；如果是新增文件，请将它列入 implementation.newPaths。`)
     }
   }
-  if (problems.length) throw new WorkflowError(`编码计划文件范围需要修正。\n${problems.join('\n')}`)
+  if (issues) issues.push(...problems.map(message => new WorkflowError(message)))
+  else if (problems.length) throw new WorkflowError(`编码计划文件范围需要修正。\n${problems.join('\n')}`)
 }
 
 function workflowDestination(path, cwd) {
-  const [root, area, intent, section] = relative(cwd, resolve(cwd, path)).split(sep)
+  const [root, area, intent] = relative(cwd, resolve(cwd, path)).split(sep)
   if (root !== 'aidlc') return undefined
   if (area === 'codekb') return { managed: true }
-  if (area === 'intents' && intent) return { intent, draft: section === '.drafts' }
+  if (area === 'intents' && intent) return { intent }
 }
 
-function draftPath(workspace, path) {
+function regularFileInfo(workspace, path) {
   const target = approvedPath(workspace, path)
   const info = lstatSync(target, { throwIfNoEntry: false })
   if (info && (!info.isFile() || info.nlink !== 1)) {
-    throw new WorkflowError(`草稿 ${path} 必须是普通文件，且不能是硬链接。`)
+    throw new WorkflowError(`产物 ${path} 必须是普通文件，且不能是硬链接。`)
   }
   return info
 }
@@ -417,9 +453,10 @@ export function apply(ctx) {
   }
   function held(task, outcome) {
     const key = targetKey(task, outcome)
-    if (refusals.get(key) !== 2) return
+    const refusal = refusals.get(key)
+    if (refusal?.count !== 2) return
     const label = outcome === 'skip' ? '跳过' : '提交'
-    return { kind: 'waiting', reason: 'refusal_limit', outcome, refusals: 2,
+    return { kind: 'waiting', reason: 'refusal_limit', outcome, refusals: 2, repeatedIssues: refusal.repeated.slice(0, 8).map(issue => issue.slice(0, 300)),
       notice: `本阶段的${label}已被拒绝两次，请停止重试。用户可发送“放弃本次${label}”结束此尝试，已保存的产物和审批状态保持不变。` }
   }
   function stageDirective(snapshot, args) {
@@ -436,9 +473,14 @@ export function apply(ctx) {
   function correction(report, result, session) {
     const { task, outcome } = report
     const key = targetKey(task, outcome)
-    const count = Math.min(2, (refusals.get(key) ?? 0) + 1)
-    refusals.set(key, count)
-    const { issues, checks, details, errorCode } = compactReceipt(result, session)
+    const previous = refusals.get(key)
+    const byIssue = stageOf(task).id === '2.5' && outcome === 'submit'
+    const { issueKeys, ...feedback } = result
+    const keys = new Set(issueKeys ?? result.issues)
+    const repeated = result.issues.filter((issue, index) => previous?.keys.has(issueKeys?.[index] ?? issue))
+    const count = previous && (!byIssue || repeated.length) ? 2 : 1
+    refusals.set(key, { count, keys, repeated })
+    const { issues, checks, details, errorCode } = compactReceipt(feedback, session)
     const revision = result.revision ?? task.revision
     const stage = stageOf(task).id
     const reportId = [task.id, stage, revision, outcome].join(':')
@@ -460,7 +502,7 @@ export function apply(ctx) {
     const budgetText = (value, length) => typeof value === 'string' ? value.slice(0, length) : value
     function brief(task) {
       const result = {}
-      for (const key of ['id', 'title', 'route', 'status', 'revision', 'intentDirectory', 'draftDirectory', 'decision',
+      for (const key of ['id', 'title', 'route', 'status', 'revision', 'intentDirectory', 'artifactDirectory', 'decision',
         'committed', 'errorCode', 'memoryPath', 'automaticRepair', 'readyUnits', 'nextActions', 'readTools', 'approvedWriteCommandIds', 'mode']) {
         if (task[key] !== undefined) result[key] = task[key]
       }
@@ -537,6 +579,8 @@ export function apply(ctx) {
   async function upstreamDocuments(workspace, task, signal) {
     const content = new Map()
     for (const [stage, files] of Object.entries(task.artifacts)) {
+      // 当前阶段的失败报告可继续修改，仅核验上游产物。
+      if (stage === stageOf(task)?.id) continue
       for (const file of files) {
         const name = file.path.split(/[\\/]/).at(-1)
         if (stage === '1.3' && name === 'requirements-analysis-questions.md') {
@@ -800,7 +844,7 @@ export function apply(ctx) {
     const content = required(input.content, '文档内容', 12_000)
     const replace = input.replace
     const target = await artifactTarget(ctx, workspace, path, exec.signal)
-    const file = draftPath(workspace, path)
+    const file = regularFileInfo(workspace, path)
     const info = await ctx.fs.stat(target, exec.signal)
     const before = file ? await ctx.fs.readText(target, exec.signal) : ''
     if (adr && (file || replace !== undefined)) {
@@ -826,7 +870,7 @@ export function apply(ctx) {
     }
     const policy = ctx.get('sandboxPolicy')?.resolve({ session: exec.agent.session })
     const expected = info ? { kind: 'replaceIfVersion', version: info.version } : { kind: 'createIfAbsent' }
-    draftPath(workspace, path)
+    regularFileInfo(workspace, path)
     await ctx.fs.writeText(target, after, expected, exec.signal, policy)
     event(task, '更新需求项目文档', task.owner, { stage: '1.3', path, decisionId: decision.id })
     store.commit(state, task)
@@ -859,6 +903,20 @@ export function apply(ctx) {
     const stage = stageOf(task)
     const pending = task.pending
     if (!pending || !stage.gate) throw new WorkflowError('当前没有待确认的产物。')
+    async function refreshApproval(changed) {
+      const state = store.load(workspace)
+      const current = state.tasks[task.id]
+      if (current?.revision !== task.revision || current.owner !== task.owner || !current.pending) {
+        throw new WorkflowError('审批已更新，请重新查询当前阶段。')
+      }
+      const reason = '待审批产物已变化，原审批失效：' + changed.join('、')
+      invalidateChecks(state, current, reason)
+      const result = await handle(workspace, {
+        action: 'submit', taskId: task.id, stage: stage.id, revision: current.revision,
+        summary: pending.summary, ...pending.inputs,
+      }, { ...exec, report: undefined, approvalChange: reason })
+      return { ...result, notice: [reason, result.notice].filter(Boolean).join('。') }
+    }
     async function checksChanged() {
       if (pending.checksDigest === undefined) return false
       const configuration = await qualityChecks(ctx, artifactTarget, workspace, stage, exec.signal, parseYaml)
@@ -930,6 +988,8 @@ export function apply(ctx) {
         return invalidateChecks(state, current, changedAfterLearning)
       }
     }
+    const beforeQuestion = await changedArtifacts(ctx, workspace, task, exec.signal)
+    if (beforeQuestion.length) return refreshApproval(beforeQuestion)
     const files = [...pending.files.map(file => file.path), memoryPath].map(path => {
       const destination = join(workspace, path).split(sep).map(encodeURIComponent).join('/')
       return `- [${basename(path)}](<${destination}>)`
@@ -939,8 +999,9 @@ export function apply(ctx) {
     const choices = [[approve, pending.followUp ? '发布计划将记录此风险和补验要求。' : '推进到下一阶段。'],
       ['要求修改', '保留本次产物，重新完善当前阶段。'], ['稍后处理', '保留待确认状态。']]
     const answer = await ask(exec, `${task.title} · ${stage.id} ${stage.name}（${stage.gate}）`, choices,
-      [pending.summary, pending.review ? `评审：${pending.review.state}，${pending.review.findings.length} 条建议。` : '',
+      [exec.approvalChange, pending.summary, pending.review ? `评审：${pending.review.state}，${pending.review.findings.length} 条建议。` : '',
         ...(pending.checkNotices ?? []), ...(pending.implementation ? [
+          ...(pending.implementation.serialUnits ?? []).map(unit => unit.id + ' 改为主对话串行实施，原因是' + unit.reason),
           '实施范围\n' + (pending.implementation.scope || pending.implementation.paths.join('\n') || '详见编码计划。'),
           ...(pending.implementation.newPaths === undefined ? [] : [
             '其中拟新增文件\n' + (pending.implementation.newPaths.join('\n') || '无。'),
@@ -971,7 +1032,8 @@ export function apply(ctx) {
     } else {
       const changed = await staleSubmission()
       if (changed) return invalidateChecks(state, current, changed)
-      await verifyArtifacts(ctx, workspace, pending.files, exec.signal)
+      const afterAnswer = await changedArtifacts(ctx, workspace, current, exec.signal)
+      if (afterAnswer.length) return refreshApproval(afterAnswer)
       current.artifacts[stage.id] = pending.files
       if (['unverified', 'failed'].includes(pending.outcome)) {
         current.testRisk = { outcome: pending.outcome, summary: pending.summary, followUp: pending.followUp,
@@ -1043,6 +1105,7 @@ export function apply(ctx) {
     proposed.unitPaths = proposed.unitPaths.filter(unit => !existing.includes(unit))
     const units = (task.units ?? []).map(unit => ({ ...unit, completion: existing.some(item => item.id === unit.id) ? unit.completion : undefined }))
     const next = implementationPlan(proposed, { units }, [])
+    if (previous.serialUnits) next.serialUnits = previous.serialUnits
     next.unitPaths.push(...existing)
     verifyImplementationPaths(workspace, task, next, previous.paths)
     if (JSON.stringify(previous) === JSON.stringify(next)) throw new WorkflowError('局部修订未改变编码计划。')
@@ -1068,7 +1131,7 @@ export function apply(ctx) {
     const oldDigest = task.planDigest
     const files = await writeArtifacts(ctx, workspace, task, [{ name: '编码计划修订.json',
       content: JSON.stringify({ reason, previous: oldDigest, amendment, implementation: next }, null, 2) + '\n' }], exec)
-    task.artifacts['2.5'].push(...files)
+    task.artifacts['2.5'] = task.artifacts['2.5'].filter(file => file.path !== files[0].path).concat(files)
     const comparison = { ...task, implementation: next }
     task.planDigest = approvalDigest(next, task.artifacts['2.5'])
     task.verification = Object.fromEntries(Object.entries(task.verification ?? {}).filter(([id, run]) => {
@@ -1506,7 +1569,7 @@ export function apply(ctx) {
         store.commit(state, current)
         return { notice: '仓库知识库未覆盖本次范围。调用 analyze_reverse 查证后提交九份逆向分析文档。', ...taskView(current) }
       }
-      args = { ...args, action: 'submit', stage: stage.id, artifacts: cachedScan.docs,
+      args = { ...args, action: 'submit', stage: stage.id,
         summary: '自动复用覆盖本次范围且与当前代码基线一致的仓库知识库。' }
     }
     if (args.action === 'remember') {
@@ -1615,15 +1678,15 @@ export function apply(ctx) {
       if (outstanding.length) throw new WorkflowError(`请用 complete_unit 登记剩余工作单元：${outstanding.map(unit => unit.id).join('、')}。`)
     }
     const submission = await submissionInput(current, stage, args, async name => {
-      const directory = stageDraftDirectory(current, stage)
-      if (!directory) throw new WorkflowError('当前阶段无法提交草稿。')
+      const directory = editableDirectory(current, stage)
+      if (!directory) throw new WorkflowError('当前阶段无法提交产物。')
       const path = join(directory, name)
-      const info = draftPath(workspace, path)
-      if (!info) throw new WorkflowError(`草稿文件 ${path} 缺失。`)
-      if (info.size > 640_000) throw new WorkflowError(`草稿文件 ${path} 超出大小限制。`)
+      const info = regularFileInfo(workspace, path)
+      if (!info) return undefined
+      if (info.size > 640_000) throw new WorkflowError(`产物文件 ${path} 超出大小限制。`)
       const target = await artifactTarget(ctx, workspace, path, exec.signal)
       return ctx.fs.readText(target, exec.signal)
-    })
+    }, cachedScan)
     const { issues } = submission
     let { docs } = submission
     let needsClarification = false
@@ -1637,14 +1700,14 @@ export function apply(ctx) {
       const questions = docs.find(doc => doc.name === 'requirements-analysis-questions.md')
       if (questions && history.length) {
         const lines = JSON.stringify(history, null, 2).split('\n').map(line => '    ' + line)
-        questions.content += '\n\n## 原生问答与项目文档记录\n\n' + lines.join('\n') + '\n'
+        generatedSection(questions, '## 原生问答与项目文档记录\n\n' + lines.join('\n'))
       }
       const requirements = docs.find(doc => doc.name === 'requirements.md')
       const documented = history.filter(entry => entry.path)
       if (requirements && documented.length) {
         const references = new Map(documented.map(({ path, decisionId }) => [path, decisionId]))
         const lines = Array.from(references, ([path, decisionId]) => `- ${path}（${decisionId}）`)
-        requirements.content += '\n\n## 本次访谈更新的项目文档\n\n' + lines.join('\n') + '\n'
+        generatedSection(requirements, '## 本次访谈更新的项目文档\n\n' + lines.join('\n'))
       }
     }
     if (current.docRulesVersion === 1 && stage.id !== '3.1') {
@@ -1663,20 +1726,20 @@ export function apply(ctx) {
     }
     let scopes
     let implementation
-    if (stage.id === '2.5' && args.implementation) {
-      try {
-        const unitPlan = docs.find(doc => doc.name === 'unit-execution-plan.json')
-        scopes = unitScopes(unitPlan, current.units ?? [])
+    if (stage.id === '2.5') {
+      const unitPlan = docs.find(doc => doc.name === 'unit-execution-plan.json')
+      const serial = []
+      scopes = await unitScopes(unitPlan, current.units ?? [], workspace, exec, ctx.logger, issues, serial)
+      if (args.implementation) {
         implementation = implementationPlan(args.implementation, current, scopes, issues)
-        verifyImplementationPaths(workspace, current, implementation)
-      } catch (error) {
-        if (!(error instanceof WorkflowError)) throw error
-        ctx.logger.warn('编码计划预检发现问题\n%s', error.stack)
-        issues.push(...(error.cause instanceof AggregateError ? error.cause.errors : [error]))
+        if (serial.length) implementation.serialUnits = serial
+        verifyImplementationPaths(workspace, current, implementation, [], issues)
       }
     }
     if (exec.report && issues.length) {
-      return { issues: issues.map(issue => issue.message), needsClarification, revision: current.revision, id: current.id }
+      for (const issue of issues) ctx.logger.warn('预检发现问题\n%s', issue.stack)
+      return { issues: issues.map(issue => issue.message), issueKeys: issues.map(issue => issue.issueKey ?? issue.message),
+        needsClarification, revision: current.revision, id: current.id }
     }
     assertSubmissionIssues(issues)
     const summary = args.summary.trim()
@@ -1712,11 +1775,11 @@ export function apply(ctx) {
       if (args.test?.failure && outcome !== 'failed') throw new WorkflowError('失败诊断只适用于真实失败的验证目标。')
       if (outcome === 'failed') repair = repairCandidate(current, args.test?.failure, evidence)
       const results = docs.find(doc => doc.name === 'test-results.md')
-      results.content += `\n\n## 插件记录的验证结论\n\n${testLabels[outcome]}\n${summary}\n`
-      if (followUp) results.content += `\n发布前补验：${followUp}\n`
-      results.content += `\n代码版本 ${source}\n编码计划 ${current.planDigest}\n\n` + evidence.map(run =>
+      let conclusion = `## 插件记录的验证结论\n\n${testLabels[outcome]}\n${summary}\n`
+      if (followUp) conclusion += `\n发布前补验：${followUp}\n`
+      conclusion += `\n代码版本 ${source}\n编码计划 ${current.planDigest}\n\n` + evidence.map(run =>
         `- ${run.id} · ${run.target} · ${run.cwd} · ${run.command ?? '人工补验'} · ${testLabels[run.outcome]}${run.callId ? ` · ${run.callId}` : ''}`).join('\n') + '\n'
-      results.content += renderRepairLog(current.repairs, repair)
+      generatedSection(results, conclusion + renderRepairLog(current.repairs, repair))
     }
     if (stage.id === '2.5') {
       const repair = current.repairInProgress && current.repairs?.at(-1)
@@ -1848,7 +1911,7 @@ export function apply(ctx) {
       return reopenOrStay(workspace, state, current, repair, files, evidence, source, exec)
     }
     if (stage.gate) {
-      current.pending = { files, summary, ...(implementation === undefined ? {} : { scopes, implementation, source }),
+      current.pending = { files, summary, inputs: { implementation: args.implementation, test: args.test }, ...(implementation === undefined ? {} : { scopes, implementation, source }),
         ...(checksDigest === undefined ? {} : { checksDigest, checkNotices }),
         ...(peerReview ? { review: peerReview } : {}), ...(stage.id === '2.7' ? { outcome, evidence, source, plan: current.planDigest } : {}), ...(followUp ? { followUp } : {}) }
       event(current, '待确认', session, { stage: stage.id, files, checks: sensorResults })
@@ -1944,9 +2007,9 @@ export function apply(ctx) {
           const persisted = tasks[previousTaskId] ?? Object.values(tasks).find(task => task.owner === session && task.status === 'active')
           const active = persisted && taskView(persisted)
           if (active && (args.taskId === undefined || args.taskId === active.id)) {
-            const { stage, revision, stageCalls, draftDirectory } = active
+            const { stage, revision, stageCalls, artifactDirectory } = active
             const committed = active.id !== previousTaskId || revision !== previousRevision
-            Object.assign(result, { stage, revision, stageCalls, committed, ...(draftDirectory ? { draftDirectory } : {}) })
+            Object.assign(result, { stage, revision, stageCalls, committed, ...(artifactDirectory ? { artifactDirectory } : {}) })
             if (args.revision !== undefined && args.revision !== revision && !committed) result.errorCode = 'stale_revision'
           }
         } catch (stateError) {
@@ -2036,7 +2099,15 @@ export function apply(ctx) {
       const workspace = realpathSync(cwd)
       const tasks = Object.values(store.load(workspace).tasks)
       const task = tasks.find(task => task.status === 'active' && task.owner === String(agent.session.id))
-      if (!task || foreground.permits(execution)) return undefined
+      if (!task) {
+        const protectedFiles = tasks.flatMap(item => item.pending?.files ?? [])
+        if (protectedFiles.length && destinations(execution).some(path =>
+          protectedFiles.some(file => resolve(workspace, path) === resolve(workspace, file.path)))) {
+          return '该产物正在等待审批，已冻结。请在任务对话中要求修改。'
+        }
+        return undefined
+      }
+      if (foreground.permits(execution)) return undefined
       if (execution.name === 'subagent') {
         if (task.unitWave) return '当前有待处理的并行批次，请使用 stageCalls.integrate_units 或 stageCalls.discard_unit_wave。'
         const stage = stageOf(task).id
@@ -2068,24 +2139,21 @@ export function apply(ctx) {
         if (execution.name === 'bash' && execution.host === undefined) return shellDenial(task, execution.arguments)
         return '当前工具没有可核对的本地文件操作范围。请使用只读终端、文件工具或获批的验证入口。'
       }
-      const draftDirectory = stageDraftDirectory(task, stage)
-      const draftNames = draftDirectory ? new Set(submissionFiles(stage, task.route).map(file => file.name)) : null
+      const artifactDirectory = editableDirectory(task, stage)
+      const artifactNames = artifactDirectory ? new Set(submissionFiles(stage, task.route).map(file => file.name)) : null
       let projectWrite = false
       for (const path of targets) {
         const folder = workflowDestination(path, workspace)
-        if (folder?.draft) {
+        if (folder?.intent === task.intentDirectory) {
           const local = relative(workspace, resolve(workspace, path)).split(sep).join('/')
-          if (!draftDirectory || local.slice(0, local.lastIndexOf('/')) !== draftDirectory
-            || path.split(/[\\/]/u).includes('..')) return '草稿只允许写入当前任务、阶段和当前修订的 draftDirectory。'
-          if (!draftNames.has(basename(local))) return '草稿文件名必须是本阶段定义的产物。'
-          if (busy.has(workspace)) return '研发流程正在校验或更新状态，请等待完成后再写入草稿。'
-          draftPath(workspace, local)
+          if (!artifactDirectory || local.slice(0, local.lastIndexOf('/')) !== artifactDirectory
+            || path.split(/[\\/]/u).includes('..')) return '仅可编辑当前阶段未冻结的产物，请通过 td_aidlc 的 report 提交。'
+          if (!artifactNames.has(basename(local))) return '文件名必须是本阶段定义的产物。'
+          if (busy.has(workspace)) return '研发流程正在校验或更新状态，请等待完成后再写入。'
+          regularFileInfo(workspace, local)
           continue
         }
-        if (folder?.managed || (folder && tasks.some(item => item.intentDirectory === folder.intent))) {
-          const hint = draftDirectory ? '可先在当前 draftDirectory 写草稿，再用 draftArtifacts 提交文件名。' : ''
-          return `TD-DLC 阶段产物请通过 ${toolName} 的 report 提交。${hint}`
-        }
+        if (folder) return 'TD-DLC 阶段产物请通过 td_aidlc 的 report 提交。'
         projectWrite = true
       }
       if (projectWrite && !implementing) return '当前阶段未授权修改项目文件。'

@@ -30,88 +30,134 @@ function pathsOf(paths) {
   return paths.toSorted()
 }
 
-function text(value, label, max = 4000) {
-  if (typeof value !== 'string' || !value.trim() || value.length > max) throw new WorkflowError(`请提供有效的${label}。`)
-  return value.trim()
-}
-
 export function implementationPlan(input, task, scopes, issues) {
-  const scope = input?.scope === undefined ? undefined : text(input.scope, '实施范围')
-  const paths = pathsOf(input?.paths ?? [...new Set(scopes.flatMap(unit => unit.paths))])
-  const newPaths = input.newPaths === undefined ? undefined : pathsOf(input.newPaths)
-  const testRepairPaths = pathsOf(input?.testRepairPaths ?? [])
-  const generatedPaths = pathsOf(input?.generatedPaths ?? [])
-  const sourceRoots = input.sourceRoots === undefined ? undefined : pathsOf(input.sourceRoots)
-  if (sourceRoots?.some(root => isFrameworkPath(root) || root.split('/').some(part => cacheNames.has(part)))) {
-    throw new WorkflowError('参与验证的仓库根必须位于研发状态和依赖缓存目录之外。')
+  const errors = []
+  function problem(key, message) {
+    const error = new WorkflowError(message)
+    error.issueKey = 'implementation.' + key
+    errors.push(error)
   }
-  const excluded = path => generatedPaths.some(entry => path === entry || path.startsWith(entry + '/'))
-  const rangeIssues = []
+
+  function fileList(field, value) {
+    if (!Array.isArray(value) || value.length > 300) {
+      problem(field + '.size', field + ' 必须是最多 300 项的文件列表。')
+      return []
+    }
+    const files = new Set()
+    for (const path of value) {
+      if (!isProjectPath(path) || files.has(path)) {
+        problem(field + '.path:' + path, field + ' 必须使用不重复的工作区相对路径，需修正 ' + path)
+      } else files.add(path)
+    }
+    return [...files].sort()
+  }
+
+  const scope = typeof input.scope === 'string' ? input.scope.trim() : ''
+  const paths = fileList('paths', input.paths ?? [...new Set(scopes.flatMap(unit => unit.paths))])
+  if ((!scope && !paths.length) || scope.length > 4000 || (input.scope !== undefined && !scope)) {
+    problem('scope', '请在 implementation.scope 概述实施范围，最多 4000 字符。')
+  }
+  const newPaths = input.newPaths === undefined ? undefined : fileList('newPaths', input.newPaths)
+  const testRepairPaths = fileList('testRepairPaths', input.testRepairPaths ?? [])
+  const generatedPaths = fileList('generatedPaths', input.generatedPaths ?? [])
+  const sourceRoots = input.sourceRoots === undefined ? undefined : fileList('sourceRoots', input.sourceRoots)
+  if (sourceRoots?.some(root => isFrameworkPath(root) || root.split('/').some(part => cacheNames.has(part)))) {
+    problem('sourceRoots', '参与验证的仓库根必须位于研发状态和依赖缓存目录之外。')
+  }
+  const excluded = path => generatedPaths.some(entry => covers(entry, path))
   for (const [field, entries] of [['implementation.newPaths', newPaths ?? []], ['implementation.testRepairPaths', testRepairPaths],
     ['unit-execution-plan.json', scopes.flatMap(unit => unit.paths)]]) {
-    const missing = entries.filter(path => !paths.includes(path))
-    if (missing.length) rangeIssues.push(`${field} 的下列文件必须包含在 implementation.paths 中：${missing.join('、')}。`)
+    for (const path of entries) {
+      if (!paths.includes(path)) problem(field + '.missing:' + path, field + ' 的文件必须包含在 implementation.paths 中：' + path)
+    }
   }
-  const overlaps = paths.filter(excluded)
-  if (overlaps.length) rangeIssues.push(`implementation.generatedPaths 覆盖了编码文件：${overlaps.join('、')}。请缩小生成物范围。`)
+  for (const path of paths.filter(excluded)) {
+    problem('generatedPaths.overlap:' + path, 'implementation.generatedPaths 覆盖了编码文件：' + path + '。请缩小生成物范围。')
+  }
   const ids = new Set()
   const units = task.units ?? []
   const pendingUnits = units.filter(unit => !unit.completion)
   const requestedUnits = input.unitPaths ?? pendingUnits.map(unit => ({
     id: unit.id, paths: scopes.find(item => item.id === unit.id)?.paths ?? [],
   }))
-  if (!pendingUnits.length && Array.isArray(requestedUnits) && requestedUnits.length) {
-    throw new WorkflowError('当前任务没有待实施工作单元，请省略 implementation.unitPaths 或传空数组。')
-  }
-  if (!Array.isArray(requestedUnits) || requestedUnits.length > units.length) {
-    throw new WorkflowError('工作单元的文件范围无效。')
-  }
-  const unitPaths = requestedUnits.map(unit => ({ id: unit?.id, paths: pathsOf(unit?.paths) }))
-  if (unitPaths.some(unit => !pendingUnits.some(item => item.id === unit.id) || unit.paths.some(path => !paths.includes(path)))
-    || new Set(unitPaths.map(unit => unit.id)).size !== unitPaths.length
-    || pendingUnits.some(unit => !unitPaths.some(item => item.id === unit.id))
-    || scopes.some(scope => scope.paths.some(path => !unitPaths.find(unit => unit.id === scope.id)?.paths.includes(path)))) {
-    throw new WorkflowError('每个待实施工作单元需要独立的文件范围，并行范围须包含在该单元的批准范围内。')
-  }
-  if (!Array.isArray(input?.checks) || input.checks.length < 1 || input.checks.length > 40) {
-    throw new WorkflowError('编码计划必须列出 1 到 40 项验证目标。')
-  }
-  const checks = input.checks.map(check => {
-    const id = text(check?.id, '验证编号', 48)
-    const target = text(check.target, '验证目标', 600)
-    const cwd = check.cwd ?? '.'
-    const unitId = check.unitId
-    const command = check.command === undefined || check.command === '' ? undefined : text(check.command, `验证目标 ${id} 的命令`)
-    const timeoutMs = check.timeoutMs ?? 120_000
-    if (!/^[\w-]+$/.test(id) || ids.has(id) || (cwd !== '.' && !isProjectPath(cwd)) || excluded(cwd)
-      || (unitId !== undefined && !units.some(unit => unit.id === unitId))
-      || !Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 300_000) {
-      throw new WorkflowError(`验证目标 ${id} 的编号、工作目录、单元或超时无效。`)
+  const unitPaths = []
+  if (!Array.isArray(requestedUnits)) {
+    problem('unitPaths', '工作单元的文件范围无效。')
+  } else if (!pendingUnits.length && requestedUnits.length) {
+    problem('unitPaths', '当前任务没有待实施工作单元，请省略 implementation.unitPaths 或传空数组。')
+  } else {
+    for (const unit of requestedUnits) {
+      const id = unit?.id
+      const files = fileList('unitPaths.' + id, unit?.paths)
+      if (!pendingUnits.some(item => item.id === id) || unitPaths.some(item => item.id === id)
+        || files.some(path => !paths.includes(path))) {
+        problem('unitPaths.' + id, '请核对单元 ' + id + ' 的编号和批准文件范围。')
+      }
+      unitPaths.push({ id, paths: files })
     }
-    if (unitId !== undefined && !command) rangeIssues.push(`验证目标 ${id} 属于单元 ${unitId}，请填写 implementation.checks 中该目标的 command。`)
-    ids.add(id)
-    return { id, target, cwd, ...(command ? { command, timeoutMs } : {}), ...(unitId ? { unitId } : {}) }
-  })
-  const unchecked = pendingUnits.filter(unit => !checks.some(check => check.unitId === unit.id && check.command))
-  if (unchecked.length) rangeIssues.push(`每个待完成的工作单元至少需要一项可执行的验证命令，缺少命令的单元：${unchecked.map(unit => unit.id).join('、')}。`)
-  const rangeErrors = rangeIssues.map(issue => new WorkflowError(issue))
-  if (issues) issues.push(...rangeErrors)
-  else if (rangeErrors.length) throw new WorkflowError(rangeIssues.join('\n'), { cause: new AggregateError(rangeErrors) })
-  let writeCommands
-  if (input.writeCommands !== undefined) {
-    if (!Array.isArray(input.writeCommands) || input.writeCommands.length > 20) throw new WorkflowError('写入命令最多允许 20 项。')
-    writeCommands = input.writeCommands.map(entry => {
-      const id = text(entry?.id, '写入命令编号', 48)
-      const cwd = entry.cwd ?? '.'
-      const outputs = pathsOf(entry.paths)
-      if (!/^[\w-]+$/u.test(id) || ids.has(id) || (cwd !== '.' && !isProjectPath(cwd))
-        || !outputs.length || outputs.some(path => !paths.includes(path))) {
-        throw new WorkflowError(`写入命令 ${id} 需要唯一编号、有效工作目录及明确的已批准文件范围。`)
+    for (const { id } of pendingUnits) {
+      const allowed = unitPaths.find(item => item.id === id)
+      if (!allowed || scopes.find(item => item.id === id)?.paths.some(path => !allowed.paths.includes(path))) {
+        problem('unitPaths.coverage.' + id, '单元 ' + id + ' 缺少文件范围或未覆盖并行计划。')
+      }
+    }
+  }
+  const checks = []
+  if (!Array.isArray(input.checks) || !input.checks.length || input.checks.length > 40) {
+    problem('checks.size', '编码计划必须列出 1 到 40 项验证目标。')
+  } else {
+    for (const [index, check] of input.checks.entries()) {
+      const id = typeof check?.id === 'string' ? check.id.trim() : ''
+      const field = 'checks[' + index + ']'
+      const unitId = check?.unitId
+      const key = 'checks.' + (unitId ?? '') + '.' + (id || index)
+      const target = typeof check?.target === 'string' ? check.target.trim() : ''
+      const cwd = check?.cwd ?? '.'
+      const command = typeof check?.command === 'string' ? check.command.trim() : ''
+      const timeoutMs = check?.timeoutMs ?? 120_000
+      if (!/^[\w-]{1,48}$/.test(id) || ids.has(id)) problem('checks.' + (unitId ?? '') + '.' + index + '.id', field + '.id 为空、重复或格式无效。')
+      if (!target || target.length > 600) problem(key + '.target', field + '.target 需要 1 至 600 字符的验证目标。')
+      if ((cwd !== '.' && !isProjectPath(cwd)) || excluded(cwd)) problem(key + '.cwd', field + '.cwd 工作目录无效。')
+      if (unitId !== undefined && !units.some(unit => unit.id === unitId)) problem(key + '.unitId', field + '.unitId 未定义：' + unitId)
+      if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 300_000) {
+        problem(key + '.timeoutMs', field + '.timeoutMs 应在 1000 至 300000 之间。')
+      }
+      if (command.length > 4000 || (check?.command !== undefined && check.command !== '' && !command)) {
+        problem(key + '.command', field + '.command 需要有效的命令。')
+      } else if (unitId !== undefined && !command) {
+        problem(key + '.command', '验证目标 ' + id + ' 属于单元 ' + unitId + '，请填写 implementation.checks 中该目标的 command。')
       }
       ids.add(id)
-      return { id, cwd, command: text(entry.command, '写入命令'), paths: outputs }
-    })
+      checks.push({ id, target, cwd, ...(command ? { command, timeoutMs } : {}), ...(unitId ? { unitId } : {}) })
+    }
   }
+  for (const unit of pendingUnits) {
+    if (!checks.some(check => check.unitId === unit.id && check.command)) {
+      problem('checks.missing.' + unit.id, '每个待完成的工作单元至少需要一项可执行的验证命令，缺少命令的单元：' + unit.id)
+    }
+  }
+  let writeCommands
+  if (input.writeCommands !== undefined) {
+    if (!Array.isArray(input.writeCommands) || input.writeCommands.length > 20) {
+      problem('writeCommands.size', '写入命令最多允许 20 项。')
+    } else {
+      writeCommands = input.writeCommands.map((entry, index) => {
+        const id = entry?.id
+        const cwd = entry?.cwd ?? '.'
+        const outputs = fileList('writeCommands.' + index + '.paths', entry?.paths)
+        const command = entry?.command
+        if (typeof id !== 'string' || !/^[\w-]{1,48}$/u.test(id) || ids.has(id) || (cwd !== '.' && !isProjectPath(cwd))
+          || !outputs.length || outputs.some(path => !paths.includes(path))
+          || typeof command !== 'string' || !command.trim() || command.length > 4000) {
+          problem('writeCommands.' + index, '写入命令 ' + id + ' 需要唯一编号、有效命令、工作目录及明确的已批准文件范围。')
+        }
+        ids.add(id)
+        return { id, cwd, command, paths: outputs }
+      })
+    }
+  }
+  if (issues) issues.push(...errors)
+  else if (errors.length) throw new WorkflowError(errors.map(error => error.message).join('\n'), { cause: new AggregateError(errors) })
   return { paths, ...(scope && { scope }), ...(newPaths === undefined ? {} : { newPaths }), unitPaths, testRepairPaths, generatedPaths,
     ...(sourceRoots === undefined ? {} : { sourceRoots }), ...(writeCommands === undefined ? {} : { writeCommands }), checks }
 }
