@@ -67,8 +67,7 @@ function mountGitView(gitCall, language = () => "zh") {
       index = 0;
       dirty = false;
       effects = [];
-      const tree = GitView({ sessionId: "session", useSessions: (select) =>
-        select({ byId: { session: { cwd: "/workspace" } } }) });
+      const tree = GitView({ sessionId: "session", sessionCwd: "/workspace" });
       effects.forEach((effect) => effect());
       await setImmediate();
       if (!dirty) return tree;

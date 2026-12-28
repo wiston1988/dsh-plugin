@@ -234,7 +234,7 @@ test('主会话文件视图保留文件树并在同一区域预览', async ({ pa
   await expect(workbench.locator('.cm-content:visible')).toContainText('hello from the mount lane')
 })
 
-test('右侧栏 Git 卡片切到当前会话，拖宽后显示完整目录', async ({ page }) => {
+test('右侧栏 Git 卡片打开侧栏，会话 Git 页签打开主区', async ({ page }) => {
   test.skip(process.env.DSH_TEST_GIT_TARBALL === undefined, '此用例需要同时挂载 Git Graph')
   await page.setViewportSize({ width: 1680, height: 900 })
   const stagedDirectory = 'modules/nested-directory/staged-file'
@@ -259,10 +259,16 @@ test('右侧栏 Git 卡片切到当前会话，拖宽后显示完整目录', asy
   const card = guide.locator('[data-sidebar-right-guide-entry="git-graph-guide"]')
   await expect(card).toContainText(description)
   await card.click()
-  await expect(page.locator('[data-conversation-tabs]:visible').getByRole('tab', { name: 'Git', exact: true }))
-    .toHaveAttribute('aria-selected', 'true')
-  await expect(guide).toBeVisible()
-  const view = page.locator('[data-git-view]')
+  const sidebar = page.locator('[data-git-sidebar]:visible')
+  const tabs = page.locator('[data-conversation-tabs]:visible')
+  const gitTab = tabs.getByRole('tab', { name: 'Git', exact: true })
+  const chatTab = tabs.getByRole('tab', { name: /^(?:Chat|对话)$/ })
+  await expect(sidebar.getByRole('button', { name: `${stagedDirectory}/index.ts` })).toBeVisible()
+  await expect(chatTab).toHaveAttribute('aria-selected', 'true')
+  await expect(guide).toBeHidden()
+  await page.locator('[data-sidebar-right-panel] [data-dockkit-tab][aria-selected="true"] [data-dockkit-tab-close]').click()
+  await gitTab.click()
+  const view = page.locator('[data-conversation-scroll] [data-git-view]')
   const stagedRow = view.locator('.dshGitStagedSection').getByRole('button', { name: `${stagedDirectory}/index.ts` })
   const unstagedRow = view.getByRole('button', { name: `${unstagedDirectory}/index.ts` })
   const directory = stagedRow.locator('.dshGitWorkFileDirectory')
@@ -286,8 +292,7 @@ test('右侧栏 Git 卡片切到当前会话，拖宽后显示完整目录', asy
   await expect.poll(() => unstagedRow.locator('.dshGitWorkFileDirectory')
     .evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
 
-  const tabs = page.locator('[data-conversation-tabs]:visible')
-  await tabs.getByRole('tab', { name: /^(?:Chat|对话)$/ }).click()
+  await chatTab.click()
   const settings = sidebarApi('settings.update')
   try {
     const disableTakeover = await api.post(settings, {
@@ -297,12 +302,13 @@ test('右侧栏 Git 卡片切到当前会话，拖宽后显示完整目录', asy
     })
     expect(disableTakeover.ok()).toBe(true)
     await expect(guide).toBeHidden()
+    await page.locator('[data-sidebar-right-expand]').first().click()
     const nativeGuide = page.locator('[data-sidebar-right-guide]:visible')
-    const nativeCard = nativeGuide.getByRole('button', { name: /^Git / })
-    await expect(nativeCard).toContainText(description)
+    const nativeCard = nativeGuide.locator('[data-sidebar-right-guide-entry="git-graph-guide"]')
     await nativeCard.click()
-    await expect(tabs.getByRole('tab', { name: 'Git', exact: true })).toHaveAttribute('aria-selected', 'true')
-    await expect(nativeGuide).toBeVisible()
+    await expect(sidebar).toBeVisible()
+    await expect(chatTab).toHaveAttribute('aria-selected', 'true')
+    await expect(nativeGuide).toBeHidden()
   }
   finally {
     const restoreTakeover = await api.post(settings, {
@@ -312,6 +318,38 @@ test('右侧栏 Git 卡片切到当前会话，拖宽后显示完整目录', asy
     })
     expect(restoreTakeover.ok()).toBe(true)
   }
+})
+
+test('新会话的右侧栏 Git 卡片随工作区切换', async ({ page }) => {
+  test.skip(process.env.DSH_TEST_GIT_TARBALL === undefined, '此用例需要同时挂载 Git Graph')
+  await page.setViewportSize({ width: 1680, height: 900 })
+  const nextTitle = 'next-git-workspace'
+  const nextPath = join(WORKSPACE_PATH, '..', nextTitle)
+  const workspaces = [
+    [WORKSPACE_PATH, 'git-workspace-a.txt'],
+    [nextPath, 'git-workspace-b.txt'],
+  ] as const
+  for (const [path, file] of workspaces) {
+    mkdirSync(path, { recursive: true })
+    execFileSync('git', ['init', '-q'], { cwd: path })
+    writeFileSync(join(path, file), file)
+  }
+  await gotoPage(page)
+  await dismissOnboarding(page)
+  await page.getByRole('button', { name: /^(New session|新建会话)$/i }).first().click()
+  const workspaceChip = page.getByRole('button', { name: /^(Choose workspace|选择工作区)$/ })
+  await expect(workspaceChip).toHaveText('workspace')
+  await hostRpc(api, 'workspace.create', { path: nextPath })
+  await page.locator('[data-sidebar-right-expand]').first().click()
+  await page.locator('[data-dsh-guide-grid]:visible [data-sidebar-right-guide-entry="git-graph-guide"]').click()
+  const sidebar = page.locator('[data-git-sidebar]:visible')
+  await expect(sidebar.getByRole('button', { name: 'git-workspace-a.txt', exact: true })).toBeVisible()
+
+  await workspaceChip.click()
+  await page.getByRole('menuitem', { name: nextTitle, exact: true }).click()
+  await expect(sidebar.getByRole('button', { name: 'git-workspace-b.txt', exact: true })).toBeVisible()
+  await expect(sidebar.getByRole('button', { name: 'git-workspace-a.txt', exact: true })).toHaveCount(0)
+  await expect(page.locator('[data-conversation-scroll] [data-git-view]')).toHaveCount(0)
 })
 
 test('宽表格的发布计划预览保留右侧文件树', async ({ page }) => {
