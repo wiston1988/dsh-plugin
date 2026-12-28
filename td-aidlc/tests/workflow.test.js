@@ -302,7 +302,10 @@ test('阶段结果提供当前修订和草稿入口，草稿经过正式提交�
   const h = await harness(t)
   h.answers.push('开始')
   const scan = await h.run({ action: 'start', route: 'express', title: '调整订单查询', request: '调整订单查询。' })
-  assert.deepEqual(scan.readTools, ['grep', 'glob', 'read'])
+  assert.deepEqual(scan.readTools, ['grep', 'glob', 'read', 'readonly_bash'])
+  assert.match(h.guard({ name: 'subagent' }), /主对话.*readonly_bash/)
+  assert.match(h.guard({ name: 'bash', arguments: { command: 'git status --short', workdir: 'service-a' } }),
+    /readonly_bash.*\{"command":"git status --short","workdir":"service-a"\}/s)
   const checked = await h.run({ ...scan.stageCalls.check_codekb, scan: { reposPath: '.', paths: ['.'] } })
   assert.equal(checked.stageCalls.submit.revision, scan.revision + 1)
   assert.notEqual(checked.draftDirectory, scan.draftDirectory)
@@ -1112,7 +1115,8 @@ test('并行子 Agent 在第一批同时运行，按批准范围合入后才放�
     implementation: { ...fixtureImplementation(task), paths: scopes.flatMap(unit => unit.paths), unitPaths: scopes },
     artifacts: [...fixtureDocuments(task.stage), { name: 'unit-execution-plan.json', content: JSON.stringify({ units: scopes }) }],
   })
-  const dispatch = () => h.run({ action: 'dispatch_units', revision: task.revision })
+  assert.match(h.guard({ name: 'subagent' }), /dispatch_units/)
+  const dispatch = () => h.run(task.stageCalls.dispatch_units)
   const wave = dispatch()
   const waitFor = async count => {
     for (let attempt = 0; started.length < count && attempt < 150; attempt++) {
@@ -1126,8 +1130,12 @@ test('并行子 Agent 在第一批同时运行，按批准范围合入后才放�
   releases.get('U2')()
   task = await wave
   assert.deepEqual(task.unitWave.units, ['U1', 'U2'])
-  assert.match((await dispatch()).error, /上一批/)
-  const integrate = () => h.run({ action: 'integrate_units', revision: task.revision })
+  assert.equal(task.stageCalls.dispatch_units, undefined)
+  assert.equal(task.stageCalls.amend_plan, undefined)
+  assert.deepEqual(task.stageCalls.integrate_units, { action: 'integrate_units', revision: task.revision })
+  assert.deepEqual(task.stageCalls.discard_unit_wave, { action: 'discard_unit_wave', revision: task.revision })
+  assert.match((await h.run({ action: 'dispatch_units', revision: task.revision })).error, /上一批/)
+  const integrate = () => h.run(task.stageCalls.integrate_units)
   const first = await projectFile(h, 'service-a/first.txt', 'someone else\n')
   assert.match((await integrate()).error, /已变化/)
   assert.equal(await readFile(first, 'utf8'), 'someone else\n')
@@ -1277,6 +1285,11 @@ test('原阶段修订只重新授权差异并保留其他检查的通过证据',
   implementation.checks.push({ id: 'build', target: '构建', command: 'npm run build' })
   h.answers.push('确认并继续')
   task = await submit(h, task, { implementation })
+  const denial = h.guard({ name: 'bash', arguments: { command: 'mkdir generated' } })
+  const retry = JSON.parse(denial.split('\n').at(-1))
+  assert.equal(retry.action, 'amend_plan')
+  assert.equal(retry.revision, task.revision)
+  assert.deepEqual(retry.amendment.writeCommands, [{ id: '', command: '', cwd: '.', paths: [] }])
   task = await advanceTo(h, task, '2.7')
   task = await h.verify(task, 0, 'build')
   const buildCall = task.verification[0].callId

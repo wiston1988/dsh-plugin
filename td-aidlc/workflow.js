@@ -58,17 +58,49 @@ export function stageDraftDirectory(task, stage) {
   return `aidlc/intents/${task.intentDirectory}/.drafts/${stage.id}/r${task.revision}`
 }
 
+export function writeCommandAmendmentCall(revision) {
+  return {
+    action: 'amend_plan', revision, reason: '',
+    amendment: { writeCommands: [{ id: '', command: '', cwd: '.', paths: [] }] },
+  }
+}
+
+export function canDispatchUnits(task) {
+  const ready = new Set(readyUnits(task).map(unit => unit.id))
+  return task.unitScopes?.some(scope => ready.has(scope.id)) === true
+}
+
+export function allowsWriteCommandPath(task, stageId, path) {
+  if (stageId === '2.7' && !task.implementation.testRepairPaths.includes(path)) return false
+  const owners = task.implementation.unitPaths.filter(unit => unit.paths.includes(path))
+  return !owners.length || owners.some(unit => !task.units?.find(item => item.id === unit.id)?.completion)
+}
+
 function stageCallsFor(task, stage) {
   if (task.pending) return { review: { action: 'review' } }
+  const revision = task.revision
   const calls = {}
   if (isVerificationStage(stage.id) && task.implementation?.checks.some(check => check.command)) {
-    calls.run_verification = { action: 'run_verification', revision: task.revision }
+    calls.run_verification = { action: 'run_verification', revision }
   }
-  if (isVerificationStage(stage.id) && task.implementation?.writeCommands?.length) {
-    calls.run_write_command = { action: 'run_write_command', revision: task.revision, writeCommandId: '' }
+  if (stage.id === '2.6' && task.unitWave) {
+    return {
+      ...calls,
+      integrate_units: { action: 'integrate_units', revision },
+      discard_unit_wave: { action: 'discard_unit_wave', revision },
+    }
+  }
+  if (isVerificationStage(stage.id) && task.implementation) {
+    calls.amend_plan = { action: 'amend_plan', revision, reason: '', amendment: {} }
+    const writers = (task.implementation.writeCommands ?? []).filter(command =>
+      command.paths.every(path => allowsWriteCommandPath(task, stage.id, path)))
+    if (writers.length) {
+      calls.run_write_command = { action: 'run_write_command', revision, writeCommandId: writers.length === 1 ? writers[0].id : '' }
+    }
   }
   if (stage.id === '2.6' && task.units?.some(unit => !unit.completion)) {
-    return { ...calls, complete_unit: { action: 'complete_unit', revision: task.revision, unitId: '', summary: '' } }
+    if (canDispatchUnits(task)) calls.dispatch_units = { action: 'dispatch_units', revision }
+    return { ...calls, complete_unit: { action: 'complete_unit', revision, unitId: '', summary: '' } }
   }
   if (stage.id === '1.1') {
     calls.check_codekb = { action: 'check_codekb', revision: task.revision, scan: { reposPath: '', paths: [] } }
@@ -84,7 +116,7 @@ function stageCallsFor(task, stage) {
   if (stage.id === '2.5') {
     const unitIds = (task.units ?? []).filter(unit => !unit.completion).map(unit => unit.id)
     submit.implementation = {
-      paths: [], newPaths: [],
+      paths: [], newPaths: [], writeCommands: [],
       checks: unitIds.length ? unitIds.map(unitId => ({ id: '', target: '', unitId, command: '' })) : [{ id: '', target: '' }],
       ...(task.repairInProgress && task.repairs?.at(-1)?.sourceRoots?.length
         ? { sourceRoots: task.repairs.at(-1).sourceRoots } : {}),
@@ -112,7 +144,7 @@ export function taskView(task) {
     playbook: task.status === 'completed' ? null : stageInstructions(stage, task.route),
     ...(task.status === 'active' && stage ? {
       stageCalls: stageCallsFor(task, stage),
-      ...(stage.id === '1.1' ? { readTools: ['grep', 'glob', 'read'] } : {}),
+      readTools: ['grep', 'glob', 'read', 'readonly_bash'],
     } : {}),
     ...(draftDirectory ? { draftDirectory } : {}),
     ...(failures.length ? { nextActions: failures.map(run => ({
