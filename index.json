@@ -77,10 +77,8 @@
           "version": "0.4.1",
           "publishTimestamp": 1798189767,
           "source": {
-            "type": "git",
-            "url": "https://github.com/wiston1988/dsh-plugin",
-            "commit": "48826d699f28284760b9836636d4d4537b35c5d7",
-            "path": "td-aidlc"
+            "type": "npm",
+            "registry": "https://registry.npmjs.org/"
           },
           "engines": {
             "dsh": "0.3.0-rc.3"
@@ -90,10 +88,8 @@
           "version": "0.4.0",
           "publishTimestamp": 1798096827,
           "source": {
-            "type": "git",
-            "url": "https://github.com/wiston1988/dsh-plugin",
-            "commit": "375e320f3846d97cf100b2d7bc04c9934da9cf96",
-            "path": "td-aidlc"
+            "type": "npm",
+            "registry": "https://registry.npmjs.org/"
           },
           "engines": {
             "dsh": "0.3.0-rc.3"

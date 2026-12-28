@@ -20,12 +20,15 @@
    https://raw.githubusercontent.com/wiston1988/dsh-plugin/main/index.json
    ```
 
-4. 在索引菜单中切换到本仓库，选中插件，点击 **安装** 并确认。Git 提交图和增强侧边栏从 npm 获取预构建包。
+4. 在索引菜单中切换到本仓库，选中插件，点击 **安装** 并确认。DSH 从公开 npm 源下载索引中指定版本的插件包。
 
-已安装旧包 `dsh-git-graph` 或 `dsh-better-sidebar` 的用户，请在同一个 profile 卸载对应旧包，再安装带 `@wiston0311/` 前缀的包。迁移后可从该索引更新。也可在「添加插件」中直接输入以下包名：
+已安装旧包 `dsh-git-graph` 或 `dsh-better-sidebar` 的用户，请在同一个 profile 卸载对应旧包，再安装带 `@wiston0311/` 前缀的包。迁移后可从该索引更新。
+
+也可在「添加插件」中直接输入以下包名。
 
 - `@wiston0311/dsh-git-graph`
 - `@wiston0311/dsh-better-sidebar`
+- `td-aidlc`
 
 ## 方式二：下载源码并添加目录
 
