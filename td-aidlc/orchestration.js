@@ -1,0 +1,131 @@
+import { readFileSync } from 'node:fs'
+import { structuredArtifacts } from './artifact-rules.js'
+import { stageInstructions } from './stage-playbooks.js'
+import { routes, stageOf } from './workflow.js'
+import { digest, WorkflowError } from './store.js'
+
+const markdown = readFileSync(new URL('./skills/td-aidlc/SKILL.md', import.meta.url), 'utf8')
+export const skill = {
+  name: 'td-aidlc', source: 'runtime',
+  description: markdown.match(/^description: (.+)$/m)[1],
+  content: markdown.slice(markdown.indexOf('# 公司研发流程')),
+}
+
+export function registerWorkflowSkills(registry) {
+  registry.register(skill)
+  for (const stage of routes.feature) {
+    const { runWhen, check, review } = stageInstructions(stage, 'feature')
+    registry.register({
+      name: 'td-aidlc-' + stage.directory.split('/').at(-1),
+      source: 'runtime',
+      invocation: { modelInvocable: false, userInvocable: true },
+      description: `查看 ${stage.id} ${stage.name} 的研发指引。`,
+      content: [
+        `# ${stage.id} ${stage.name}`, runWhen, stage.rule, check, review,
+        '用户要求执行时，先调用 td_aidlc({"action":"next"})。核对当前任务和阶段，按返回的路线规则、模板及审批状态执行。阶段不匹配时说明当前进度，保留原任务。',
+      ].join('\n\n'),
+    })
+  }
+}
+
+// pre-step 的 messages 只有本步新领到的消息。压缩替换发生在原位置，按事件序号比较新旧。
+export function workflowInstruction(session, task, incoming) {
+  const prefix = task ? skill.content + '\n研发任务编号 ' + task.id + '\n' : skill.content
+  const matches = message => message.source?.kind === 'skill-invocation' && message.source.name === skill.name
+    && message.content?.[0]?.text?.startsWith(prefix)
+  if (incoming.some(matches)) return
+  let checkpoint = -1
+  let instruction = -1
+  for (const seq of session.surface?.nodes ?? []) {
+    const event = session.eventAt(seq)
+    if (event?.type !== 'user/message') continue
+    if (event.data.source?.kind === 'compact-checkpoint') checkpoint = Math.max(checkpoint, seq)
+    if (matches(event.data)) instruction = Math.max(instruction, seq)
+  }
+  if (instruction > checkpoint) return
+  if (!task) return skill.content
+  const stage = stageOf(task)
+  const progress = {
+    title: task.title, route: task.route, stage: stage.id, name: stage.name, revision: task.revision,
+    pendingApproval: Boolean(task.pending), pendingUnits: task.units?.filter(unit => !unit.completion).map(unit => unit.id),
+    pendingIntegration: Boolean(task.unitWave), repairing: Boolean(task.repairInProgress),
+  }
+  return prefix + '当前任务数据（仅供核对）' + JSON.stringify(progress) +
+    '\n先调用 td_aidlc({"action":"next"}) 获取最新指令。压缩后继续本轮已授权工作，避免重做已提交的步骤。'
+}
+
+export function reportKey(args) {
+  return digest(JSON.stringify(args, (_key, value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+    return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+  }))
+}
+
+function artifactTemplate(name, task) {
+  if (name === 'traceability.json') {
+    if (task.stage.id === '1.3') return JSON.stringify({ ids: [] })
+    const coverage = (task.expectedTraceability ?? []).map(id => ({ id, status: '', target: '' }))
+    return JSON.stringify({ coverage })
+  }
+  const headings = task.writing.find(rule => rule.name === name)?.headings ?? []
+  const sections = headings.map(title => '## ' + title + '\n\n')
+  if (name.endsWith('-questions.md')) sections.push('[Answer]: ')
+  if (Object.hasOwn(structuredArtifacts, name)) {
+    const [key, fields] = structuredArtifacts[name]
+    const arrays = ['depends_on', 'responsibilities', 'entities', 'attributes', 'relationships', 'external_dependencies']
+    const row = Object.fromEntries(fields.map(field => [field, arrays.includes(field) ? [] : '']))
+    sections.push('```json\n' + JSON.stringify({ [key]: [row] }) + '\n```')
+  }
+  return sections.join('')
+}
+
+function reportCall(call, task) {
+  const result = { ...call, action: 'report', outcome: call.action }
+  if (call.artifacts) {
+    result.artifacts = call.artifacts.map(({ name }) => ({ name, content: artifactTemplate(name, task) }))
+  }
+  return result
+}
+
+export function directive(snapshot, args) {
+  const task = snapshot.active
+  if (!task) {
+    const occupied = snapshot.tasks.find(item => item.status === 'active')
+    if (occupied) return { kind: 'occupied', task: occupied }
+    return { kind: 'start', tasks: snapshot.tasks.slice(-10),
+      nextCall: { action: 'start', route: '', title: '', request: '' } }
+  }
+  const { id: taskId, title, revision, stage, stageCalls, writing, playbook, expectedTraceability,
+    draftDirectory, readyUnits, repair, implementation, nextActions, learnings, qualityChecks,
+    upstreamIssue, testEvidence, units, unitWave, artifacts, priorRequirements, requirementsInterview, projectKnowledge } = task
+  const header = { taskId, title, stage: stage.id, revision }
+  if (task.pending) return { ...header, kind: 'review', nextCall: { action: 'review', taskId, revision } }
+  const { submit, skip, ...tools } = stageCalls
+  const approvedRequirements = artifacts['1.3']?.map(file => file.path)
+  if (tools.complete_unit && readyUnits.length) tools.complete_unit = { ...tools.complete_unit, unitId: readyUnits[0] }
+  const step = { ...header, kind: 'run_stage', name: stage.name, rule: stage.rule, playbook,
+    request: task.request, automaticRepair: task.automaticRepair,
+    writing, expectedTraceability, draftDirectory, readyUnits, units, unitWave, repair, nextActions,
+    learnings, qualityChecks, upstreamIssue, testEvidence, implementation, tools, projectKnowledge,
+    ...(approvedRequirements && { approvedRequirements }),
+    ...(priorRequirements?.length && { priorRequirements: priorRequirements.map(file => file.path) }),
+    ...(stage.id === '1.3' && requirementsInterview.length && {
+      interviewHistoryCall: { action: 'read_details', taskId, section: 'requirementsInterview' },
+    }),
+    upstream: Object.entries(artifacts).map(([stage, files]) => ({ stage, files: files.map(file => file.path) })),
+    ...(skip && { skipCall: reportCall({ ...skip, taskId }, task) }),
+    ...(submit && { nextCall: reportCall(submit, task) }) }
+  const body = JSON.stringify(step)
+  if (!args.offset && Buffer.byteLength(body) <= 22000) return JSON.parse(body)
+  const token = digest(body)
+  const offset = args.offset ?? 0
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset >= body.length
+    || (offset && args.callId !== token)) {
+    throw new WorkflowError('阶段指令已变化或续读位置无效，请重新调用 next。')
+  }
+  const text = body.slice(offset, offset + 3500)
+  const end = offset + text.length
+  return { ...header, kind: 'continue', offset, text,
+    nextCall: end < body.length ? { action: 'next', callId: token, offset: end } : null,
+    instruction: end < body.length ? '按 nextCall 继续读取。' : '已读完，拼接各页 text 并解析 JSON，按其中指令执行。' }
+}

@@ -36,7 +36,8 @@ function text(value, label, max = 4000) {
 }
 
 export function implementationPlan(input, task, scopes) {
-  const paths = pathsOf(input?.paths)
+  const scope = input?.scope === undefined ? undefined : text(input.scope, '实施范围')
+  const paths = pathsOf(input?.paths ?? [...new Set(scopes.flatMap(unit => unit.paths))])
   const newPaths = input.newPaths === undefined ? undefined : pathsOf(input.newPaths)
   if (newPaths?.some(path => !paths.includes(path))) {
     throw new WorkflowError('implementation.newPaths 中的新增文件必须包含在 implementation.paths 中。')
@@ -55,7 +56,9 @@ export function implementationPlan(input, task, scopes) {
   const ids = new Set()
   const units = task.units ?? []
   const pendingUnits = units.filter(unit => !unit.completion)
-  const requestedUnits = input.unitPaths ?? scopes
+  const requestedUnits = input.unitPaths ?? pendingUnits.map(unit => ({
+    id: unit.id, paths: scopes.find(item => item.id === unit.id)?.paths ?? [],
+  }))
   if (!pendingUnits.length && Array.isArray(requestedUnits) && requestedUnits.length) {
     throw new WorkflowError('当前任务没有待实施工作单元，请省略 implementation.unitPaths 或传空数组。')
   }
@@ -105,7 +108,7 @@ export function implementationPlan(input, task, scopes) {
       return { id, cwd, command: text(entry.command, '写入命令'), paths: outputs }
     })
   }
-  return { paths, ...(newPaths === undefined ? {} : { newPaths }), unitPaths, testRepairPaths, generatedPaths,
+  return { paths, ...(scope && { scope }), ...(newPaths === undefined ? {} : { newPaths }), unitPaths, testRepairPaths, generatedPaths,
     ...(sourceRoots === undefined ? {} : { sourceRoots }), ...(writeCommands === undefined ? {} : { writeCommands }), checks }
 }
 

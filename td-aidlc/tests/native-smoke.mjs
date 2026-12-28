@@ -78,7 +78,17 @@ try {
     return { answers: [{ id: question.id, selected: [answers.shift()] }] }
   }, { global: true })
   await ctx.plugin(await load('@deepseek-ai/dsh-tool-fs'), { readImage: false })
+  const skills = await import(new URL('packages/skill/skill/lib/index.js', harnessRoot))
+  await ctx.plugin(skills.default)
   await ctx.plugin(plugin)
+  assert.match((await ctx.skills.get('td-aidlc')).content, /"action":"next"/)
+  const catalog = (await ctx.skills.list()).filter(entry => entry.name.startsWith('td-aidlc'))
+  assert.deepEqual(catalog.filter(skills.isModelInvocable).map(entry => entry.name), ['td-aidlc'])
+  assert.equal(catalog.length, 16)
+  assert.ok(catalog.every(skills.isUserInvocable))
+  assert.match((await ctx.skills.get('td-aidlc-code-generation')).content, /2\.6 代码生成/)
+
+
   const definition = ctx.tools.getAll().find(tool => tool.name === (useProgram ? 'run_code' : 'td_aidlc'))
   assert.ok(definition, '真实 DSH 工具注册表应包含插件工具')
   let call = 0
@@ -98,6 +108,7 @@ try {
     assert.equal(value.error, undefined, value.checks ? JSON.stringify(value.checks) : value.error)
     return value
   }
+  assert.equal((await run({ action: 'next' })).kind, 'start')
   assert.equal((await run({ action: 'status' })).active, null)
   const learning = await run({ action: 'remember', learning: { topic: '测试约定', text: '登录修复保留超时回归。' } })
   assert.match(learning.notice, /aidlc\/memory\/project\.md/)
@@ -107,6 +118,14 @@ try {
   const preStep = await ctx.waterfall(agent, 'agent/pre-step', { agent, signal, messages: [request] },
     async () => ({ kind: 'enter', messages: [request] }))
   assert.equal(preStep.kind, 'enter')
+  assert.ok(preStep.messages.some(message => message.source.kind === 'skill-invocation' && message.source.name === 'td-aidlc'))
+  // 模拟 DSH 的压缩替换。旧指引可能仍在可见尾部，其序号早于新摘要。
+  const history = preStep.messages.map(data => ({ type: 'user/message', data }))
+  agent.session.surface = { nodes: [0, 1] }
+  agent.session.eventAt = seq => history[seq]
+  const continueStep = () => ctx.waterfall(agent, 'agent/pre-step', { agent, signal, messages: [] },
+    async () => ({ kind: 'enter', messages: [] }))
+  assert.deepEqual((await continueStep()).messages, [])
   assert.equal(answers.length, 6)
   let task = (await run({ action: 'status' })).active
   assert.equal(task.route, 'bugfix')
@@ -127,6 +146,38 @@ try {
   assert.equal(task.learnings[0].scope, 'project')
   task = await run({ ...task.stageCalls.skip, reason: '没有存量代码。' })
   assert.equal(task.stageCalls.submit.stage, '1.3')
+  history.push({ type: 'user/message', data: { source: { kind: 'compact-checkpoint', compactionId: 'first' } } })
+  agent.session.surface.nodes = [2, 1]
+  const restored = await continueStep()
+  assert.equal(restored.messages.length, 1)
+  const mission = restored.messages[0].content[0].text
+  assert.ok(mission.includes(task.id))
+  assert.ok(mission.includes(task.title))
+  assert.ok(mission.includes('"revision":' + task.revision))
+  assert.match(mission, /"stage":"1\.3"/)
+  assert.match(mission, /td_aidlc\(\{"action":"next"\}\)/)
+  history.push({ type: 'user/message', data: restored.messages[0] })
+  agent.session.surface.nodes.push(3)
+  assert.deepEqual((await continueStep()).messages, [])
+  agent.session.surface.nodes = [2]
+  assert.equal((await continueStep()).messages.length, 1)
+  answers.unshift('是，接受建议', '确认写入')
+  const clarified = await run({ ...task.stageCalls.clarify_requirements, decisions: [{
+    id: 'Q1', question: '是否将已经发出登录请求但未收到答复称为登录超时？',
+    recommendation: '是，使用登录超时。', reason: '便于对照回归用例。', dependsOn: [],
+  }] })
+  assert.equal(clarified.answers[0].settled, true)
+  task = (await run({ action: 'status' })).active
+  const glossary = await run({ ...task.stageCalls.record_requirement_doc, requirementDoc: {
+    path: 'aidlc/memory/GLOSSARY.md', decisionId: 'Q1', content: '# 登录词表\n\n**登录超时**：已发出登录请求且在规定时间内未收到答复。',
+  } })
+  assert.match(await readFile(join(workspace, glossary.path), 'utf8'), /登录超时/)
+  task = (await run({ action: 'status' })).active
+  answers.unshift('确认写入')
+  const adr = await run({ ...task.stageCalls.record_requirement_doc, requirementDoc: {
+    path: 'aidlc/memory/adr/0001-login-timeout.md', decisionId: 'Q1', content: '# 登录超时统一判定\n\n由登录服务记录超时结果。',
+  } })
+  task = (await run({ action: 'status' })).active
   const [draft, ...artifacts] = fixtureDocuments(task.stage)
   await run({ file_path: join(task.draftDirectory, draft.name), content: draft.content }, 'write')
   task = await run({ ...task.stageCalls.submit, summary: '验收规则已确认。',
@@ -134,6 +185,9 @@ try {
   assert.equal(task.stage.id, '2.5')
   const requirements = task.artifacts['1.3'].find(file => file.path.endsWith('/requirements.md')).path
   assert.match(await readFile(join(workspace, requirements), 'utf8'), /## 功能需求/)
+  const planStep = await run({ action: 'next' })
+  assert.ok(planStep.approvedRequirements.includes(requirements))
+  assert.deepEqual(planStep.projectKnowledge, { glossary: glossary.path, adrs: [adr.path] })
   const submit = (stage, extra = {}) => run({
     action: 'submit', stage: stage.stage.id, revision: stage.revision, summary: '阶段已完成。',
     artifacts: fixtureDocuments(stage.stage),
@@ -166,7 +220,8 @@ try {
   task = await submit(task, { implementation })
   const writer = { id: 'generate-text', command: 'printf approved > generated.txt && printf discarded > discarded.txt',
     cwd: '.', paths: ['generated.txt'] }
-  await run({ command: writer.command, description: '检查未经批准的写入调用' }, 'bash', /amend_plan.*revision/s)
+  await run({ command: writer.command, description: '检查编码阶段终端调用' }, 'bash')
+  assert.equal(commands.pop().command, writer.command)
   assert.equal(await readFile(join(workspace, 'generated.txt'), 'utf8'), '原内容')
   const planRevision = task.revision
   answers.unshift('批准局部修订')
@@ -201,7 +256,7 @@ try {
   assert.equal(secondPage.nextOffset, null)
   const declined = await run({ action: 'pause', taskId: task.id })
   assert.equal(declined.status, 'active')
-  await run({ command: 'npm test', description: '拒绝暂停后仍拦截终端' }, 'bash', /run_verification/)
+  await run({ command: 'npm test', description: '拒绝暂停后仍允许实施' }, 'bash')
   const paused = await run({ action: 'pause', taskId: task.id })
   assert.equal(paused.status, 'paused')
   assert.equal((await run({ action: 'status' })).active, null)
@@ -236,6 +291,38 @@ try {
   assert.equal(task.status, 'completed')
   assert.equal(answers.length, 0)
   assert.match(await readFile(join(workspace, task.artifacts['3.1'][0].path), 'utf8'), /发布计划/)
+  // 用真实宿主 Bash 在缺少目标目录的工作区中迁移源码并验证。
+  await rm(join(settings, 'stages', 'construction', 'code-generation.md'))
+  await mkdir(join(workspace, 'old-service'))
+  await writeFile(join(workspace, 'old-service', 'handler.js'), 'module.exports = 42\n')
+  answers.push('开始', '确认并继续', '确认并继续', '确认并继续')
+  await run({ action: 'start', route: 'express', title: '迁移服务', request: '迁移处理器到新服务。' })
+  let step = await run({ action: 'next' })
+  step = await run({ ...step.skipCall, reason: '已掌握旧服务结构。' })
+  const report = extra => run({ ...step.nextCall, summary: '已核对迁移结果。',
+    artifacts: fixtureDocuments({ id: step.stage, files: step.nextCall.artifacts.map(item => item.name) }), ...extra })
+  step = await report()
+  const checks = [{ id: 'migrate', target: '验证迁移后的模块', cwd: 'td-oper-mcp',
+    command: "node -e \"require('node:assert').equal(require('./internal/handler'), 42)\"" }]
+  step = await report({ implementation: { scope: '新建 td-oper-mcp 并迁移旧服务处理器。', checks } })
+  assert.equal(step.stage, '2.6')
+  const migration = await run({ command: 'mkdir -p td-oper-mcp/internal && mv old-service/handler.js td-oper-mcp/internal/',
+    description: '迁移测试工作区的处理器' }, 'bash')
+  assert.equal(migration.exitCode, 0)
+  step = await report()
+  const manifestPath = step.upstream.find(item => item.stage === '2.6').files.find(path => path.endsWith('source-manifest.json'))
+  const manifest = JSON.parse(await readFile(join(workspace, manifestPath), 'utf8'))
+  assert.deepEqual(manifest.files, [{ path: 'old-service/handler.js', operation: 'deleted' },
+    { path: 'td-oper-mcp/internal/handler.js', operation: 'created' }])
+  const verification = await run(step.tools.run_verification)
+  assert.equal(verification.verification[0].outcome, 'passed', JSON.stringify(verification.verification))
+  step = await run({ action: 'next' })
+  step = await report()
+  assert.equal(step.stage, '3.1')
+  const last = { ...step.nextCall, summary: '迁移验收完成。' }
+  assert.equal((await run(last)).kind, 'done')
+  assert.equal((await run(last)).replayed, true)
+  assert.equal(answers.length, 0)
   console.log(`DSH ${useProgram ? 'PTC' : '原生'} 工具管线、草稿提交、问答、经验读取、阶段检查与发布计划落盘通过`)
 } finally {
   await ctx.fiber.dispose()
