@@ -3,7 +3,7 @@ import type { AgentCardBadgeComponent } from '../agent-card-badges.tsx'
 import type { TabDescriptor } from '../service.ts'
 /**
  * The built-in tab descriptors: the plugin registers its own pages
- * (editor / git — the unified changes tab / subagent / sidechat / terminal-bottom /
+ * (editor / subagent / sidechat / terminal-bottom /
  * diff) through
  * the same {@link BetterSidebarService} external plugins use — eating its
  * own dogfood. The editor IS the files window (the old standalone explorer
@@ -22,12 +22,9 @@ import type { TabDescriptor } from '../service.ts'
  * own. See docs/plans/2026-10-05-bottom-terminal-tab.md.
  */
 import { IconCodeOutlineRegular, IconPanelLeftOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { ChangesTab, opCountOf } from '../changes/changes-tab.tsx'
-import { CommitModelSettings } from '../changes/commit-model-settings.tsx'
 import { DiffTab } from '../changes/diff-tab.tsx'
 import { EditorHost } from '../editor/editor-host.tsx'
 import { OpenWithSettings } from '../explorer/open-with-settings.tsx'
-import { openSidebarFile } from '../explorer/sidebar-file.ts'
 import { t } from '../locales/index.ts'
 import { SIDECHAT_NATIVE_KIND } from '../native/tab-kinds.ts'
 import { SideChatHome } from '../sidechat/side-chat-home.tsx'
@@ -68,7 +65,7 @@ function freshId(): string {
   return `${Date.now().toString(36)}-${Array.from(random, part => part.toString(36)).join('-')}`
 }
 
-/** The 6 built-in tab descriptors (the host owns the right-Sidebar terminal and browser). */
+/** 内置标签页描述。右侧栏的终端和浏览器由宿主管理。 */
 export function builtinTabs(ctx: Context, AgentCardBadges?: AgentCardBadgeComponent): readonly TabDescriptor[] {
   return [
     {
@@ -145,43 +142,6 @@ export function builtinTabs(ctx: Context, AgentCardBadges?: AgentCardBadgeCompon
           onToggleDir={onToggleDir ?? (() => { /* no-op */ })}
           onReferenceFile={onReferenceFile ?? (() => { /* no-op */ })}
           onAddToConversation={onAddToConversation}
-        />
-      ),
-    },
-    {
-      // The unified changes tab (id kept as 'git' so persisted layouts keep
-      // resolving): the Git lens is the former source-control panel; the
-      // session lens is the former file-trace tab (PR #471). Both preview
-      // through one shared diff stack. The badge reads the op-count cache
-      // the tab's event poll publishes (the client ctx exposes no event
-      // log, and the git status needs a fetch — both stay out of the badge).
-      id: 'git',
-      title: () => t('changes'),
-      description: () => t('guideDescGit'),
-      icon: changesTabIcon,
-      order: 16,
-      single: true,
-      // Custom settings panel (not a declarative toggle row): the pinned
-      // commit-message model is picked from the DISCOVERED catalog, so the
-      // option list only exists at render time.
-      settings: {
-        render: CommitModelSettings,
-      },
-      badge: (_ctx, scope) => {
-        const count = opCountOf(scope.sessionId)
-        return count === undefined || count === 0
-          ? null
-          : count
-      },
-      component: ({ ctx, store, scope, tab, visible, onOpenDiff }) => (
-        <ChangesTab
-          ctx={ctx}
-          store={store}
-          scope={scope}
-          tab={tab}
-          visible={visible}
-          onOpenFile={(path) => { openSidebarFile(ctx, scope.sessionId, path, { cwd: scope.cwd }) }}
-          onOpenDiff={onOpenDiff}
         />
       ),
     },

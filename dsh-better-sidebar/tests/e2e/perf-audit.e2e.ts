@@ -6,7 +6,7 @@ import type { APIRequestContext, Locator, Page, Request } from '@playwright/test
  * scripts/e2e-mount.sh), every sidebar page and the plugin's HTTP routes:
  *
  *   - wall time per page + the interactions users repeat (tree expand, file
- *     open, markdown/mermaid preview, search, git changes + graph + diff,
+ *     open, markdown/mermaid preview, search,
  *     tasks, side chat, terminal);
  *   - every `/sidebar/*` request's duration (Node-side request/response
  *     events), grouped by route;
@@ -123,7 +123,6 @@ function summarizeReq(reqs: Req[]): Array<{ route: string, count: number, p50: n
 
 const TAB_NAME: Record<string, RegExp> = {
   'files': /^Files$|^文件$/,
-  'git': /^Git$|^文件变动$|^改动$/,
   'subagent': /^Tasks$|^任务$/,
   'dsh-better-sidebar:sidechat': /^Side chat$|^侧边对话$/,
   'terminal': /^Terminal$|^终端$/,
@@ -322,51 +321,6 @@ test('audit: every sidebar page and every /sidebar route', async ({ page }) => {
     await openTab(page, 'files')
     await fileRow(page, 'large.txt').click({ timeout: 10_000 })
     await expect(paneOf(page).getByText(/line 0 /).first()).toBeVisible({ timeout: 45_000 })
-  })
-
-  await run('git-page', async () => {
-    try {
-      await openTab(page, 'git')
-      await expect(paneOf(page).locator('[data-scm-section="changes"]')).toBeVisible({ timeout: 30_000 })
-    }
-    catch (error) {
-      const tabs = await paneOf(page).getByRole('tab').allTextContents().catch(() => [])
-      const text = await paneOf(page).innerText().catch(() => '')
-      console.log(`AUDIT_JSON ${JSON.stringify({
-        metric: 'git-page-failure',
-        tabs,
-        text: text.slice(0, 300).replace(/\s+/g, ' '),
-      })}`)
-      throw error
-    }
-  })
-
-  await run('git-graph', async () => {
-    const header = page.getByRole('button', { name: 'Graph', exact: true }).first()
-    if (await header.count() > 0 && await header.getAttribute('aria-expanded') !== 'true') {
-      await header.click({ timeout: 10_000 })
-    }
-    const graph = paneOf(page).locator('[data-git-graph]:visible')
-    await expect(graph).toBeVisible({ timeout: 30_000 })
-    await expect(graph.getByText('rev 19', { exact: true }).first()).toBeVisible({ timeout: 45_000 })
-  })
-
-  await run('open-huge-diff', async () => {
-    const pane = paneOf(page)
-    const row = pane.locator('[data-scm-section="changes"] [data-row="huge.txt"]').first()
-    await row.click({ timeout: 10_000 })
-    await expect(pane.locator('[class*="diffPane"]')).toBeVisible({ timeout: 30_000 })
-    await page.waitForTimeout(5_000)
-    const info = await page.evaluate(() => {
-      const diff = document.querySelector('[class*="diffPane"]') as HTMLElement | null
-      return {
-        text: (diff?.innerText ?? '').slice(0, 300).replace(/\s+/g, ' '),
-        nodes: diff?.getElementsByTagName('*').length ?? 0,
-        cmLines: diff?.querySelectorAll('.cm-line').length ?? 0,
-        hugeLines: (diff?.innerText ?? '').split('\n').filter(line => line.includes('huge line')).length,
-      }
-    })
-    console.log(`AUDIT_JSON ${JSON.stringify({ metric: 'huge-diff-dom', ...info })}`)
   })
 
   await run('tasks-page', async () => {

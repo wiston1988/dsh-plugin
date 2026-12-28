@@ -41,18 +41,21 @@ dsh plugin --profile web add dsh-better-sidebar@latest   # 要求 DSH 0.3.0-rc.1
 
 ### 在主会话区浏览和编辑文件
 
-点击会话顶部 **Git** 旁的 **文件** 标签，即可在主会话区打开当前工作区的文件树。选中文件后，可以在文件树旁预览内容、编辑源码并保存。右侧栏的文件树可同时打开。
+点击会话顶部的 **文件** 标签，即可在主会话区打开当前工作区的文件树。选中文件后，可以在文件树旁预览内容、编辑源码并保存。右侧栏的文件树可同时打开。
 
 文件树和当前打开的预览会自动跟随磁盘变化。Agent 写入文件、切换 Git 分支或用外部编辑器保存后，通常无需手动刷新。正在编辑的内容和未保存的草稿会保留。
 
 ![主会话区的文件标签并排显示源码编辑器和文件树，右侧栏也可打开文件树](./docs/screenshots/conversation-files.png)
 
-### 🗂️ 文件管理与可编辑预览 · 🌿 Git 与提交图
+### 🗂️ 文件管理与可编辑预览
 
-| **🗂️ 文件管理与可编辑预览** | **🌿 Git 与只读提交图** |
-|---|---|
-| <img alt="带 Git 着色的文件树与实时 Markdown + Mermaid 预览" src="./docs/screenshots/v034/files-editor.png" /> | <img alt="Git 源代码管理与多泳道只读提交图" src="./docs/screenshots/v034/git-graph.png" /> |
-| - **两种文件树模式**：支持 **合并模式**（编辑器内嵌侧边文件树抽屉）与 **分栏模式**（独立文件树页签），设置中随时切换。<br/>- **完整文件操作**：Git 着色、实时 watch、全局搜索、**拖拽上传文件/文件夹**、**多选打包压缩下载（Zip）**、右键 **添加到对话** 与外部应用 **打开方式**。<br/>- **可编辑 CodeMirror 与全格式预览**：就地编辑保存、Markdown + Mermaid + 目录、HTML 沙箱、`.jsonl` 卡片、大文件分页预览与全预览器手动刷新。 | - **可拖动源代码管理**：Merge / Staged / Changes 分组、未暂存行原位 **放弃更改**、初始化仓库、AI 生成提交信息，以及 **本轮 AI 改动** 视角。<br/>- **只读 Git Graph**：多泳道分支与 tag 徽章、不切分支的纯筛选器，点击任意提交可直看 **改动文件清单、该版本文件内容与 Diff**。 |
+![带 Git 状态着色的文件树与实时 Markdown 和 Mermaid 预览](./docs/screenshots/v034/files-editor.png)
+
+- 文件树支持合并模式和分栏模式，可在设置中切换。
+- 支持 Git 状态着色、实时刷新、全局搜索、拖拽上传文件和文件夹、多选打包下载，以及将文件添加到对话或用外部应用打开。
+- 编辑器支持就地保存、Markdown 和 Mermaid 预览、HTML 沙箱和大文件分页。
+
+安装 Git Graph 后，点击右侧栏「开始」页的 **Git** 卡片可打开当前会话的 Git 面板。
 
 ### 🧭 线索收集与划选 · 🕒 增强版时间线
 
@@ -110,7 +113,7 @@ dsh plugin --profile web add dsh-better-sidebar@latest   # 要求 DSH 0.3.0-rc.1
 
 ## 🚀 安装与版本匹配
 
-> 本仓库的 **v0.36.2** 可通过 [DSH 插件索引](../README.md#方式一在发现中添加索引源)安装，适用于 DSH `>=0.3.0-rc.1 <0.4.0`。下方 npm 命令和脚本适用于上游版本。
+> 本仓库的 **v0.36.3** 可通过 [DSH 插件索引](../README.md#方式一在发现中添加索引源)安装，适用于 DSH `>=0.3.0-rc.1 <0.4.0`。下方 npm 命令和脚本适用于上游版本。
 
 **方式一 · 客户端界面安装（推荐）**
 - 打开 **左侧边栏 → `插件` → 右上角「添加插件」**，输入 **`dsh-better-sidebar@0.36.0`**（或 `dsh-better-sidebar@latest`）即可安装。
@@ -196,6 +199,10 @@ dsh plugin --profile web add dsh-better-sidebar@latest
 
 > 完整逐项记录：[CHANGELOG.md](./CHANGELOG.md)（中文权威） · [CHANGELOG_EN.md](./CHANGELOG_EN.md) · [GitHub Releases](https://github.com/omdsh-dev/DSH-better-sidebar/releases)
 
+### v0.36.3 — Git 卡片迁移
+
+- 右侧栏「开始」页的 Git 卡片由 Git Graph 提供，点击后打开当前会话的 Git 页签。
+
 ### v0.36.2 — 会话文件树布局修复
 
 - 预览含宽表格的 Markdown 文件时，右侧文件树保持可见。
@@ -206,8 +213,6 @@ dsh plugin --profile web add dsh-better-sidebar@latest
 - **Git 与任务管理**：提交图新增作者列与提交人筛选，新增可折叠的「储存库」树；任务图可平移缩放并显示各 Agent 的模型。
 - **官方侧边对话**：一键安装改为匹配运行中 DSH 的官方插件版本；版本不匹配时直接提示「请重装」并可一键重装。
 
-### v0.35.1 — 全渠道品牌介绍与插件元数据更新
-- **统一 npm / GitHub / README / 客户端插件页介绍口径**：明确 **better**-sidebar「开箱即用的全能开发工作台、高度可自定义、任意标签页随时退回官方版」定位，并同步更新 `package.json`、`locale/*.json` 与 `detail/DETAIL*.md` 以覆盖 v0.35 全套功能。
 
 ---
 
@@ -325,7 +330,6 @@ export function apply(ctx: Context) {
 | 文件内查找 / 替换 | `Ctrl/Cmd + F` |
 | 查找下一个 / 上一个 | `Ctrl/Cmd + G` / `Shift + Ctrl/Cmd + G` |
 | 选中下一个相同片段 | `Ctrl/Cmd + D` |
-| Git 提交 | `Ctrl + Enter` |
 | 关闭 Tab | 鼠标中键 |
 | 拆分 / 合并分栏 | 拖 Tab 到分栏边缘 / 中间 |
 | 引用文件到输入框 | 悬浮行尾 `@文件` 按钮（或右键 → **添加到对话**） |
@@ -338,7 +342,7 @@ export function apply(ctx: Context) {
 - 路由受 Host 头与 `connection.admit` 信任围栏保护（与 `/api` 一致）；`fs.write` 原子写盘并保持原有编码与换行符；git 只调用 CLI，绝不修改用户身份配置。
 - ⚠️ **v0.23.0 起 `/sidebar/api/fs.*` 路由不做工作区包含检查**：可读写宿主操作系统用户有权访问的任意路径——调用方不得将这些路由视为工作区沙箱接口。
 - HTML 预览在 **不透明源沙箱 iframe** 中渲染，相对引用的 CSS、JS、JSON、字体与 WebAssembly 按内容类型返回；设置页可按功能放宽沙箱（默认关闭，附带风险提示）。
-- 内置 Git 不含远端 `push` / `pull` / `fetch`（可用生态插件 `dsh-git-remotes` / `dsh-ide-git` 补全）；文件树仅 watch **已展开**目录；Markdown 预览渲染的是磁盘已保存内容。
+- 文件树仅监听已展开的目录。Markdown 预览渲染磁盘上已保存的内容。
 - 只读文档预览（表格 / PDF / 图片 / Office）由 DSH 自带预览器负责并随宿主版本演进；浏览器视图仅在 desktop profile 存在。
 - 未保存草稿在关闭页签 / 删除文件 / 刷新前都会二次确认；磁盘被外部改动后再保存会被拒绝，不会静默覆盖。
 - 移动端（`<768px`）无底部面板，其页签自动并入右侧栏全宽抽屉。

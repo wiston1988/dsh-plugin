@@ -518,6 +518,8 @@ export function NativeGuide(props: NativeGuideProps) {
   }
 
   const open = (entry: NativeGuideEntry, params?: Record<string, unknown>): void => {
+    if (sessionId !== undefined && entry.onOpen?.(sessionId) === true)
+      return
     if (actions === undefined)
       return
     // One click, one new side conversation: with the official plugin in force

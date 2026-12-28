@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 0.1.14 (2026-12-28)
+
+- The Git card on the right sidebar's Start page opens the current conversation's Git view and keeps the sidebar expanded.
+- Staged and unstaged rows show filenames followed by dimmed repository-relative directories. Widen the list to reveal clipped directories, or hover for the full path.
+
 ## 0.1.9 (2026-10-27)
 
 - **Fix: non-ASCII filenames showed as octal escapes in the Git panel.** `git status --porcelain`

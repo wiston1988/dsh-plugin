@@ -60,7 +60,6 @@ const WORKSPACE_PATH = process.env.DSH_E2E_PERF_WORKSPACE ?? join(tmpdir(), 'dsh
  */
 const NATIVE_TABS = [
   'files',
-  'git',
   'subagent',
   'dsh-better-sidebar:sidechat',
   'terminal',

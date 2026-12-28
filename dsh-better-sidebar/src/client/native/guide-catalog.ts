@@ -28,6 +28,8 @@ export interface NativeGuideEntry {
   readonly description?: () => string | undefined
   /** Optional card glyph component. */
   readonly icon?: ComponentType<{ size?: number }>
+  /** 由插件提供的导航动作，返回是否已处理点击。 */
+  readonly onOpen?: (sessionId: string) => boolean
   /** The Better Sidebar descriptor that owns this card, when it is ours. */
   readonly descriptorId?: string
 }
@@ -49,6 +51,7 @@ interface GuideRegistry {
     readonly title: () => string
     readonly description?: unknown
     readonly icon?: ComponentType<{ size?: number }>
+    readonly onOpen?: (sessionId: string) => boolean
   }[]
   subscribe: (listener: () => void) => () => void
 }
@@ -147,8 +150,12 @@ function entriesOf(registry: GuideRegistry | undefined): readonly NativeGuideEnt
     return EMPTY
   return registry.guide().map((entry) => {
     const descriptorId = descriptorIdOfGuideEntry(entry.providerId, entry.id)
+    // Git 卡片更换提供方后沿用原有的排序和隐藏设置。
+    const key = entry.providerId === 'dsh-git-graph' && entry.id === 'git'
+      ? guideKeyOf('dsh-better-sidebar:git', 'git')
+      : guideKeyOf(entry.providerId, entry.id)
     return {
-      key: guideKeyOf(entry.providerId, entry.id),
+      key,
       providerId: entry.providerId,
       entryId: entry.id,
       kind: entry.kind,
@@ -157,6 +164,9 @@ function entriesOf(registry: GuideRegistry | undefined): readonly NativeGuideEnt
       ...(entry.icon === undefined
         ? {}
         : { icon: entry.icon }),
+      ...(entry.onOpen === undefined
+        ? {}
+        : { onOpen: entry.onOpen }),
       ...(descriptorId === undefined
         ? {}
         : { descriptorId }),

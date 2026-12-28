@@ -15,6 +15,7 @@
 # 环境变量（均可省略）：
 #   DSH_CMD        dsh 命令；缺省 PATH 上的 `dsh`，回退 npx 拉官方包
 #   TARBALL        插件 tarball；缺省仓库根 dsh-better-sidebar-*.tgz（须已 pack）
+#   DSH_TEST_GIT_TARBALL  同时挂载 Git Graph 的 tarball，验证开始页入口。
 #   PORT           固定端口（默认 0 = OS 分配，从日志解析 URL）
 #   DSH_HOME_BASE  覆盖 scratch 根目录（默认系统临时目录）。脚本始终在其下
 #                  新建本调用拥有的独立子目录，只写入/删除该子目录；调用方
@@ -71,6 +72,9 @@ e2e_write_profile "$PROFILE_DIR"
 # 步骤 2：官方 CLI 安装 tarball + bundle 协调（真实挂载路径）
 say "执行 dsh plugin --profile web add file:$TARBALL ..."
 $DSH_CMD plugin --profile web add "file:$TARBALL"
+if [ -n "${DSH_TEST_GIT_TARBALL:-}" ]; then
+  $DSH_CMD plugin --profile web add "file:$DSH_TEST_GIT_TARBALL"
+fi
 
 # 步骤 3：校验挂载生效（dsh.profile.bundles 含 dsh-better-sidebar）
 if ! node -e '
