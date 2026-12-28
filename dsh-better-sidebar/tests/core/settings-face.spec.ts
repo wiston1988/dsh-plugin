@@ -84,7 +84,7 @@ function createHarness(options: HarnessOptions = {}) {
         {
           options: {
             id: ENTRY_ID,
-            name: 'dsh-better-sidebar',
+            name: '@wiston0311/dsh-better-sidebar',
           },
           fiber,
         },
