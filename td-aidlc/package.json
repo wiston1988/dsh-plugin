@@ -39,6 +39,10 @@
   "engines": {
     "dsh": "0.3.0-rc.3"
   },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "scripts": {
     "test": "node --test tests/*.test.js",
     "test:native": "node tests/native-smoke.mjs && node tests/native-smoke.mjs --ptc"
