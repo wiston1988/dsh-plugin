@@ -1,5 +1,7 @@
 # dsh-git-graph
 
+公开 npm 包为 `@wiston0311/dsh-git-graph`。从旧包迁移时，请先卸载 `dsh-git-graph`，再从 DSH 插件索引或「添加插件」安装新包。
+
 `dsh-git-graph` 在 DeepSeek Harness 会话中提供 **Git** 页签，可查看提交图、比对文件、管理分支并解决冲突。Git 面板跟随当前会话工作目录，界面语言随 DSH 设置切换。
 
 > **移动端适配**：Git 页签在手机（dsh-pocket 代理）上也可见，窄屏下自动**单列堆叠**（历史图 → 变更文件 →

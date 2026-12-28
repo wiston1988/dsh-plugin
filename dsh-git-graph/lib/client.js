@@ -99,7 +99,7 @@ Please report this to https://github.com/markedjs/marked.`,i){let n="<p>An error
 
 // ---- original module starts ----
 window.__ModuleLoader__.load({
-  id: "dsh-git-graph",
+  id: "@wiston0311/dsh-git-graph",
   factory: ((mergeCodeMirror) => (require) => {
     var module = { exports: {} };
     var exports = module.exports;

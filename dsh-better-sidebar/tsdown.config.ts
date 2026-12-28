@@ -37,6 +37,7 @@ import { fileURLToPath } from 'node:url'
 import { transform } from 'lightningcss'
 
 const require = createRequire(import.meta.url)
+const packageName = (require('./package.json') as { name: string }).name
 
 /** Node builtins must never survive into the browser module-loader factory. */
 const NODE_BUILTINS = new Set([
@@ -446,7 +447,7 @@ export default [
     clean: false,
   },
   // Official profile channel: bundle id = package name (package.json `name`).
-  clientBundle('dsh-better-sidebar', 'client.js'),
+  clientBundle(packageName, 'client.js'),
   // Lazy chunks: fetched on first use through the plugin's /sidebar/bundle
   // route (see src/client/chunk-loader.ts).
   ...CHUNKS.map(chunkBundle),

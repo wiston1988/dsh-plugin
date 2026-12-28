@@ -27,7 +27,7 @@
 </div>
 
 ```sh
-dsh plugin --profile web add dsh-better-sidebar@latest   # requires DSH 0.3.0-rc.1+, then hard-refresh (Cmd/Ctrl+Shift+R)
+dsh plugin --profile web add @wiston0311/dsh-better-sidebar@latest   # requires DSH 0.3.0-rc.1+, then hard-refresh (Cmd/Ctrl+Shift+R)
 ```
 
 <div align="center">
@@ -105,22 +105,22 @@ Install Git Graph to open the current conversation's Git view from the **Git** c
 
 ## 🚀 Installation
 
-> 本仓库的 **v0.36.3** 可通过 [DSH 插件索引](../README.md#方式一在发现中添加索引源)安装，适用于 DSH `>=0.3.0-rc.1 <0.4.0`。下方 npm 命令和脚本适用于上游版本。
+> 本仓库的 **v0.36.3** 可通过 [DSH 插件索引](../README.md#方式一在发现中添加索引源)安装，适用于 DSH `>=0.3.0-rc.1 <0.4.0`。从旧的 `dsh-better-sidebar` 迁移时，请先卸载旧包，再安装 `@wiston0311/dsh-better-sidebar`。下方较早的宿主版本对应上游安装命令。
 
 **Option 1 · In-app UI (recommended)**
-- Open **Left sidebar → `Plugins` → `Add plugin` (top-right)**, enter **`dsh-better-sidebar@0.36.0`** (or `dsh-better-sidebar@latest`), and confirm.
+- Open **Left sidebar → `Plugins` → `Add plugin` (top-right)**, enter **`@wiston0311/dsh-better-sidebar@0.36.3`** (or `@wiston0311/dsh-better-sidebar@latest`), and confirm.
 
 **Option 2 · CLI**
 
 ```sh
-dsh plugin --profile web add dsh-better-sidebar@latest
+dsh plugin --profile web add @wiston0311/dsh-better-sidebar@latest
 ```
 
 Then **hard-refresh the browser** (`Cmd/Ctrl + Shift + R`). Replace `web` with your profile name if different.
 
 > [!IMPORTANT]
 > **Match the plugin version to your DSH host line.**
-> - **v0.36.0 requires DSH `0.3.0-rc.1+`** (`engines.dsh: ">=0.3.0-rc.1 <0.4.0"`, Cordis `4.2.0`).
+> - **v0.36.3 requires DSH `0.3.0-rc.1+`** (`engines.dsh: ">=0.3.0-rc.1 <0.4.0"`, Cordis `4.2.0`).
 > - Hosts on **DSH `0.2.3-alpha.4+`** must pin `dsh-better-sidebar@0.34.0-alpha.4`.
 > - Hosts on **DSH `0.2.2-rc.3+`** must pin `dsh-better-sidebar@0.33.0`.
 > - A `0.x` semver caret never spans a minor version, so one build serves one host line. Upgrade DSH or pin the exact version from the matrix below.
@@ -130,7 +130,7 @@ Then **hard-refresh the browser** (`Cmd/Ctrl + Shift + R`). Replace `web` with y
 
 | Your DSH version | Install command |
 | --- | --- |
-| **0.3.0-rc.1+** | `dsh plugin --profile web add dsh-better-sidebar@0.36.0` |
+| **0.3.0-rc.1+** | `dsh plugin --profile web add @wiston0311/dsh-better-sidebar@0.36.3` |
 | **0.2.3-alpha.4+** | `dsh plugin --profile web add dsh-better-sidebar@0.34.0-alpha.4` |
 | **0.2.3-alpha.3** | `dsh plugin --profile web add dsh-better-sidebar@0.34.0-alpha.3` |
 | **0.2.2-rc.3+** | `dsh plugin --profile web add dsh-better-sidebar@0.33.0` |
@@ -155,14 +155,14 @@ Always pin **exact versions** for older hosts (`latest` advances with each new s
 
 ```text
 Install the dsh-better-sidebar plugin (a dual-workbench sidebar for DSH):
-1. Confirm DSH is 0.3.0-rc.1 or newer, then run: dsh plugin --profile web add dsh-better-sidebar@0.36.0
+1. Confirm DSH is 0.3.0-rc.1 or newer, then run: dsh plugin --profile web add @wiston0311/dsh-better-sidebar@0.36.3
 2. Remind me to hard-refresh the browser (Cmd/Ctrl+Shift+R) afterwards.
 If anything fails, check the FAQ table in https://github.com/omdsh-dev/DSH-better-sidebar README first.
 ```
 
 **One-line script** — clone this repo and run:
-- macOS / Linux / Windows Git Bash: `bash scripts/install.sh 0.36.0`
-- Native Windows PowerShell: `./scripts/install.ps1 -Version 0.36.0`
+- macOS / Linux / Windows Git Bash: `bash scripts/install.sh 0.36.3`
+- Native Windows PowerShell: `./scripts/install.ps1 -Version 0.36.3`
 
 **Updating**: re-run the install command for your host line, then hard-refresh the browser.
 
@@ -181,7 +181,7 @@ If anything fails, check the FAQ table in https://github.com/omdsh-dev/DSH-bette
 | **Two sidebars** on the page | Double mounting. Remove legacy manual `- insert: ... better-sidebar ...` lines from `~/.dsh/profiles/web/cordis.patch.yml`. Aggregate packages mounting under a different id are auto-yielded. |
 | Settings values gone after upgrade | Since DSH 0.1.7, preferences live on the plugin's mount row (`better-sidebar`); legacy `settings.yaml` values migrate once on first start without overwriting newer values. |
 | Terminal unavailable | Terminals are provided by **DSH itself** (no PTY shipped in this plugin); "host provides no terminal capability" means no terminal controller is mounted in this deployment. |
-| `dsh: command not found` | Install DSH first, or run `npx -y --package @deepseek-ai/dsh@0.3.0-rc.1 dsh plugin --profile web add dsh-better-sidebar@0.36.0`. |
+| `dsh: command not found` | Install DSH first, or run `npx -y --package @deepseek-ai/dsh@0.3.0-rc.1 dsh plugin --profile web add @wiston0311/dsh-better-sidebar@0.36.3`. |
 
 </details>
 

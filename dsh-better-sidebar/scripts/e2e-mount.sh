@@ -76,12 +76,12 @@ if [ -n "${DSH_TEST_GIT_TARBALL:-}" ]; then
   $DSH_CMD plugin --profile web add "file:$DSH_TEST_GIT_TARBALL"
 fi
 
-# 步骤 3：校验挂载生效（dsh.profile.bundles 含 dsh-better-sidebar）
+# 步骤 3：校验挂载生效（dsh.profile.bundles 含 @wiston0311/dsh-better-sidebar）
 if ! node -e '
   const fs = require("fs");
   const p = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
   const bundles = p.dsh?.profile?.bundles ?? [];
-  process.exit(bundles.includes("dsh-better-sidebar") ? 0 : 1);
+  process.exit(bundles.includes("@wiston0311/dsh-better-sidebar") ? 0 : 1);
 ' "$PROFILE_DIR/package.json"; then
   warn "dsh-better-sidebar 未出现在 dsh.profile.bundles 中——挂载未注册"
   cat "$PROFILE_DIR/package.json"

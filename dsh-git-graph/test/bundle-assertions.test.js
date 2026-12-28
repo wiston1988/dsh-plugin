@@ -24,6 +24,13 @@ import { readFileSync } from "node:fs";
 
 const bundle = readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
 const patchScript = readFileSync(new URL("../scripts/patch-client.mjs", import.meta.url), "utf8");
+const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+const patch = readFileSync(new URL("../cordis.patch.yml", import.meta.url), "utf8");
+
+test("宿主插件和浏览器模块都用 npm 包名注册", () => {
+  assert.ok(patch.includes(`name: '${manifest.name}'`));
+  assert.ok(bundle.includes(`id: "${manifest.name}",\n  factory:`));
+});
 
 /** 统计正则匹配次数（bundle 断言统一口径：计数而非整读比对）。 */
 const countOf = (source, re) => (source.match(re) ?? []).length;
