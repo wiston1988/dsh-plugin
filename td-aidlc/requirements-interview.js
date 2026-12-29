@@ -2,14 +2,51 @@ import { randomUUID } from 'node:crypto'
 import { WorkflowError } from './store.js'
 
 export function interviewHistory(task) {
-  return task.history.filter(event => event.stage === '1.3'
-    && ['需求澄清问答', '更新需求项目文档'].includes(event.type))
+  return task.history.filter(event => event.type === '回退阶段'
+    ? ['1.1', '1.2', '1.3'].includes(event.stage)
+    : event.stage === '1.3' && ['需求澄清问答', '更新需求项目文档', '要求修改'].includes(event.type))
 }
 
-export function settledDecisions(task) {
-  return new Map(interviewHistory(task).flatMap(event =>
-    (event.answers ?? []).filter(answer => answer.settled)
-      .map(answer => [answer.id, answer])))
+export const interviewFile = 'requirements-analysis-questions.md'
+
+// 只读旧版问答、文档写入记录和真人退回意见，供在途任务恢复。新访谈以文件为准。
+export function requirementFeedback(task) {
+  const latest = interviewHistory(task).findLast(entry => ['要求修改', '回退阶段'].includes(entry.type))
+  return latest?.comment || latest?.reason
+}
+
+// 读取 Agent 已写的 Markdown。问答原文只保存在文件中，提交和共享文档确认共用同一解析方式。
+export function interviewSections(text) {
+  const sections = new Map()
+  let title
+  for (const line of text.replace(/^ {0,3}```[^\n]*\n[\s\S]*?^ {0,3}```[^\n]*$/gm, '').split(/\r?\n/u)) {
+    const heading = /^ {0,3}##[ \t]+(.+?)\s*#*\s*$/u.exec(line)
+    if (heading) {
+      title = heading[1].trim()
+      if (!sections.has(title)) sections.set(title, [])
+    } else if (title) sections.get(title).push(line.trim())
+  }
+  return sections
+}
+
+export function questionBlocks(text) {
+  const blocks = []
+  let current
+  for (const line of interviewSections(text).get('澄清记录') ?? []) {
+    const heading = /^###\s+(Q\d+)\b[.、：: \t-]*(.*)$/u.exec(line)
+    if (heading) {
+      current = { id: heading[1], question: heading[2].trim(), lines: [] }
+      blocks.push(current)
+    } else if (current) current.lines.push(line.replace(/^[-*+]\s+/u, ''))
+  }
+  return blocks.map(({ id, question, lines }) => {
+    const statuses = lines.filter(line => /^状态[：:]/u.test(line)).map(line => line.slice(3).trim())
+    const obsolete = lines.find(line => /^失效依据[：:]/u.test(line))?.slice(5).trim()
+    const answers = lines.filter(line => line.startsWith('[Answer]:'))
+    return { id, question, obsolete,
+      answer: answers.length === 1 ? answers[0].slice('[Answer]:'.length).trim() : '',
+      pending: statuses.some(value => value !== (obsolete ? '已失效' : '已确认')) }
+  })
 }
 
 export function priorRequirements(task) {

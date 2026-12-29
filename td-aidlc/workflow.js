@@ -3,7 +3,7 @@ import { writingFor } from './artifact-rules.js'
 import { readyUnits } from './unit-execution.js'
 import { stageMemoryPath } from './learnings.js'
 import { releaseFields } from './release-plan.js'
-import { interviewHistory, priorRequirements } from './requirements-interview.js'
+import { interviewHistory, priorRequirements, requirementFeedback } from './requirements-interview.js'
 
 const stages = [
   { id: '1.1', directory: 'inception/reverse-engineering', name: '逆向理解存量系统', rule: '仅存量项目适用。扫描相关代码、依赖和现有测试，以证据描述现状。',
@@ -109,10 +109,7 @@ function stageCallsFor(task, stage) {
   if (stage.id === '1.3') {
     const interview = { taskId: task.id, revision: task.revision }
     calls.research_requirements = { ...interview, action: 'research_requirements', fact: '' }
-    calls.clarify_requirements = { ...interview, action: 'clarify_requirements',
-      decisions: [{ id: '', question: '', recommendation: '', reason: '', dependsOn: [] }] }
-    calls.record_requirement_doc = { ...interview, action: 'record_requirement_doc',
-      requirementDoc: { path: '', decisionId: '', content: '' } }
+    calls.td_aidlc_record_requirement_doc = { ...interview, path: '', decisionId: '', content: '' }
   } else if (task.artifacts['1.3'] && routes[task.route].indexOf(stage) > routes[task.route].findIndex(step => step.id === '1.3')) {
     calls.rewind_requirements = { taskId: task.id, action: 'rewind', stage: '1.3', reason: '' }
   }
@@ -131,7 +128,7 @@ function stageCallsFor(task, stage) {
     }
   }
   calls.submit = submit
-  if (stage.optional) calls.skip = { action: 'skip', ...stageRevision, reason: '' }
+  if (stage.optional) calls.skip = { action: 'report', outcome: 'skip', stage: stage.id, reason: '' }
   return calls
 }
 
@@ -182,7 +179,7 @@ export function taskView(task) {
     testRisk: task.testRisk ?? null,
     artifacts: task.artifacts,
     requirementsInterview: interviewHistory(task),
-    ...(stage?.id === '1.3' && { priorRequirements: priorRequirements(task) ?? [] }),
+    ...(stage?.id === '1.3' && { priorRequirements: priorRequirements(task) ?? [], requirementsFeedback: requirementFeedback(task) ?? null }),
     decisions: task.history.map(event => {
       if (!event.stage) return event
       const decisionStage = stagesById.get(event.stage)

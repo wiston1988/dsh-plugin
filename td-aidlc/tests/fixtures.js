@@ -23,6 +23,20 @@ export function fixtureDocuments(stage) {
       const row = mappings[stage.id]
       return { name, content: JSON.stringify({ coverage: row ? [{ id: row[0], target: row[1], status: 'OK' }] : [] }) }
     }
+    if (name === 'requirements-analysis-questions.md') return { name, content: `# 需求澄清记录
+
+## 需求分析
+
+按原始需求核对角色、操作范围与验收条件。
+
+## 澄清记录
+
+[Answer]: 无待澄清问题，用户已明确角色、范围和验收条件。
+
+## 完整性检查
+
+已对照原始要求和现有行为核对正常及异常分支，无冲突或隐含假设。
+未决事项：无` }
     if (name.endsWith('-questions.md')) return { name, content: '# 澄清记录\n\n[Answer]: 无未解决问题。' }
     const headings = (documentHeadings[name] ?? []).map(heading => {
       const content = name === 'requirements.md' && heading === '功能需求'
