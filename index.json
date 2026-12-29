@@ -82,6 +82,17 @@
       },
       "versions": [
         {
+          "version": "0.9.0",
+          "publishTimestamp": 1798528560,
+          "source": {
+            "type": "npm",
+            "registry": "https://registry.npmjs.org/"
+          },
+          "engines": {
+            "dsh": "0.3.0-rc.3"
+          }
+        },
+        {
           "version": "0.8.0",
           "publishTimestamp": 1798511793,
           "source": {
