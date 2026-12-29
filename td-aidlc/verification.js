@@ -148,10 +148,18 @@ export function implementationPlan(input, task, scopes, issues) {
         const cwd = entry?.cwd ?? '.'
         const outputs = fileList('writeCommands.' + index + '.paths', entry?.paths)
         const command = entry?.command
-        if (typeof id !== 'string' || !/^[\w-]{1,48}$/u.test(id) || ids.has(id) || (cwd !== '.' && !isProjectPath(cwd))
-          || !outputs.length || outputs.some(path => !paths.includes(path))
-          || typeof command !== 'string' || !command.trim() || command.length > 4000) {
-          problem('writeCommands.' + index, '写入命令 ' + id + ' 需要唯一编号、有效命令、工作目录及明确的已批准文件范围。')
+        const field = 'writeCommands.' + index
+        if (typeof id !== 'string' || !/^[\w-]{1,48}$/u.test(id) || ids.has(id)) {
+          problem(field + '.id', field + '.id 须为 1 至 48 位字母、数字、下划线或短横线，且不能与验证或写入命令编号重复。')
+        }
+        if (cwd !== '.' && !isProjectPath(cwd)) problem(field + '.cwd', field + '.cwd 工作目录无效。')
+        if (typeof command !== 'string' || !command.trim() || command.length > 4000) {
+          problem(field + '.command', field + '.command 需要 1 至 4000 字符的有效命令。')
+        }
+        const outside = outputs.filter(path => !paths.includes(path))
+        if (!outputs.length || outside.length) {
+          problem(field + '.paths.scope', field + '.paths 须逐项匹配计划内的工作区相对路径，待修正：'
+            + (outside.join('、') || '缺少输出文件') + '。构建和测试只填 implementation.checks，请移除对应的 writeCommands 项。')
         }
         ids.add(id)
         return { id, cwd, command, paths: outputs }

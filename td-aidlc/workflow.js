@@ -124,6 +124,7 @@ function stageCallsFor(task, stage) {
 
     }
   }
+  calls.report = { ...submit, action: 'report', outcome: 'submit', reportId: [task.id, stage.id, revision, 'submit'].join(':') }
   calls.submit = submit
   if (stage.optional) calls.skip = { action: 'report', outcome: 'skip', stage: stage.id, reason: '' }
   return calls
