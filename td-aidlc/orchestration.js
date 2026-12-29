@@ -96,12 +96,28 @@ function artifactTemplate(name, task) {
   return sections.join('')
 }
 
-function reportCall(call) {
-  const reportId = [call.taskId, call.stage, call.revision, call.action].join(':')
-  return { ...call, action: 'report', outcome: call.action, reportId }
+// 仅补齐缺失坐标，不覆盖显式指定的其他任务、阶段或修订。
+export function submissionCorrection(task, args) {
+  if (task.pending || args.reportId !== undefined || (args.action !== 'submit'
+    && !(args.action === 'report' && args.outcome === 'submit'))) return
+  const missingFields = ['stage', 'revision'].filter(key => args[key] === undefined)
+  if (!missingFields.length || (args.taskId !== undefined && args.taskId !== task.id)
+    || (args.stage !== undefined && args.stage !== task.stage.id)
+    || (args.revision !== undefined && args.revision !== task.revision)) return
+  const report = task.stageCalls.report
+  if (!report) return
+  const nextCall = { ...report }
+  for (const field of ['summary', 'implementation', 'test', 'release']) {
+    if (args[field] !== undefined) nextCall[field] = args[field]
+  }
+  const notice = `提交缺少 ${missingFields.join('、')}。当前阶段为 ${task.stage.id}，当前修订号为 ${task.revision}。请核对内容后使用 nextCall 重报。`
+  return { kind: 'correct', committed: false, errorCode: 'missing_submission_coordinates', missingFields,
+    taskId: task.id, stage: task.stage.id, revision: task.revision, issues: [notice], nextCall,
+    recovery: { interaction: 'agent', notice, remedies: [{ code: 'missing_submission_coordinates',
+      target: task.stage.id, interaction: 'agent', instruction: notice }] } }
 }
 
-export function directive(snapshot, args, holds = {}) {
+export function directive(snapshot, args, holds = {}, recovery) {
   const task = snapshot.active
   if (!task) {
     const occupied = snapshot.tasks.find(item => item.status === 'active')
@@ -114,11 +130,11 @@ export function directive(snapshot, args, holds = {}) {
     upstreamIssue, testEvidence, units, unitWave, artifacts, priorRequirements, requirementsInterview, projectKnowledge } = task
   const header = { taskId, title, stage: stage.id, revision }
   if (task.pending) return { ...header, kind: 'review', nextCall: { action: 'review', taskId, revision } }
-  const { submit, skip, ...tools } = stageCalls
+  const { report, submit, skip, ...tools } = stageCalls
   const approvedRequirements = artifacts['1.3']?.map(file => file.path)
   const preferredCall = unitWave?.landed && nextActions?.length ? nextActions[0].read
     : tools.complete_unit ?? tools.integrate_units ?? tools.dispatch_units ?? tools.discover_practices
-  const nextCall = submit && !holds.submit && reportCall(submit)
+  const nextCall = !holds.submit && report
   if (holds.submit && (!skip || holds.skip)) return { ...header, ...holds.submit }
   const step = { ...header, kind: 'run_stage', name: stage.name, rule: stage.rule, playbook,
     request: task.request, automaticRepair: task.automaticRepair,
@@ -139,6 +155,7 @@ export function directive(snapshot, args, holds = {}) {
         Deferred: routes[task.route].slice(routes[task.route].findIndex(item => item.id === stage.id) + 1).map(item => item.id) },
     }),
     ...(Object.keys(holds).length && { holds }),
+    ...(recovery && { recovery }),
     ...(skip && !holds.skip && { skipCall: skip }),
     ...(nextCall && { nextCall }) }
   const body = JSON.stringify(step)

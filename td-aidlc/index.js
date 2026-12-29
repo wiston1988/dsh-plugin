@@ -1,4 +1,4 @@
-import { directive, registerWorkflowSkills, reportCoordinates, reportKey, skill, workflowInstruction } from './orchestration.js'
+import { directive, registerWorkflowSkills, reportCoordinates, reportKey, skill, submissionCorrection, workflowInstruction } from './orchestration.js'
 import { randomUUID } from 'node:crypto'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
@@ -23,7 +23,9 @@ import { createForegroundRunner, readonlyBashTool } from './foreground.js'
 import { approvalDigest, implementationPlan, isProjectPath, outcomeOf, resultsFor, sourceSnapshot, verificationSource } from './verification.js'
 import { renderRepairLog, reopenForRepair, repairCandidate } from './test-repair.js'
 import { runIsolatedWrite } from './write-command.js'
-import { readonlyBashArgs } from './shell-policy.js'
+import { createPatchRecovery } from './patch-recovery.js'
+import { refusalStore, recordCorrection } from './recovery.js'
+import { artifactBashPlan, readonlyBashArgs } from './shell-policy.js'
 
 export const name = 'td-aidlc'
 export const inject = ['profileContext', 'workingDirectory', 'fs', 'tools', 'userQuestions', 'systemPrompt', 'skills']
@@ -44,7 +46,7 @@ const description = '公司研发流程使用 td-aidlc 技能。实施、修复�
 const string = { type: 'string' }
 const spec = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false })
 const rowsSchema = { type: 'array', items: { type: 'array', items: string } }
-const writeCommandsSchema = { type: 'array', items: spec({
+const writeCommandsSchema = { description: '仅用于改写指定文件的命令，paths 须逐项匹配获批路径。构建和测试只填 checks。', type: 'array', items: spec({
   id: string, command: string, cwd: string, paths: { type: 'array', items: string },
 }, ['id', 'command', 'paths']) }
 const documentTool = {
@@ -58,7 +60,7 @@ const documentTool = {
   }, ['taskId', 'revision', 'path', 'decisionId', 'content']),
 }
 const parameters = spec({
-  action: { type: 'string', enum: actions },
+  action: { type: 'string', enum: actions, description: '阶段提交使用 nextCall 或 stageCalls.report，原样保留 reportId。submit 仅供旧调用兼容。' },
   reportId: { ...string, description: '提交产物时从 nextCall 原样复制。跳过可选阶段按 skipCall 传阶段和原因。' },
   outcome: { type: 'string', enum: ['submit', 'skip'], description: 'report 使用指令给出的结果类型。' },
   route: { type: 'string', enum: Object.keys(routes), description: 'start 时指定路线。bugfix 用于修复已知缺陷，express 用于需求明确的小范围改动，feature 用于需要完整设计和交付流程的开发。' },
@@ -70,7 +72,7 @@ const parameters = spec({
   reason: { ...string, description: '跳过阶段时说明该阶段为何不适用。' },
   fact: { ...string, description: 'research_requirements 要从工作区查证的具体事实。' },
   collaborators: { type: 'boolean', description: '逆向时是否在开发扫描后启动架构综合子代理。' },
-  summary: { ...string, description: 'submit 必填。概括本阶段结论和证据，最多 6000 字符。' },
+  summary: { ...string, description: '提交阶段结果必填。概括本阶段结论和证据，最多 6000 字符。' },
   scan: spec({ reposPath: { ...string, description: '仓库相对于工作区的路径。工作区本身是仓库时使用点号。' },
     paths: { type: 'array', items: string, description: '当前任务涉及的仓库相对路径，只有需要覆盖整个仓库时才填写点号。' } }, ['reposPath', 'paths']),
   unitId: { ...string, description: '功能开发进入代码生成后，当前工作单元编码完成时调用 complete_unit。提交单元编号以及改动和验证证据的 summary，再按依赖完成其余单元。' },
@@ -353,14 +355,20 @@ function shellDenial(task, args) {
   }
   const next = '\n下一步：td_aidlc({"action":"next"})。按返回的阶段指令处理，获得授权后再判断该命令是否适用。'
   if (task.pending) return '当前有待确认的阶段产物，先处理审批。' + next
-  return '当前阶段未授权执行该 Bash 操作。复杂只读探查可使用 readonly_bash，项目写入需先确认编码计划，正式验证使用 run_verification。' + next
+  if (artifactDirectory && (command.includes(artifactDirectory) || typeof args?.workdir === 'string' && args.workdir.includes(artifactDirectory))) {
+    return '阶段产物请先用 read 读取，再用 edit 或 apply_patch 修改 ' + artifactDirectory + ' 下的模板文件。此命令无法限定到允许修改的文件。只读探查可用 readonly_bash。'
+  }
+  if (/^(?:npm|pnpm|yarn|go|cargo|mvn|gradle|pytest|make)\b/u.test(command)) {
+    return '当前阶段未授权直接运行构建或测试。请在编码计划中登记验证目标，获批后用 run_verification 执行。' + next
+  }
+  return '当前阶段未授权执行该 Bash 操作，无法确认它只读或只修改当前文档。查询请用 readonly_bash，修改文档请用 edit，修改源码需先确认编码计划。' + next
 }
 
 function approvedPath(workspace, path) {
   const target = resolve(workspace, path)
   let existing = target
   while (!lstatSync(existing, { throwIfNoEntry: false })) existing = dirname(existing)
-  if (realpathSync(existing) !== existing || lstatSync(existing).isSymbolicLink()) {
+  if (lstatSync(existing).isSymbolicLink() || realpathSync(existing) !== existing) {
     throw new WorkflowError(`批准路径 ${path} 不能经过符号链接。`)
   }
   return target
@@ -437,7 +445,10 @@ export function apply(ctx) {
   const codekb = createCodeKb(ctx, artifactTarget)
   const reviewer = createReviewer(ctx, recoveryQuestion)
   const readonlyTool = readonlyBashTool(ctx)
-  const readonlyCalls = new WeakSet()
+  const readonlyCalls = new WeakMap()
+  const artifactCalls = new WeakMap()
+  const patchCalls = new WeakMap()
+  const patches = createPatchRecovery(ctx)
   const requirementsResearch = createRequirementsResearch(ctx)
   const unitExecution = createUnitExecution(ctx, artifactTarget, destinations)
   const foreground = createForegroundRunner(ctx)
@@ -451,7 +462,7 @@ export function apply(ctx) {
   }
   const busy = new Set()
   // 拒绝按操作和目标计数。修订号、参数和中间查询均不改变目标。
-  const refusals = new Map()
+  const refusals = refusalStore(ctx)
   function targetKey(task, outcome) {
     return [task.id, task.stage?.id ?? stageOf(task)?.id, outcome].join(':')
   }
@@ -460,8 +471,9 @@ export function apply(ctx) {
     const refusal = refusals.get(key)
     if (refusal?.count !== 2) return
     const label = outcome === 'skip' ? '跳过' : '提交'
-    return { kind: 'waiting', reason: 'refusal_limit', outcome, refusals: 2, repeatedIssues: refusal.repeated.slice(0, 8).map(issue => issue.slice(0, 300)),
-      notice: `本阶段的${label}已被拒绝两次，请停止重试。用户可发送“放弃本次${label}”结束此尝试，已保存的产物和审批状态保持不变。` }
+    const notice = `${refusal.reason}本次${label}已暂停，文档和审批状态不变。发送“继续${label}”可重新校验。`
+    return { kind: 'waiting', reason: 'refusal_limit', outcome, refusals: 2, repeatedIssues: refusal.repeated,
+      notice, recovery: { interaction: 'user', notice, options: ['继续' + label, '暂停任务'], codes: refusal.codes } }
   }
   function stageDirective(snapshot, args) {
     const task = snapshot.active
@@ -472,18 +484,16 @@ export function apply(ctx) {
         if (hold) holds[outcome] = hold
       }
     }
-    return directive(snapshot, args, holds)
+    const recovery = task && !holds.submit && refusals.get(targetKey(task, 'submit'))?.recovery
+    return directive(snapshot, args, holds, recovery)
   }
   function correction(report, result, session) {
     const { task, outcome } = report
     const key = targetKey(task, outcome)
     const previous = refusals.get(key)
-    const byIssue = stageOf(task).id === '2.5' && outcome === 'submit'
+    const { record, recovery, plan } = recordCorrection(previous, report, result)
     const { issueKeys, ...feedback } = result
-    const keys = new Set(issueKeys ?? result.issues)
-    const repeated = result.issues.filter((issue, index) => previous?.keys.has(issueKeys?.[index] ?? issue))
-    const count = previous && (!byIssue || repeated.length) ? 2 : 1
-    refusals.set(key, { count, keys, repeated })
+    refusals.set(key, record)
     const { issues, checks, details, errorCode } = compactReceipt(feedback, session)
     const revision = result.revision ?? task.revision
     const stage = stageOf(task).id
@@ -492,9 +502,16 @@ export function apply(ctx) {
     if (retry) {
       nextCall = outcome === 'skip' ? retry : { action: 'report', reportId: [task.id, stage, revision, outcome].join(':') }
     }
-    return { taskId: task.id, stage, revision, committed: result.committed === true, issues,
+    if (plan && retry && record.count === 1 && Buffer.byteLength(JSON.stringify([plan, report.input.summary])) < 16000) {
+      nextCall = { ...nextCall, summary: report.input.summary, implementation: plan }
+      recovery.readyToRetry = true
+    }
+    if (recovery.remedies.some(item => item.code === 'stage_prerequisite')) nextCall = { action: 'next' }
+    if (recovery.interaction === 'user') return { taskId: task.id, stage, revision, committed: false, issues, recovery,
+      kind: 'waiting', reason: 'decision', notice: recovery.notice }
+    return { taskId: task.id, stage, revision, committed: result.committed === true, issues, recovery,
       ...(checks && { checks }), ...(details && { details }), ...(errorCode && { errorCode }),
-      ...(held(task, outcome) ?? { kind: 'correct', refusals: count, nextCall }) }
+      ...(held(task, outcome) ?? { kind: 'correct', refusals: record.count, nextCall }) }
   }
   const lifetime = new AbortController()
   const receipts = new Map()
@@ -533,7 +550,7 @@ export function apply(ctx) {
       if (task.pending !== undefined) result.pending = task.pending && { outcome: task.pending.outcome }
       if (task.stageCalls) result.stageCalls = Object.fromEntries(Object.entries(task.stageCalls).map(([key, call]) => {
         return [key, Buffer.byteLength(JSON.stringify(call)) <= 850 ? call
-          : { action: call.action, stage: call.stage, revision: call.revision, taskId: call.taskId }]
+          : { action: call.action, stage: call.stage, revision: call.revision, taskId: call.taskId, reportId: call.reportId }]
       }))
       if (task.issues) result.issues = task.issues.slice(0, 4).map(issue => budgetText(issue, 250))
       for (const key of ['verification', 'testEvidence', 'checks']) {
@@ -1363,7 +1380,7 @@ export function apply(ctx) {
       if (args.stage === stageOf(current).id) {
         const hold = held(current, args.outcome)
         if (hold) return { ...hold, taskId: current.id, revision: current.revision }
-        exec.report = { key, revision: args.revision, task: current, outcome: args.outcome }
+        exec.report = { key, revision: args.revision, task: current, outcome: args.outcome, input: args }
       }
       if (args.outcome === 'submit') assertSubmissionState(current, args)
       current.reports ??= {}
@@ -1500,7 +1517,7 @@ export function apply(ctx) {
         approvedPath(workspace, path)
       }
       const snapshot = await sourceFor(workspace, implementation, exec.signal)
-      const outputs = await runIsolatedWrite(ctx, workspace, command, snapshot, exec)
+      const { outputs } = await runIsolatedWrite(ctx, workspace, command, snapshot, exec)
       await verifyPlan(workspace, current, exec.signal)
       if (snapshot.version !== await sourceVersionFor(workspace, implementation, exec.signal)) {
         throw new WorkflowError('执行写入命令期间源码已发生变化，请重新运行。')
@@ -1833,6 +1850,10 @@ export function apply(ctx) {
     }, cachedScan)
     const { issues } = submission
     let { docs } = submission
+    if (exec.report) {
+      exec.report.files = submissionFiles(stage, current.route).map(file => file.name)
+      exec.report.fingerprints = Object.fromEntries(docs.map(doc => [doc.name, digest(doc.content.trim())]))
+    }
     if (current.docRulesVersion === 1 && stage.id !== '3.1') {
       const rules = await writingRules(workspace, current, stage, exec.signal)
       const context = await upstreamDocuments(workspace, current, exec.signal)
@@ -1859,7 +1880,7 @@ export function apply(ctx) {
     }
     if (exec.report && issues.length) {
       for (const issue of issues) ctx.logger.warn('预检发现问题\n%s', issue.stack)
-      return { issues: issues.map(issue => issue.message), issueKeys: issues.map(issue => issue.issueKey ?? issue.message),
+      return { issues: issues.map(issue => issue.message), issueKeys: issues.map(issue => issue.issueKey ?? null),
         revision: current.revision, id: current.id }
     }
     assertSubmissionIssues(issues)
@@ -1967,6 +1988,10 @@ export function apply(ctx) {
             return { ...taskView(current), notice: '独立评审发现阻断问题，重新派发开发子代理修复。' }
           }
           const instruction = stage.id === '1.3' ? '请回到访谈，查证事实或向用户追问，更新文件后重新提交' : '请调整产物后重新提交'
+          if (exec.report) {
+            exec.report.blocking = blocking
+            exec.report.source = source ?? digest(JSON.stringify(docs))
+          }
           throw new WorkflowError(`独立评审指出以下问题，${instruction}：\n` + blocking.map(finding =>
             `${finding.id} ${finding.artifact}：${finding.finding}。处理建议：${finding.remedy}`).join('\n'))
         }
@@ -1992,10 +2017,12 @@ export function apply(ctx) {
           .map(check => `质量检查 ${check.id}：${check.outcome}${check.severity === 'blocking' && override ? '（用户已覆盖）' : ''}。`)
         const report = { name: '阶段质量检查.md', content: renderChecks(checks, override) }
         if (blocked.length && !override) {
+          if (exec.report) exec.report.source = source ?? digest(JSON.stringify(docs))
           const files = await writeArtifacts(ctx, workspace, current, [report], exec)
           event(current, '阶段质量检查阻断', session, { stage: stage.id, files, checks })
           store.commit(state, current)
           return { error: '阶段质量检查存在阻断项，请修复后重新提交。',
+            ...(exec.report && { issueKeys: blocked.map(check => 'quality.' + check.id) }),
             issues: blocked.map(check => `${check.id}：${check.detail}`),
             checks: withVerificationOutput(checks, exec), ...taskView(current) }
         }
@@ -2111,6 +2138,11 @@ export function apply(ctx) {
         previousTask = active
         previousRevision = active?.revision
         previousTaskId = active?.id
+        if (active && (args.action === 'submit' || args.action === 'report') && args.reportId === undefined
+          && args.outcome !== 'skip' && (args.stage === undefined || args.revision === undefined)) {
+          const correction = submissionCorrection(taskView(active), args)
+          if (correction) return held(active, 'submit') ?? correction
+        }
       }
       const result = await handle(workspace, args, exec, commandMessageId)
       if (args.action === 'next' || result.reason === 'refusal_limit') return result
@@ -2171,7 +2203,13 @@ export function apply(ctx) {
       }
       if (['report', 'next'].includes(args?.action)) {
         if (!expected || args.action === 'next') return { ...compactReceipt(result, session), kind: 'error' }
-        if (exec?.report && !result.committed) return correction(exec.report, result, session)
+        if (exec?.report && !result.committed && result.errorCode !== 'stale_revision') {
+          if (exec.report.blocking) {
+            result.issueKeys = exec.report.blocking.map(item => 'review.' + item.artifact)
+            result.issues = exec.report.blocking.map(item => `${item.id} ${item.artifact}：${item.finding}。处理建议：${item.remedy}`)
+          }
+          return correction(exec.report, result, session)
+        }
         const { error, ...receipt } = compactReceipt(result, session)
         const nextCall = receipt.errorCode === 'missing_skip_stage' && receipt.stageCalls?.skip
           ? { ...receipt.stageCalls.skip, reason: args.reason ?? '' } : { action: 'next' }
@@ -2209,9 +2247,8 @@ export function apply(ctx) {
     } catch (error) {
       ctx.logger.warn('恢复研发指引失败\n%s', error instanceof Error ? error.stack : String(error))
     }
-    if (active && ['放弃本次提交', '放弃本次跳过'].includes(text)) {
-      refusals.delete(targetKey(active, text.endsWith('跳过') ? 'skip' : 'submit'))
-    }
+    const resume = /^(?:继续|放弃本次)(提交|跳过)[。！!]?$/u.exec(text)
+    if (active && resume) refusals.delete(targetKey(active, resume[1] === '跳过' ? 'skip' : 'submit'))
     const development = /(?:开发|实现|新增|新建|修复|重构|迁移|改造|继续研发|修改代码|修一下|加个|增加|添加|修正|\b(?:implement|fix|refactor|build)\b)/iu.test(text)
     if (!active && !match && !development) return decision
     const content = workflowInstruction(agent.session, active, decision.messages)
@@ -2226,13 +2263,99 @@ export function apply(ctx) {
     name: `${name}:routing`, order: 100, interpolate: false, text: description,
     retirement: '公司研发流程插件的对话路由规则已停用。',
   }))
-  ctx.on('tools/result', foreground.observe, { global: true })
+  ctx.on('tools/result', (exec, result) => {
+    foreground.observe(exec, result)
+    patches.observe(exec, result)
+  }, { global: true })
   ctx.effect(() => ctx.tools.guard(reviewer.denial))
   ctx.effect(() => ctx.tools.guard(requirementsResearch.denial))
   ctx.effect(() => ctx.tools.guard(unitExecution.denial))
+  async function executeArtifactCommand(call, exec) {
+    const { workspace, plan, id, revision, owner } = call
+    const applied = []
+    let locked = false
+    try {
+      if (busy.has(workspace)) throw new WorkflowError('阶段正在更新，请等待完成后再修改。')
+      busy.add(workspace)
+      locked = true
+      function checkState() {
+        const task = store.load(workspace).tasks[id]
+        const policy = ctx.get('sandboxPolicy')?.resolve({ session: exec.agent.session })
+        if (!task || task.owner !== owner || String(exec.agent.session.id) !== owner || task.revision !== revision
+          || editableDirectory(task, stageOf(task)) !== plan.cwd || !policy || policy.mode === 'read-only') {
+          throw new WorkflowError('阶段、审批或写入权限已变化，请重新读取当前任务。')
+        }
+        return policy
+      }
+      checkState()
+      const originals = new Map()
+      const records = new Map()
+      for (const path of new Set([...plan.inputs, ...plan.paths])) {
+        const info = regularFileInfo(workspace, path)
+        if (info?.size > 640_000) throw new WorkflowError('阶段文件过大，请用文件工具分段处理。')
+        const target = await artifactTarget(ctx, workspace, path, exec.signal)
+        const stat = await ctx.fs.stat(target, exec.signal)
+        if (plan.inputs.includes(path)) {
+          if (!stat) throw new WorkflowError('请先创建 ' + path + ' 再修改。')
+          records.set(path, ['文件'])
+        }
+        originals.set(path, { target, version: stat?.version, text: stat && await ctx.fs.readText(target, exec.signal) })
+      }
+      const { outputs, stdout, stderr, exitCode } = await runIsolatedWrite(ctx, workspace, plan, { records }, exec)
+      for (const { text } of outputs) {
+        if (text.length > 160_000) throw new WorkflowError('阶段产物超过 160000 字符，请缩小修改范围。')
+      }
+      for (const [path, { target, version, text }] of originals) {
+        regularFileInfo(workspace, path)
+        const stat = await ctx.fs.stat(target, exec.signal)
+        if (stat?.version !== version || (stat && await ctx.fs.readText(target, exec.signal) !== text)) {
+          throw new WorkflowError('文件已在其他地方修改，请重新读取 ' + path)
+        }
+      }
+      for (const { path, text } of outputs) {
+        const original = originals.get(path)
+        if (text === original.text) continue
+        const policy = checkState()
+        regularFileInfo(workspace, path)
+        const expected = original.version === undefined ? { kind: 'createIfAbsent' } : { kind: 'replaceIfVersion', version: original.version }
+        await ctx.fs.writeText(original.target, text, expected, exec.signal, policy)
+        applied.push(path)
+      }
+      const value = { kind: 'foreground', cwd: join(workspace, plan.cwd), exitCode, timedOut: false, aborted: false,
+        signal: null, timeoutMs: 120_000, stdout, stderr, changedPaths: applied,
+        sandbox: { mode: 'workspace-write', enforcement: 'full', denied: false } }
+      return { isError: false, value, content: [{ type: 'text', text: [exitCode === 1 ? '已写回阶段产物，检索无匹配。' : '已核对阶段产物。', ...applied, stdout?.text, stderr?.text].filter(Boolean).join('\n') }] }
+    } catch (error) {
+      ctx.logger.warn('阶段文档隔离修改失败\n%s\n入参 %s\n已写回 %s', error.stack, JSON.stringify(plan), JSON.stringify(applied))
+      const message = (error instanceof WorkflowError ? error.message : '无法安全写回阶段文档。')
+        + (applied.length ? '已修改：' + applied.join('、') + '。' : '') + '请先用 read 核对，再用 edit 修改剩余文件。'
+      return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
+    } finally {
+      if (locked) busy.delete(workspace)
+    }
+  }
+
   ctx.on('tools/execute', async (execution, next) => {
-    if (!readonlyCalls.has(execution.token)) return next()
-    const { description, ...args } = readonlyBashArgs(execution.arguments)
+    const patch = patchCalls.get(execution.token)
+    if (patch) {
+      const original = await next()
+      return patches.recover(execution, original, async path => {
+        const { workspace, targets, revision, id } = patch
+        const task = store.load(workspace).tasks[id]
+        if (!targets.includes(path) || !task || task.revision !== revision || task.pending || task.status !== 'active'
+          || task.owner !== String(execution.agent.session.id) || busy.has(workspace)) return
+        const local = relative(workspace, resolve(workspace, path))
+        const info = regularFileInfo(workspace, local)
+        if (!info || info.size > 640_000) return
+        const target = await artifactTarget(ctx, workspace, local, execution.signal)
+        return { path: local, text: await ctx.fs.readText(target, execution.signal) }
+      })
+    }
+    const call = artifactCalls.get(execution.token)
+    if (call) return executeArtifactCommand(call, execution)
+    const readonly = readonlyCalls.get(execution.token)
+    if (!readonly) return next()
+    const { description, ...args } = readonly
     const result = await readonlyTool.execute(args, execution)
     if (result.error) return { isError: true, error: { message: result.error },
       content: [{ type: 'text', text: result.error }] }
@@ -2284,12 +2407,33 @@ export function apply(ctx) {
       const implementing = stage.id === '2.6' && !task.pending && takeover?.owner === task.owner
         && takeover.plan === task.planDigest && task.unitWave?.items?.some(item => item.id === takeover.id
           && item.outcome === 'unavailable' && (item.tree?.cwd ?? workspace) === takeover.cwd)
-      if (!implementing && execution.name === 'bash' && execution.host === undefined
-        && typeof execution.token === 'symbol' && readonlyBashArgs(execution.arguments)) {
-        readonlyCalls.add(execution.token)
-        return undefined
+      if (!implementing && execution.name === 'bash' && execution.host === undefined && typeof execution.token === 'symbol') {
+        const readonly = readonlyBashArgs(execution.arguments)
+        if (readonly) {
+          readonlyCalls.set(execution.token, readonly)
+          return undefined
+        }
+        const directory = editableDirectory(task, stage)
+        const plan = directory && artifactBashPlan(execution.arguments, workspace, directory,
+          new Set(submissionFiles(stage, task.route).map(file => file.name)))
+        if (plan) {
+          if (busy.has(workspace)) return '阶段正在更新，请等待完成后再修改。'
+          const policy = ctx.get('sandboxPolicy')?.resolve({ session: agent.session })
+          if (!policy || policy.mode === 'read-only') return '当前会话只允许读取，无法修改阶段文档。'
+          for (const path of [...plan.inputs, ...plan.paths]) regularFileInfo(workspace, path)
+          artifactCalls.set(execution.token, { plan, workspace, id: task.id, revision: task.revision, owner: task.owner })
+          return undefined
+        }
       }
       const targets = destinations(execution)
+      if (stage.id === '3.1' && (targets.some(path => basename(path) === '发布计划.md')
+        || (execution.name === 'bash' && !readonlyBashArgs(execution.arguments)
+          && execution.arguments?.command?.includes('发布计划.md')))) {
+        const hold = held(task, 'submit')
+        if (hold) return hold.notice
+        const call = taskView(task).stageCalls.report
+        if (call) return '发布计划.md 由插件自动生成，无需手工写入。请保留已有内容，在以下调用中填写 summary 和 release：td_aidlc(' + JSON.stringify(call) + ')。'
+      }
       if (implementing && (execution.name === 'bash' || targets.length)) {
         const root = task.takeover.cwd
         if (targets.some(path => !localFile(root, relative(root, resolve(workspace, path))))) return '仅允许修改已接管单元的工作区。'
@@ -2316,6 +2460,10 @@ export function apply(ctx) {
         }
         if (folder) return 'TD-DLC 阶段产物请通过 td_aidlc 的 report 提交。'
         projectWrite = true
+      }
+      if (!projectWrite && execution.name === 'apply_patch' && typeof execution.token === 'symbol'
+        && execution.arguments.sandbox_permissions === undefined && execution.arguments.justification === undefined) {
+        patchCalls.set(execution.token, { workspace, targets, revision: task.revision, id: task.id })
       }
       if (projectWrite && !implementing) return isVerificationStage(stage.id) ? '请派发开发子代理实施或修复，主代理未获接管授权。' : '当前阶段未授权修改项目文件。'
     } catch (error) {

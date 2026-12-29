@@ -47,8 +47,9 @@ export async function runIsolatedWrite(ctx, workspace, command, snapshot, exec) 
     const spec = shell.resolve({ command: command.command, workdir, sandboxPolicy: policy, signal: exec.signal,
       timeoutMs: 120_000, stdoutMaxBytes: 4000, onExpiry: 'kill' })
     const result = await (await shell.execute(spec)).result()
+    const noMatch = command.postCheck === true && result.exitCode === 1
     if (result.sandbox?.enforcement !== 'full' || result.sandbox.mode !== 'workspace-write'
-      || result.sandbox.denied || result.aborted || result.timedOut || result.signal || result.exitCode !== 0) {
+      || result.sandbox.denied || result.aborted || result.timedOut || result.signal || (result.exitCode !== 0 && !noMatch)) {
       const error = new WorkflowError(`写入命令未成功完成：${result.stderr?.text?.slice(-650) ?? ''}`)
       ctx.logger.warn('隔离写入命令失败\n%s\n入参 %s\n出参 %s', error.stack, JSON.stringify(command), JSON.stringify(result))
       throw error
@@ -68,7 +69,7 @@ export async function runIsolatedWrite(ctx, workspace, command, snapshot, exec) 
       if (!isUtf8(bytes) || bytes.includes(0)) throw new WorkflowError(`写入命令输出 ${path} 必须是 UTF-8 文本。`)
       outputs.push({ path, text: bytes.toString('utf8') })
     }
-    return outputs
+    return { outputs, stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode }
   } finally {
     try {
       await rm(scratch, { recursive: true, force: true })
