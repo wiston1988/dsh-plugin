@@ -116,7 +116,8 @@ export function directive(snapshot, args, holds = {}) {
   if (task.pending) return { ...header, kind: 'review', nextCall: { action: 'review', taskId, revision } }
   const { submit, skip, ...tools } = stageCalls
   const approvedRequirements = artifacts['1.3']?.map(file => file.path)
-  if (tools.complete_unit && readyUnits.length) tools.complete_unit = { ...tools.complete_unit, unitId: readyUnits[0] }
+  const preferredCall = unitWave?.landed && nextActions?.length ? nextActions[0].read
+    : tools.complete_unit ?? tools.integrate_units ?? tools.dispatch_units ?? tools.discover_practices
   const nextCall = submit && !holds.submit && reportCall(submit)
   if (holds.submit && (!skip || holds.skip)) return { ...header, ...holds.submit }
   const step = { ...header, kind: 'run_stage', name: stage.name, rule: stage.rule, playbook,
@@ -125,7 +126,7 @@ export function directive(snapshot, args, holds = {}) {
     learnings, qualityChecks, upstreamIssue, testEvidence, implementation, tools, projectKnowledge,
     ...(approvedRequirements && { approvedRequirements }),
     ...(priorRequirements?.length && { priorRequirements: priorRequirements.map(file => file.path) }),
-    ...(tools.dispatch_unit && { preferredCall: tools.dispatch_unit }),
+    ...(preferredCall && { preferredCall }), takeover: task.takeover, leadDelivered: task.leadDelivered,
     ...(stage.id === '1.3' && { interviewFile: artifactDirectory + '/' + interviewFile }),
     ...(task.requirementsFeedback && { requirementsFeedback: task.requirementsFeedback }),
     ...(stage.id === '1.3' && requirementsInterview.length && {

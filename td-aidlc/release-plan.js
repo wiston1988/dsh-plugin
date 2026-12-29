@@ -22,12 +22,14 @@ const prerequisites = [
   ['与客户确认变更时间', '核对是否适用'],
 ]
 
+const configColumns = ['服务或应用', '机房', '环境', '操作（新增/删除/修改）', '配置键', '变更说明（敏感值仅写引用）']
+
 export const releaseFields = {
   applications: ['应用', '变更内容', '类型（功能/缺陷）', '上下游影响', '备注'],
   sql: ['环境', '脚本说明', '脚本或仓库路径'],
-  configmap: ['机房', '环境', '新增', '修改', '删除'],
-  scm: ['机房', '环境', '新增', '修改', '删除'],
-  tickets: ['内容', '功能'],
+  configReview: ['服务或应用', '核对依据（配置入口或部署清单路径）', '环境变量变更键（逗号分隔或无）', 'SCM 变更键（逗号分隔或无）'],
+  environment: configColumns,
+  scm: configColumns,
   steps: ['时间', '流程项', '步骤', '回滚条件', '备注'],
   monitoring: ['观察时间', '观察对象与指标', '告警或异常判定', '发现异常后的处理'],
   followups: ['描述', '计划完成时间', '备注'],
@@ -66,17 +68,18 @@ export function renderReleasePlan(task, release = {}) {
     `需求文档或链接：${cell(release.requirement ?? task.artifacts['1.3']?.find(file => file.path.endsWith('/requirements.md'))?.path ?? '')}`,
     '列全前后端应用和变更范围，按计划发布。',
     table([...changeHeaders, '开发人员'], changes, ['']),
-    '\n## 二、SQL、配置与工单变更\n',
+    '\n## 二、SQL 与配置变更\n',
     '### SQL 变更\n',
     table([...releaseFields.sql, '变更负责人', '检查负责人'], release.sql ?? [], ['', '']),
     '\n### 配置变更\n',
-    '发布前与历史版本比对，确认只包含计划所列的新增、修改和删除。',
-    '\n#### ConfigMap\n',
-    table([...releaseFields.configmap, '变更负责人', '检查负责人'], release.configmap ?? [], ['', '']),
-    '\n#### SCM\n',
-    table([...releaseFields.scm, '变更负责人', '检查负责人'], release.scm ?? [], ['', '']),
-    '\n### 工单变更\n',
-    table([...releaseFields.tickets, '变更负责人', '检查负责人'], release.tickets ?? [], ['', '']),
+    '按服务或应用核对配置入口与部署清单。每行只写一个键，修改时说明变更前后差异，敏感值仅写引用。',
+    table(releaseFields.configReview, release.configReview ?? []),
+    ...['environment', 'scm'].flatMap(key => [
+      key === 'environment' ? '\n#### 环境变量\n' : '\n#### SCM\n',
+      release[key]?.length
+        ? table([...configColumns, '变更负责人', '检查负责人'], [...release[key]].sort(([a], [b]) => a.localeCompare(b)), ['', ''])
+        : '无变更',
+    ]),
     '\n## 三、发布前检查清单\n',
     riskText + (check ? `测试记录：${cell(check.path)}\n` : ''),
     table(['检查项', '注意事项', '结果', '负责人', '是否完成'], prerequisites, ['', '', '□']),
@@ -91,4 +94,52 @@ export function renderReleasePlan(task, release = {}) {
     '优先提前规划。紧急发布范围包括非 P0 窗口的 P0 变更、封网或锁定范围内的变更、周五至周末发布、P0 窗口的非 P0 级别发布和非 P0–P2 级别变更、未提前五天登记的重要窗口，以及不在周二或周三的海外站点发布。',
     '',
   ].join('\n\n')
+}
+
+// 用配置入口盘点得到的键核对发布明细，同一键可在不同环境执行不同操作。
+export function configurationIssues(release = {}) {
+  const issues = []
+  const apps = new Set((release.applications ?? []).map(([app]) => app?.trim()))
+  if (!apps.size || apps.has('') || apps.has(undefined)) issues.push('请在 release.applications 列出每个独立发布的应用。')
+  const reviews = new Map()
+  for (const row of release.configReview ?? []) {
+    const [app, source, environment, scm] = row.map(value => value.trim())
+    if (!apps.has(app) || !source || !environment || !scm || reviews.has(app)) {
+      issues.push('release.configReview 请为每个已列应用填写一次核对依据和两类变更键，无变更填无。')
+      continue
+    }
+    reviews.set(app, { environment, scm })
+  }
+  for (const app of apps) {
+    if (app && !reviews.has(app)) issues.push(`release.configReview 缺少 ${app} 的配置核对记录。`)
+  }
+  for (const key of ['environment', 'scm']) {
+    const expected = new Map()
+    for (const [app, review] of reviews) {
+      const keys = review[key] === '无' ? [] : review[key].split(/[,，、]/u).map(name => name.trim())
+      expected.set(app, new Set(keys))
+    }
+    const seen = new Set()
+    const covered = new Map()
+    for (const row of release[key] ?? []) {
+      const [app, dc, env, action, name, detail] = row.map(value => value.trim())
+      if (!app || !dc || !env || !['新增', '删除', '修改'].includes(action) || !name || !detail
+        || /[\s,，、；;=]/u.test(name) || (key === 'environment' && !/^[A-Za-z_][A-Za-z0-9_]*$/u.test(name))) {
+        issues.push(`release.${key} 须逐行填写服务或应用、机房、环境、操作（新增/删除/修改）、单个配置键和变更说明。`)
+        continue
+      }
+      if (!expected.get(app)?.has(name)) issues.push(`release.${key} 的 ${app} / ${name} 与配置核对记录不符，请检查应用和来源。`)
+      const id = JSON.stringify([app, dc, env, name])
+      if (seen.has(id)) issues.push(`release.${key} 重复配置：${app} / ${dc} / ${env} / ${name}。`)
+      seen.add(id)
+      if (!covered.has(app)) covered.set(app, new Set())
+      covered.get(app).add(name)
+    }
+    for (const [app, names] of expected) {
+      for (const name of names) {
+        if (!covered.get(app)?.has(name)) issues.push(`release.${key} 缺少 ${app} 的配置明细：${name}。`)
+      }
+    }
+  }
+  return issues
 }

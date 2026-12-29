@@ -11,8 +11,17 @@ import { fixtureDocuments, fixtureImplementation } from './fixtures.js'
 import { createIntentStore } from '../intent-store.js'
 import { digest } from '../store.js'
 import { routes } from '../workflow.js'
+import { readonlyBashArgs } from '../shell-policy.js'
 
-async function harness(t, subagents, executeCheck) {
+function fixtureAgent({ label }) {
+  const stage = routes.feature.find(stage => stage.id === (label.startsWith('逆向') ? '1.1' : '1.2'))
+  const structured = label.startsWith('评审') ? { findings: [] } : label.startsWith('编码')
+    ? { outcome: 'completed', summary: '登记代码改动与现有回归证据。' }
+    : { evidence: '已核对仓库。', documents: fixtureDocuments(stage) }
+  return { result: Promise.resolve({ stopReason: 'completed', structured }) }
+}
+
+async function harness(t, subagents = { getProvider: () => true, resolveMaxDepth: () => 1, startActivation: fixtureAgent }, executeCheck) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-workflow-test-')))
   t.after(() => rm(root, { recursive: true, force: true }))
   const workspace = join(root, 'workspace')
@@ -134,10 +143,21 @@ async function harness(t, subagents, executeCheck) {
   return { tools, run, full, send, guard, answers, questions, logs, first, agent, verify, workspace, profileDir, restart: () => apply(context) }
 }
 
-function submit(h, task, extra = {}, owner) {
+async function submit(h, task, extra = {}, owner) {
+  if (['1.1', '1.2'].includes(task.stage.id) && !task.leadDelivered) {
+    const call = task.stageCalls.discover_practices ?? { ...task.stageCalls.analyze_reverse, scan: { reposPath: '.', paths: ['.'] } }
+    task = await h.run(call, owner)
+    assert.equal(task.error, undefined)
+  }
+  if (task.stage.id === '2.6' && !task.units?.length && task.stageCalls?.dispatch_units) {
+    task = await h.run(task.stageCalls.dispatch_units, owner)
+    if (task.error) return task
+    task = await h.run(task.stageCalls.integrate_units, owner)
+  }
   return h.run({
     action: 'submit', stage: task.stage.id, revision: task.revision, summary: '本阶段产物已完成。',
     artifacts: fixtureDocuments(task.stage),
+    ...(task.stage.id === '3.1' ? { release: { applications: [['订单', '更新', '功能', '', '']], configReview: [['订单', 'src/config.js', '无', '无']] } } : {}),
     ...(task.stage.id === '2.5' ? { implementation: fixtureImplementation(task) } : {}),
     ...extra,
   }, owner)
@@ -221,7 +241,7 @@ test('快速路线支持确认启动和斜杠启动，并按小型功能的验�
   assert.equal(task.status, 'completed')
   assert.equal(task.route, 'express')
   const plan = await readFile(join(h.workspace, task.artifacts['3.1'][0].path), 'utf8')
-  assert.match(plan, /\|  \|  \| 功能 \|/)
+  assert.match(plan, /\| 订单 \| 更新 \| 功能 \|/)
 })
 
 test('跳过非适用扫描，区分计划与编码，人工接受未验证后生成发布计划', async t => {
@@ -278,8 +298,19 @@ test('跳过非适用扫描，区分计划与编码，人工接受未验证后�
   assert.match(invalid.error, /release\.applications\[0\] 需要 5 列/)
   assert.deepEqual(invalid.stageCalls.submit, release)
   assert.equal(invalid.issues.length, 3)
+  const missing = await h.run({ ...release, summary: '核对配置', release: {
+    applications: [['新服务', '迁移', '功能', '', ''], ['前端', '更新', '功能', '', '']],
+    configReview: [['新服务', 'report.go', 'EXAMPLE_REPORT_TOKEN', '无']],
+    scm: [['新服务', '全部', '生产', '新增', 'EXAMPLE_REPORT_TOKEN', '引用密钥']],
+  } })
+  assert.match(missing.error, /前端 的配置核对记录/)
+  assert.match(missing.error, /environment 缺少 新服务 的配置明细：EXAMPLE_REPORT_TOKEN/)
+  assert.match(missing.error, /与配置核对记录不符/)
   task = await h.run({ ...release, summary: '发布前补验库存服务联调。',
-    release: { ...release.release, applications: [['订单', '修复超时', '缺陷', '库存', '']] } })
+    release: { ...release.release, applications: [['订单', '修复超时', '缺陷', '库存', '']],
+      configReview: [['订单', 'internal/config/report.go', 'EXAMPLE_REPORT_TOKEN,OLD_TOKEN', 'example.web.service-url']],
+      environment: [['订单', '全部', '生产', '新增', 'EXAMPLE_REPORT_TOKEN', '引用密钥'], ['订单', '全部', '生产', '删除', 'OLD_TOKEN', '清理旧键']],
+      scm: [['订单', '全部', '生产', '修改', 'example.web.service-url', '旧服务切换到新服务']] } })
   assert.equal(task.status, 'completed')
   assert.equal(h.questions.length, prompts)
   const plan = await readFile(join(h.workspace, task.artifacts['3.1'][0].path), 'utf8')
@@ -288,6 +319,11 @@ test('跳过非适用扫描，区分计划与编码，人工接受未验证后�
   assert.match(plan, /\| 订单 \| 修复超时 \| 缺陷 \| 库存 \|  \|  \|/)
   assert.match(plan, /\| □ \|/)
   assert.match(plan, /可观测性/)
+  assert.match(plan, /#### 环境变量/)
+  assert.match(plan, /订单 .*新增 .*EXAMPLE_REPORT_TOKEN/)
+  assert.match(plan, /删除 .*OLD_TOKEN/)
+  assert.match(plan, /修改 .*example.web.service-url/)
+  assert.doesNotMatch(plan, /ConfigMap|工单变更/)
   const phase = task.artifacts['3.1'].find(f => f.path.endsWith('/phase-check-construction.md'))
   const phaseReport = await readFile(join(h.workspace, phase.path), 'utf8')
   assert.match(phaseReport, /^- 1\.1 逆向理解存量系统：/m)
@@ -313,6 +349,26 @@ test('团队模板和需求编号校验通过后才登记产物并请求确认',
   const submitted = await submit(h, task, { artifacts })
   assert.equal(submitted.pending.files.length, 4)
   assert.equal(h.questions.length, 1)
+})
+
+test('只读 Bash 允许查询当前分支和省略描述，逐段拒绝写入及提权', async t => {
+  const h = await harness(t)
+  h.answers.push('开始')
+  await h.run({ action: 'start', route: 'feature', title: '拆分服务', request: '拆分运营服务。' })
+  const guard = args => h.guard({ name: 'bash', token: Symbol(), arguments: args })
+  const repo = { command: `cd ${h.workspace}/source-service; ls -a; echo ===AGENTS===; head -80 AGENTS.md 2>/dev/null; echo ===CI===; cat .gitlab-ci.yml 2>/dev/null | head -60; echo ===build.sh===; cat build.sh; echo ===VERSION===; cat VERSION; echo ===branch===; git branch --show-current; git log --oneline -3; echo ===Makefile/scripts===; ls scripts; cat Dockerfile | head -30`, description: '盘点仓库' }
+  const memory = { command: `ls ${h.workspace}/aidlc/memory 2>/dev/null; echo ===; head -60 ${h.workspace}/aidlc/memory/GLOSSARY.md 2>/dev/null; echo ===ADR===; ls ${h.workspace}/aidlc/memory/adr 2>/dev/null`, workdir: h.workspace }
+  assert.equal(guard(repo), undefined)
+  assert.equal(guard(memory), undefined)
+  assert.deepEqual(readonlyBashArgs(repo), repo)
+  assert.deepEqual(readonlyBashArgs(memory), { ...memory, description: '查询工作区只读信息' })
+  for (const command of ['git branch new', 'git branch -D old', 'git branch --show-current new',
+    'git branch --show-current && touch file', 'git branch --show-current > file']) {
+    assert.match(guard({ command }), /当前阶段未授权/)
+  }
+  for (const extra of [{ description: 42 }, { run_in_background: true }, { sandbox_permissions: 'require_escalated' }]) {
+    assert.match(guard({ ...memory, ...extra }), /当前阶段未授权/)
+  }
 })
 
 test('阶段结果提供当前修订和产物入口，产物经过正式提交校验', async t => {
@@ -364,7 +420,8 @@ test('阶段结果提供当前修订和产物入口，产物经过正式提交�
 test('阶段调用骨架随阶段和修订更新，格式问题一次退回且不触发审批', async t => {
   const h = await harness(t)
   await h.send('/express 调整订单查询')
-  const scan = (await h.run({ action: 'status' })).active
+  const pendingScan = (await h.run({ action: 'status' })).active
+  const scan = await h.run({ ...pendingScan.stageCalls.analyze_reverse, scan: { reposPath: '.', paths: ['.'] } })
   assert.deepEqual(scan.writing.filter(file => file.required).map(file => file.name), scan.stage.files)
   const artifacts = fixtureDocuments(scan.stage)
   artifacts.find(file => file.name === 'component-inventory.md').content = '# 组件清单'
@@ -703,8 +760,8 @@ test('子仓库编码计划在审批前校验文件，并提示如何留在流�
   assert.equal(coding.stage.id, '2.6')
   assert.match(h.questions.at(-1).detail, /其中拟新增文件\nportal\/core\/test\/orders\.test\.js/)
   assert.match((await submit(h, task, { implementation: fixed })).error, /当前为 2\.6 代码生成.*rewind 回退到 2\.5/)
-  assert.equal(h.guard({ name: 'edit', arguments: { file_path: modified } }), undefined)
-  for (const file_path of fixed.paths) assert.equal(h.guard({ name: 'edit', arguments: { file_path } }), undefined)
+  assert.match(h.guard({ name: 'edit', arguments: { file_path: modified } }), /接管授权/)
+  for (const file_path of fixed.paths) assert.match(h.guard({ name: 'edit', arguments: { file_path } }), /接管授权/)
 
   h.answers.push('回退')
   const reopened = await h.run({ action: 'rewind', stage: '2.5', reason: '重新核对拟改路径。' })
@@ -832,17 +889,17 @@ test('feature 逐阶段通过，真实前台证据可提交为通过', async t =
     } else if (task.stage.id === '2.1') {
       task = await submit(h, task, { artifacts: await withInteractionCoverage(task.stage, 'functional-spec.md') })
     } else if (task.stage.id === '2.6') {
-      const complete = unitId => h.run({ action: 'complete_unit', unitId, revision: task.revision, summary: '登记代码改动与现有回归证据。' })
-      assert.match((await submit(h, task)).error, /U1、U2/)
-      assert.match((await complete('U2')).error, /请先完成依赖单元：U1/)
-      assert.match((await complete('U1')).error, /验证目标/)
-      task = await h.verify(task, 0, 'U1')
-      task = await complete('U1')
+      assert.match((await submit(h, task)).error, /派发/)
+      assert.match((await h.run({ action: 'complete_unit', unitId: 'U1', revision: task.revision })).error, /授权接管/)
+      task = await h.run(task.stageCalls.dispatch_units)
+      assert.deepEqual(task.unitWave.units, ['U1'])
+      task = await h.run(task.stageCalls.integrate_units)
       h.restart()
       task = (await h.run({ action: 'status' })).active
       assert.equal(task.units[0].completion, '登记代码改动与现有回归证据。')
-      task = await h.verify(task, 0, 'U2')
-      task = await complete('U2')
+      task = await h.run(task.stageCalls.dispatch_units)
+      assert.deepEqual(task.unitWave.units, ['U2'])
+      task = await h.run(task.stageCalls.integrate_units)
       task = await submit(h, task, { artifacts: await withInteractionCoverage(task.stage, 'code-summary.md') })
     } else {
       task = await submit(h, task)
@@ -919,17 +976,17 @@ test('编码门禁校验原生写入、PTC 子调用和计划摘要', async t =>
   assert.match(h.guard({ name: 'write', arguments: { file_path: 'aidlc/codekb/project/architecture.md' } }), /td_aidlc/)
   h.answers.push('确认并继续')
   task = await h.run({ action: 'review' })
-  assert.equal(h.guard(patch), undefined)
-  assert.equal(h.guard({ ...edit, parent: {} }), undefined)
-  assert.equal(h.guard({ name: 'write', arguments: { file_path: 'src/other.js' } }), undefined)
+  assert.match(h.guard(patch), /接管授权/)
+  assert.match(h.guard({ ...edit, parent: {} }), /接管授权/)
+  assert.match(h.guard({ name: 'write', arguments: { file_path: 'src/other.js' } }), /接管授权/)
   const extraPatch = { name: 'apply_patch', arguments: {
     input: `*** Begin Patch\n*** Add File: ${target}\n+修复\n *** Add File: src/other.js\n+其他改动\n*** End Patch`,
   } }
-  assert.equal(h.guard(extraPatch), undefined)
+  assert.match(h.guard(extraPatch), /接管授权/)
   const differentPath = { name: 'apply_patch', arguments: {
     input: `*** Begin Patch\n*** Add File:  ${target}\n+其他改动\n*** End Patch`,
   } }
-  assert.equal(h.guard(differentPath), undefined)
+  assert.match(h.guard(differentPath), /接管授权/)
   const plan = task.artifacts['2.5'][0].path
   await projectFile(h, plan, '变更批准后的内容')
   assert.match(h.guard(edit), /已变更/)
@@ -1126,7 +1183,8 @@ test('并行子 Agent 在第一批同时运行，按批准范围合入后才放�
     resolveMaxDepth: () => 1,
     capacityOf: () => ({ running: 0, limit: 2 }),
     async startActivation({ label, childId, cwd, prompt }) {
-      if (label.startsWith('评审')) return { result: Promise.resolve({ stopReason: 'completed', structured: { findings: [] } }) }
+      if (label.startsWith('合并冲突')) return { result: Promise.resolve({ stopReason: 'completed', structured: { outcome: 'conflict', summary: '文件已变化' } }) }
+      if (!label.startsWith('编码')) return fixtureAgent({ label })
       const input = JSON.parse(prompt[0].text.split('\n').at(-1))
       const isolated = cwd !== h.workspace
       if (isolated) {
@@ -1137,11 +1195,15 @@ test('并行子 Agent 在第一批同时运行，按批准范围合入后才放�
         assert.match(write(join(h.workspace, input.files[0].path)), /本单元工作树/)
         await mkdir(dirname(file), { recursive: true })
         await writeFile(file, `new ${input.unit}\n`)
-      } else assert.match(h.guard({ agent: h.agent(childId), name: 'write' }), /统一合入/)
+      } else {
+        const path = join(cwd, input.files[0].path)
+        assert.equal(h.guard({ agent: h.agent(childId), name: 'write', arguments: { file_path: path } }), undefined)
+        await writeFile(path, 'new ' + input.unit + '\n')
+      }
       assert.equal(h.guard({ agent: h.agent(childId), name: 'read' }), undefined)
       started.push(input.unit)
       return { result: new Promise(resolve => releases.set(input.unit, () => resolve({ stopReason: 'completed',
-        structured: { summary: `完成 ${input.unit}`, files: isolated ? [] : [{ path: input.files[0].path, text: `new ${input.unit}\n` }] },
+        structured: { summary: `完成 ${input.unit}`, outcome: 'completed' },
       }))) }
     },
   }
@@ -1171,10 +1233,10 @@ test('并行子 Agent 在第一批同时运行，按批准范围合入后才放�
   const dispatch = () => h.run(task.stageCalls.dispatch_units)
   const wave = dispatch()
   const waitFor = async count => {
-    for (let attempt = 0; started.length < count && attempt < 150; attempt++) {
+    for (let attempt = 0; started.length < count && attempt < 1200; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 5))
     }
-    assert.equal(started.length, count)
+    assert.equal(started.length, count, JSON.stringify(h.logs))
   }
   await waitFor(2)
   assert.deepEqual([...started].sort(), ['U1', 'U2'])
@@ -1195,6 +1257,7 @@ test('并行子 Agent 在第一批同时运行，按批准范围合入后才放�
   await assert.rejects(readFile(join(h.workspace, 'service-b/second.txt'), 'utf8'), { code: 'ENOENT' })
   await writeFile(first, 'original\n')
   h.restart()
+  task = (await h.run({ action: "status" })).active
   task = await integrate()
   assert.deepEqual(task.readyUnits, ['U3'])
   assert.equal(await readFile(first, 'utf8'), 'new U1\n')
@@ -1206,6 +1269,7 @@ test('并行子 Agent 在第一批同时运行，按批准范围合入后才放�
   task = await last
   assert.equal(task.mode, 'serial')
   assert.match(task.notice, /已按串行方式调度/)
+  task = (await h.run({ action: "status" })).active
   task = await integrate()
   task = await submit(h, task)
   assert.equal(task.stage.id, '2.7')
@@ -1337,7 +1401,7 @@ test('原阶段修订只重新授权差异并保留其他检查的通过证据',
   implementation.checks.push({ id: 'build', target: '构建', command: 'npm run build' })
   h.answers.push('确认并继续')
   task = await submit(h, task, { implementation })
-  assert.equal(h.guard({ name: 'bash', arguments: { command: 'mkdir generated' } }), undefined)
+  assert.match(h.guard({ name: 'bash', arguments: { command: 'mkdir generated' } }), /未授权/)
   await rm(oldFile)
   task = await advanceTo(h, task, '2.7')
   task = await h.verify(task, 0, 'build')
@@ -1356,7 +1420,7 @@ test('原阶段修订只重新授权差异并保留其他检查的通过证据',
   assert.equal(task.error, undefined)
   assert.equal(task.stage.id, '2.7')
   assert.equal(task.implementation.checks[0].command, 'npm run test:orders')
-  assert.equal(h.guard({ name: 'edit', arguments: { file_path: 'src/new_test.go' } }), undefined)
+  assert.match(h.guard({ name: 'edit', arguments: { file_path: 'src/new_test.go' } }), /接管授权/)
   const status = (await h.run({ action: 'status' })).active
   assert.equal(status.testEvidence.find(check => check.id === 'build').callId, buildCall)
   assert.ok(task.artifacts['2.5'].some(file => file.path.endsWith('/编码计划修订.json')))
@@ -1587,20 +1651,21 @@ test('功能开发按工作单元提交实施范围，获批后可自行补充�
   assert.equal(plan.nextCall.implementation.paths, undefined)
   assert.equal(plan.nextCall.implementation.unitPaths, undefined)
   const checks = plan.nextCall.implementation.checks.map(check => ({
-    ...check, id: check.unitId, target: '处理器可执行', command: 'npm test', cwd: 'td-oper-mcp',
+    ...check, id: check.unitId, target: '处理器可执行', command: 'npm test', cwd: 'target-service',
   }))
   h.answers.push('确认并继续')
   const coding = await h.run({ ...plan.nextCall, summary: '新建服务并迁移处理器。',
     artifacts: fixtureDocuments(task.stage), implementation: { scope: '迁移运营服务', checks } })
   assert.equal(coding.stage, '2.6')
-  assert.equal(coding.tools.complete_unit.unitId, 'U1')
-  assert.equal(h.guard({ name: 'bash', arguments: { command: 'mkdir td-oper-mcp' } }), undefined)
-  await projectFile(h, 'td-oper-mcp/handler.js', '迁移后的实现')
+  assert.equal(coding.preferredCall.action, 'dispatch_units')
+  assert.match(h.guard({ name: 'bash', arguments: { command: 'mkdir target-service' } }), /未授权/)
+  await projectFile(h, 'target-service/handler.js', '迁移后的实现')
   await projectFile(h, 'shared/config.js', '关联配置')
   const verified = await h.run(coding.tools.run_verification)
   assert.equal(verified.verification[0].outcome, 'passed')
   const ready = await h.run({ action: 'next' })
-  const complete = await h.run({ ...ready.tools.complete_unit, summary: '验证已通过。' })
+  const wave = await h.run(ready.preferredCall)
+  const complete = await h.run(wave.stageCalls.integrate_units)
   assert.equal(complete.error, undefined)
   const report = await h.run({ action: 'next' })
   assert.deepEqual(report.coverageRules.Deferred, ['2.7', '3.1'])
@@ -1611,7 +1676,7 @@ test('功能开发按工作单元提交实施范围，获批后可自行补充�
   assert.equal(testing.stage, '2.7')
   const path = testing.upstream.find(item => item.stage === '2.6').files.find(path => path.endsWith('source-manifest.json'))
   assert.deepEqual(JSON.parse(await readFile(join(h.workspace, path), 'utf8')).files, [
-    { path: 'shared/config.js', operation: 'modified' }, { path: 'td-oper-mcp/handler.js', operation: 'created' },
+    { path: 'shared/config.js', operation: 'modified' }, { path: 'target-service/handler.js', operation: 'created' },
   ])
 })
 
@@ -1736,7 +1801,7 @@ test('逆向协作先扫描再综合，两个子代理使用同一工作区的�
       assert.match(h.guard({ agent: h.agent(childId), name: 'write' }), /只能读取/)
       if (label === '逆向架构综合') assert.match(prompt[0].text, /扫描找到订单入口/)
       return { result: Promise.resolve({ stopReason: 'completed', structured: {
-        evidence: label === '逆向开发扫描' ? '扫描找到订单入口' : '综合归纳处理边界',
+        documents: fixtureDocuments(routes.feature[0]), evidence: label === '逆向开发扫描' ? '扫描找到订单入口' : '综合归纳处理边界',
       } }) }
     },
   }
@@ -1744,27 +1809,28 @@ test('逆向协作先扫描再综合，两个子代理使用同一工作区的�
   await h.send('/feature 抽取模块')
   const before = await h.run({ action: 'next' })
   const call = { ...before.tools.analyze_reverse, scan: { reposPath: '.', paths: ['.'] } }
-  assert.equal((await h.run(call)).evidence, '扫描找到订单入口')
-  const collaborative = await h.run({ ...call, collaborators: true })
+  const single = await h.run({ ...call, collaborators: false })
+  assert.equal(single.evidence, '扫描找到订单入口')
+  const collaborative = await h.run({ ...call, revision: single.revision })
   assert.equal(collaborative.evidence, '综合归纳处理边界')
   assert.deepEqual(started, ['逆向开发扫描', '逆向开发扫描', '逆向架构综合'])
-  assert.equal((await h.run({ action: 'next' })).revision, before.revision)
+  assert.equal((await h.run({ action: 'next' })).revision, before.revision + 2)
 })
 
 test('编码计划预检一次列出历史范围、目录和命令问题且不触发审批', async t => {
   const h = await harness(t)
   await h.send('/bugfix 修复验证配置')
   const plan = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
-  await projectFile(h, 'td-credit-mcp/internal/handler.go', 'package internal')
+  await projectFile(h, 'source-service/internal/handler.go', 'package internal')
   const step = await h.run({ action: 'next' })
   const result = await h.run({ ...step.nextCall, summary: '核对本阶段范围', artifacts: fixtureDocuments(plan.stage),
-    implementation: { paths: ['td-credit-mcp/internal'], newPaths: ['td-oper-mcp/main.go'],
-      testRepairPaths: ['td-credit-mcp/internal/handler.go'], checks: [{ id: 'go', target: '人工确认', command: '' }] } })
+    implementation: { paths: ['source-service/internal'], newPaths: ['target-service/main.go'],
+      testRepairPaths: ['source-service/internal/handler.go'], checks: [{ id: 'go', target: '人工确认', command: '' }] } })
   assert.equal(result.kind, 'correct')
   assert.equal(result.error, undefined)
-  assert.match(result.issues.join('\n'), /implementation.newPaths.*td-oper-mcp\/main.go/)
-  assert.match(result.issues.join('\n'), /implementation.testRepairPaths.*td-credit-mcp\/internal\/handler.go/)
-  assert.match(result.issues.join('\n'), /td-credit-mcp\/internal 指向的目标不是文件/)
+  assert.match(result.issues.join('\n'), /implementation.newPaths.*target-service\/main.go/)
+  assert.match(result.issues.join('\n'), /implementation.testRepairPaths.*source-service\/internal\/handler.go/)
+  assert.match(result.issues.join('\n'), /source-service\/internal 指向的目标不是文件/)
   assert.equal((await h.run({ action: 'next' })).revision, step.revision)
 })
 
@@ -1891,7 +1957,7 @@ test('2.5 按问题连续计数并同时检查多个验证字段', async t => {
   assert.match(third.repeatedIssues.join(' '), /cwd/)
 })
 
-test('2.5 单元超限时报告串行原因，实施范围和验证目标仍须有效', async t => {
+test('2.5 超过十二个文件仍可派发且验证目标必须有效', async t => {
   const h = await harness(t)
   await h.send('/feature 服务迁移')
   const plan = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
@@ -1905,9 +1971,8 @@ test('2.5 单元超限时报告串行原因，实施范围和验证目标仍须�
   h.answers.push('确认并继续')
   const result = await h.run({ ...call, implementation: { scope: 'src/', checks: fixtureImplementation(plan).checks } })
   assert.equal(result.stage, '2.6')
-  assert.match(h.questions.at(-1).detail, /U1.*串行.*17.*12/)
-  assert.equal(result.tools.dispatch_units, undefined)
-  assert.equal(result.tools.complete_unit.unitId, 'U1')
+  assert.equal(result.implementation.paths.length, 17)
+  assert.equal(result.preferredCall.action, 'dispatch_units')
 })
 
 test('旧格式进行中任务保留原文件且不占用新工作区', async t => {
@@ -1925,7 +1990,7 @@ test('旧格式进行中任务保留原文件且不占用新工作区', async t 
   assert.equal(await readFile(path, 'utf8'), old)
 })
 
-test('同批次超限单元转串行，另外两个单元仍可并行派发', async t => {
+test('同批次大范围迁移单元保留完整派发范围', async t => {
   const h = await harness(t)
   git(h, 'init', '-q')
   git(h, 'commit', '--allow-empty', '-qm', '初始版本')
@@ -1945,8 +2010,8 @@ test('同批次超限单元转串行，另外两个单元仍可并行派发', as
     implementation: { scope: '迁移服务', checks: fixtureImplementation(task).checks },
     artifacts: [...fixtureDocuments(task.stage), { name: 'unit-execution-plan.json', content: JSON.stringify({ units }) }],
   })
-  assert.deepEqual(coding.unitScopes.map(unit => unit.id), ['U2', 'U3'])
-  assert.deepEqual(coding.implementation.serialUnits.map(unit => unit.id), ['U1'])
+  assert.deepEqual(coding.unitScopes.map(unit => unit.id), ['U1', 'U2', 'U3'])
+  assert.equal(coding.implementation.serialUnits, undefined)
   assert.equal(coding.stageCalls.dispatch_units.action, 'dispatch_units')
 })
 
@@ -2004,8 +2069,9 @@ test('已启用的独立需求评审失败时不发起审批', async t => {
   })
   await h.send('/express 调整订单取消规则')
   const task = await skip(h, (await h.run({ action: 'status' })).active)
-  assert.match((await submit(h, task)).error, /独立需求评审未取得有效结果/)
-  assert.equal(h.questions.length, 0)
+  assert.match((await submit(h, task)).error, /独立评审未取得有效结果/)
+  assert.equal(h.questions.length, 1)
+  assert.match(h.questions[0].question, /独立评审未完成/)
   assert.ok(h.logs.some(stack => stack.includes('独立评审没有返回符合格式的结论') && stack.includes('at ')))
 })
 
@@ -2057,4 +2123,203 @@ test('自定义访谈模板保留文件检查章节，超长材料仍交付独�
   assert.ok(result.pending)
   assert.ok(promptText.includes(step.interviewFile))
   assert.match(promptText, /分页读完/)
+})
+
+test('混合并行直接写入原工作区和独立工作树，保留暂存区并三方合并大文件', async t => {
+  const calls = []
+  let h
+  const large = '第一行\n' + '旧内容\n'.repeat(12500) + '末行\n'
+  const runtime = {
+    getProvider: () => true, resolveMaxDepth: () => 1, capacityOf: () => ({ running: 0, limit: 3 }),
+    async startActivation({ label, childId, cwd, prompt }) {
+      calls.push(label)
+      if (!label.startsWith('编码')) return fixtureAgent({ label })
+      const input = JSON.parse(prompt[0].text.split('\n').at(-1))
+      if (input.unit === 'U1') {
+        assert.equal(cwd, h.workspace)
+        assert.equal(h.guard({ agent: h.agent(childId), name: 'bash', arguments: { command: 'npm test' } }), undefined)
+        await projectFile(h, 'new-service/main.go', '新建服务')
+      } else {
+        assert.notEqual(cwd, h.workspace)
+        assert.deepEqual(input.files, [{ path: '.' }])
+        await writeFile(join(cwd, 'code.txt'), large.replace('末行', '单元修改'))
+      }
+      return fixtureAgent({ label })
+    },
+  }
+  h = await harness(t, runtime)
+  const file = await projectFile(h, 'old-service/code.txt', large)
+  const repo = { workspace: dirname(file) }
+  git(repo, 'init', '-q')
+  git(repo, 'add', 'code.txt')
+  git(repo, 'commit', '-qm', '测试基线')
+  const head = git(repo, 'rev-parse', 'HEAD')
+  await h.send('/feature 拆分项目')
+  let task = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.6')
+  assert.deepEqual(calls.slice(0, 7), ['逆向开发扫描', '逆向架构综合', '发布工程实践发现', '质量实践核查', '开发实践核查', '安全实践核查', '发布工程实践综合'])
+  const artifacts = fixtureDocuments(task.stage)
+  const graph = artifacts.find(file => file.name === 'unit-of-work-dependency.md')
+  graph.content = graph.content.replace('}]', '},{"id":"U2","depends_on":[],"kind":"service"}]')
+  task = await advanceTo(h, await submit(h, task, { artifacts }), '2.5')
+  const units = [{ id: 'U1', assignment: '创建服务', paths: ['new-service'], reads: ['old-service/code.txt'] },
+    { id: 'U2', assignment: '更新旧项目', paths: ['old-service'] }]
+  h.answers.push('确认并继续')
+  task = await submit(h, task, { implementation: { scope: '拆分服务', checks: fixtureImplementation(task).checks },
+    artifacts: [...fixtureDocuments(task.stage), { name: 'unit-execution-plan.json', content: JSON.stringify({ units }) }] })
+  assert.equal(task.error, undefined)
+  task = await h.run((await h.run({ action: 'next' })).preferredCall)
+  assert.equal(task.mode, 'parallel', JSON.stringify(h.logs))
+  await writeFile(file, large.replace('第一行', '用户修改'))
+  git(repo, 'add', 'code.txt')
+  const staged = git(repo, 'write-tree')
+  task = await h.run(task.stageCalls.integrate_units)
+  assert.equal(task.error, undefined)
+  assert.deepEqual(task.readyUnits, [])
+  assert.equal(await readFile(file, 'utf8'), large.replace('第一行', '用户修改').replace('末行', '单元修改'))
+  assert.equal(git(repo, 'rev-parse', 'HEAD'), head)
+  assert.equal(git(repo, 'write-tree'), staged)
+  assert.equal((await submit(h, task)).stage.id, '2.7')
+  assert.deepEqual(calls.filter(label => label.startsWith('评审 2.6')), ['评审 2.6 U1', '评审 2.6 U2', '评审 2.6 代码生成'])
+})
+
+test('子代理调用失败只重试一次，真人授权接管后才开放写入，登记后撤销授权', async t => {
+  let attempts = 0
+  const h = await harness(t, { getProvider: () => true, resolveMaxDepth: () => 1, startActivation(args) {
+    if (!args.label.startsWith('编码')) return fixtureAgent(args)
+    attempts++
+    throw new Error('模拟调用故障')
+  } })
+  await h.send('/express 修复入口')
+  let task = await advanceTo(h, await skip(h, (await h.run({ action: 'status' })).active), '2.6')
+  const edit = { name: 'write', arguments: { file_path: 'entry.js' } }
+  assert.match(h.guard(edit), /接管授权/)
+  h.answers.push('授权主代理接管')
+  task = await h.run(task.stageCalls.dispatch_units)
+  assert.equal(attempts, 2)
+  for (const action of ['integrate_units', 'discard_unit_wave']) {
+    assert.match((await h.run({ action, revision: task.revision })).error, /先调用 complete_unit/)
+  }
+  assert.equal(h.guard(edit), undefined)
+  await h.send('/pause')
+  h.answers.push('恢复')
+  task = await h.run({ action: 'resume', taskId: task.id })
+  assert.equal(task.takeover, null)
+  assert.match(h.guard(edit), /接管授权/)
+  h.answers.push('授权主代理接管')
+  task = await h.run(task.stageCalls.integrate_units)
+  assert.equal(h.guard(edit), undefined)
+  assert.match((await h.run({ ...task.stageCalls.complete_unit, unitId: '其他' })).error, /授权接管/)
+  task = await h.run({ ...task.stageCalls.complete_unit, summary: '修复完成' })
+  assert.match(h.guard(edit), /接管授权/)
+  task = await h.run(task.stageCalls.integrate_units)
+  assert.equal(task.stageCalls.dispatch_units, undefined)
+  assert.equal((await submit(h, task)).stage.id, '2.7')
+})
+
+test('未完成评审保留版本与接受风险记录，发布评审能从源码指出清单之外的键', async t => {
+  let attempts = 0
+  const h = await harness(t, { getProvider: () => true, resolveMaxDepth: () => 1, startActivation(args) {
+    if (args.label.startsWith('评审 1.3')) {
+      attempts++
+      throw new Error('评审超时')
+    }
+    if (args.label.startsWith('评审 3.1')) {
+      assert.match(args.prompt[0].text, /config.go/)
+      assert.equal(h.guard({ agent: h.agent(args.childId), name: 'read' }), undefined)
+      return { result: Promise.resolve({ stopReason: 'completed', structured: {
+        findings: [{ severity: 'blocking', artifact: 'config.go', finding: '遗漏 EXAMPLE_REPORT_TOKEN', remedy: '补充新服务密钥引用' }],
+      } }) }
+    }
+    return fixtureAgent(args)
+  } })
+  await h.send('/express 迁移配置')
+  h.answers.push('接受未评审风险继续')
+  let task = await advanceTo(h, await skip(h, (await h.run({ action: 'status' })).active), '2.6')
+  assert.equal(attempts, 2)
+  const review = task.artifacts['1.3'].find(file => file.path.endsWith('阶段评审记录.md'))
+  assert.match(await readFile(join(h.workspace, review.path), 'utf8'), /未评审风险[\s\S]+评审版本 [a-f0-9]{64}/)
+  await projectFile(h, 'config.go', 'getenv("EXAMPLE_REPORT_TOKEN")')
+  task = await submit(h, task)
+  task = await h.verify(task)
+  h.answers.push('确认并继续')
+  task = await submit(h, task, { test: { outcome: 'passed' } })
+  const result = await submit(h, task, { artifacts: [] })
+  assert.match(result.error, /遗漏 EXAMPLE_REPORT_TOKEN/)
+  assert.equal((await h.run({ action: 'status' })).active.stage.id, '3.1')
+})
+
+test('明确的编码失败等待用户决定，选择重试后保留原工作区并重新派发', async t => {
+  const starts = []
+  const h = await harness(t, { getProvider: () => true, resolveMaxDepth: () => 1, async startActivation(args) {
+    if (!args.label.startsWith('编码')) return fixtureAgent(args)
+    starts.push(args.childId)
+    if (starts.length === 1) {
+      await projectFile(h, 'partial.txt', '已经完成的部分')
+      return { result: Promise.resolve({ stopReason: 'completed', structured: { outcome: 'failed', summary: '缺少输入' } }) }
+    }
+    assert.equal(await readFile(join(args.cwd, 'partial.txt'), 'utf8'), '已经完成的部分')
+    return fixtureAgent(args)
+  } })
+  await h.send('/express 重试编码')
+  let task = await advanceTo(h, await skip(h, (await h.run({ action: 'status' })).active), '2.6')
+  task = await h.run(task.stageCalls.dispatch_units)
+  assert.equal(task.kind, 'waiting')
+  assert.equal(starts.length, 1)
+  h.answers.push('重试')
+  task = await h.run(task.stageCalls.integrate_units)
+  assert.equal(new Set(starts).size, 2)
+  assert.equal(task.unitWave, null)
+  assert.equal((await submit(h, task)).stage.id, '2.7')
+})
+
+test('批次验证失败时重复合入不会重新评审或重跑，恢复成功后才放行', async t => {
+  let commands = 0
+  const h = await harness(t, undefined, async ({ calls }) => {
+    const args = JSON.parse(calls[0].arguments)
+    return { results: [{ result: { isError: false, value: { kind: 'foreground', cwd: args.workdir,
+      exitCode: ++commands === 1 ? 1 : 0 } } }] }
+  })
+  await h.send('/feature 验证批次恢复')
+  let task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.6')
+  task = await h.run(task.stageCalls.dispatch_units)
+  task = await h.run(task.stageCalls.integrate_units)
+  assert.equal(task.unitWave.landed, true)
+  assert.equal((await h.run({ action: 'next' })).preferredCall.action, 'read_verification_output')
+  task = await h.run(task.stageCalls.integrate_units)
+  assert.equal(commands, 1)
+  const retry = task.nextActions[0].recover
+  retry.test.failure = { category: 'environment', diagnosis: '依赖服务暂时不可用' }
+  task = await h.run({ ...retry, reason: '已确认依赖恢复' })
+  task = await h.run(task.stageCalls.integrate_units)
+  assert.equal(commands, 2)
+  assert.equal(task.unitWave, null)
+  assert.ok(task.units[0].completion)
+})
+
+test('超长发布计划交付可读快照，独立评审暂停时不会生成最终计划', async t => {
+  const attempts = []
+  const h = await harness(t, { getProvider: () => true, resolveMaxDepth: () => 1, async startActivation(args) {
+    if (!args.label.startsWith('评审 3.1')) return fixtureAgent(args)
+    const path = args.prompt[0].text.split('\n').at(-1)
+    attempts.push(path)
+    throw new Error('发布评审服务不可用')
+  } })
+  await h.send('/express 核对长发布计划')
+  let task = await advanceTo(h, await skip(h, (await h.run({ action: 'status' })).active), '2.7')
+  task = await h.verify(task)
+  h.answers.push('确认并继续')
+  task = await submit(h, task, { test: { outcome: 'passed' } })
+  h.answers.push('暂停')
+  const result = await submit(h, task, { artifacts: [], release: {
+    applications: [['订单', '更新', '功能', '', '']], configReview: [['订单', 'config.go', '无', '无']],
+    steps: Array.from({ length: 33 }, (_, index) => ['', '发布' + index, '核对依赖'.repeat(800), '', '']),
+  } })
+  assert.match(result.error, /未获准继续/)
+  assert.equal(attempts.length, 2)
+  assert.equal(attempts[0], attempts[1])
+  assert.match(attempts[0], /^aidlc\/intents\/.+\/评审输入-[a-f0-9]{64}\.md$/)
+  const path = join(h.workspace, attempts[0])
+  assert.match(await readFile(path, 'utf8'), /发布计划\.md[\s\S]*发布32/)
+  await assert.rejects(stat(join(dirname(path), '发布计划.md')), { code: 'ENOENT' })
+  assert.equal((await h.run({ action: 'status' })).active, null)
 })

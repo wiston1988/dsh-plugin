@@ -53,7 +53,9 @@ export function implementationPlan(input, task, scopes, issues) {
   }
 
   const scope = typeof input.scope === 'string' ? input.scope.trim() : ''
-  const paths = fileList('paths', input.paths ?? [...new Set(scopes.flatMap(unit => unit.paths))])
+  const declared = Array.isArray(input.unitPaths) ? input.unitPaths.flatMap(unit =>
+    Array.isArray(unit?.paths) ? unit.paths.filter(isProjectPath) : []) : []
+  const paths = [...new Set([...fileList('paths', input.paths ?? []), ...scopes.flatMap(unit => unit.paths), ...declared])].sort()
   if ((!scope && !paths.length) || scope.length > 4000 || (input.scope !== undefined && !scope)) {
     problem('scope', '请在 implementation.scope 概述实施范围，最多 4000 字符。')
   }
@@ -77,7 +79,7 @@ export function implementationPlan(input, task, scopes, issues) {
   const ids = new Set()
   const units = task.units ?? []
   const pendingUnits = units.filter(unit => !unit.completion)
-  const requestedUnits = input.unitPaths ?? pendingUnits.map(unit => ({
+  const requestedUnits = (Array.isArray(input.unitPaths) && !input.unitPaths.length ? undefined : input.unitPaths) ?? pendingUnits.map(unit => ({
     id: unit.id, paths: scopes.find(item => item.id === unit.id)?.paths ?? [],
   }))
   const unitPaths = []
@@ -287,10 +289,10 @@ export async function sourceSnapshot(workspace, generatedPaths, signal, { roots 
       if (roots.includes(path)) continue
       const declared = ruleSets.flatMap(rule => rule.paths)
       const forced = [...requiredPaths, ...declared]
-      const registered = forced.some(included => covers(included, path))
+      const registered = requiredPaths.includes(path) || declared.some(included => covers(included, path))
       const ancestor = forced.some(included => covers(path, included))
       const excluded = [...exclusions, ...ruleSets.flatMap(rule => rule.exclude)].some(entry => covers(entry, path))
-      if (excluded && requiredPaths.some(required => (covers(path, required) || covers(required, path))
+      if (excluded && requiredPaths.some(required => covers(path, required)
         && !declared.some(included => covers(included, required)))) {
         throw new WorkflowError(`不能从源码范围排除已批准的编码文件：${path}。`)
       }
@@ -370,9 +372,9 @@ export function verificationSource(task, snapshot, check, stage) {
   }
   const paths = task.implementation.unitPaths.filter(unit => unitIds.has(unit.id)).flatMap(unit => unit.paths).toSorted()
   if (!paths.length) return snapshot.version
-  const scoped = new Set(task.implementation.unitPaths.flatMap(unit => unit.paths))
-  const active = new Set(paths)
-  const records = snapshot.records.filter(([path, identity]) => identity[0] !== '目录' && (!scoped.has(path) || active.has(path)))
+  const scoped = task.implementation.unitPaths.flatMap(unit => unit.paths)
+  const records = snapshot.records.filter(([path, identity]) => identity[0] !== '目录'
+    && (!scoped.some(entry => covers(entry, path)) || paths.some(entry => covers(entry, path))))
   return digest(JSON.stringify(['工作单元源码指纹版本2', snapshot.configuration, paths, records]))
 }
 
