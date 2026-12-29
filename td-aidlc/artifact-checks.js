@@ -1,3 +1,4 @@
+import { interviewFile, interviewSections, questionBlocks } from './requirements-interview.js'
 import { isAbsolute } from 'node:path'
 import { WorkflowError } from './store.js'
 import { answerTag, requirementKinds, structuredArtifacts } from './artifact-rules.js'
@@ -194,6 +195,36 @@ function verifyCoverage(stage, value, docs, context, future) {
   if (issues.length) fail(name, `追溯校验未通过。\n${issues.map(issue => `- ${issue}`).join('\n')}`)
 }
 
+function verifyInterview(name, text) {
+  const sections = interviewSections(text)
+  const analysis = sections.get('需求分析') ?? []
+  const record = sections.get('澄清记录') ?? []
+  const review = sections.get('完整性检查') ?? []
+  const issues = []
+  const substantive = line => line && !/^(?:#+\s|无$|完成$|待补充|待核对)/u.test(line)
+  if (!analysis.some(substantive)) issues.push('请在需求分析中说明范围、已查证事实和决策分支。')
+  const ids = new Set()
+  const questions = questionBlocks(text)
+  for (const item of questions) {
+    if (ids.has(item.id)) issues.push(`${item.id} 编号重复，请合并原答和后续修订。`)
+    ids.add(item.id)
+    if (!item.question || item.pending || (!item.obsolete && !item.answer)) {
+      issues.push(`${item.id} 仍未解决，请补齐问题和真人原答，或注明失效依据。`)
+    }
+  }
+  if (!questions.length && !record.some(line => /^\[Answer\]:\s*无待澄清问题[，。；：, ]+[^\s。，；：]+/u.test(line))) {
+    issues.push('澄清记录请用「### Q1 问题」逐题记录。无需提问时写「[Answer]: 无待澄清问题，」并说明依据。')
+  }
+  const open = review.filter(line => /^未决事项[：:]/u.test(line))
+  if (open.length !== 1 || !/^未决事项[：:]\s*无[。.]?$/u.test(open[0])) {
+    issues.push('请先处理未决事项，全部解决后在完整性检查中独立写一行「未决事项：无」。')
+  }
+  if (!review.some(line => !open.includes(line) && substantive(line))) {
+    issues.push('完整性检查需说明已核对的分支、冲突和假设。')
+  }
+  if (issues.length) fail(name, issues.join('\n'))
+}
+
 function verifyAnswers(name, content) {
   const lines = content.split(/\r?\n/u)
   const misplaced = []
@@ -240,6 +271,7 @@ export function submissionDocumentIssues({ stage, docs, rules, context, future, 
     }
     if (Object.hasOwn(structuredArtifacts, name)) check(() => structureOf(name, content, parseYaml))
     if (name.endsWith('-questions.md')) check(() => verifyAnswers(name, content))
+    if (name === interviewFile) check(() => verifyInterview(name, content))
     if (name.endsWith('.json')) {
       check(() => {
         const value = jsonOf(name, content)

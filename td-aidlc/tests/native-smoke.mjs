@@ -10,6 +10,7 @@ import { fixtureDocuments, fixtureImplementation } from './fixtures.js'
 const harnessRoot = new URL('../../../deepseek-harness/', import.meta.url)
 const requireFromDsh = createRequire(new URL('apps/cli/package.json', harnessRoot))
 const localPackages = {
+  '@deepseek-ai/dsh-tool-ask-user': 'packages/interaction/tool-ask-user/lib/index.js',
   '@deepseek-ai/dsh-user-questions': 'packages/interaction/user-questions/lib/index.js',
   '@deepseek-ai/dsh-ptc-runtime': 'packages/ptc-runtime/ptc-runtime/lib/index.js',
   '@deepseek-ai/dsh-subprocess-local': 'packages/subprocess/subprocess-local/lib/index.js',
@@ -70,12 +71,14 @@ try {
   const agent = { id: 'smoke-chat', ctx, session: { id: 'smoke-chat', header: {}, append: () => ({ seq: ++sequence }) } }
   ctx.provide('agents', { get: id => id === agent.id ? agent : undefined })
   await ctx.plugin(questions.default)
+  await ctx.plugin(await load('@deepseek-ai/dsh-tool-ask-user'))
   ctx.on('user-questions/request', async ({ questions: [question] }) => {
     if (question.question.startsWith('暂停研发任务')) {
       assert.equal(question.intent?.kind, 'approval')
       assert.match(question.detail, /2\.7 构建与测试/)
     }
-    return { answers: [{ id: question.id, selected: [answers.shift()] }] }
+    const reply = answers.shift()
+    return { answers: [{ id: question.id, ...(typeof reply === 'string' ? { selected: [reply] } : reply) }] }
   }, { global: true })
   await ctx.plugin(await load('@deepseek-ai/dsh-tool-fs'), { readImage: false })
   const skills = await import(new URL('packages/skill/skill/lib/index.js', harnessRoot))
@@ -144,7 +147,8 @@ try {
   assert.notEqual(denied.exitCode, 0)
   await assert.rejects(readFile(join(workspace, 'readonly-denied.txt')), { code: 'ENOENT' })
   assert.equal(task.learnings[0].scope, 'project')
-  task = await run({ ...task.stageCalls.skip, reason: '没有存量代码。' })
+  await run({ ...task.stageCalls.skip, reason: '没有存量代码。' })
+  task = (await run({ action: 'status' })).active
   assert.equal(task.stageCalls.submit.stage, '1.3')
   history.push({ type: 'user/message', data: { source: { kind: 'compact-checkpoint', compactionId: 'first' } } })
   agent.session.surface.nodes = [2, 1]
@@ -161,28 +165,46 @@ try {
   assert.deepEqual((await continueStep()).messages, [])
   agent.session.surface.nodes = [2]
   assert.equal((await continueStep()).messages.length, 1)
-  answers.unshift('是，接受建议', '确认写入')
-  const clarified = await run({ ...task.stageCalls.clarify_requirements, decisions: [{
-    id: 'Q1', question: '是否将已经发出登录请求但未收到答复称为登录超时？',
-    recommendation: '是，使用登录超时。', reason: '便于对照回归用例。', dependsOn: [],
-  }] })
-  assert.equal(clarified.answers[0].settled, true)
+  answers.unshift({ selected: [], custom: '以服务端等待超时为准。' }, '是，接受建议', '确认写入')
+  const interview = await run({ action: 'next' })
+  assert.equal(interview.tools.td_aidlc_clarify_requirements, undefined)
+  const file_path = interview.interviewFile
+  const question = '登录超时是否以服务端等待超时为准？'
+  const draft = fixtureDocuments(task.stage).find(doc => doc.name.endsWith('-questions.md')).content
+    .replace(/^\[Answer\]:.*$/m, `### Q1 ${question}\n建议及理由：以服务端为准，便于核对回归用例。\n[Answer]:`)
+    .replace('未决事项：无', '未决事项：Q1')
+  await run({ file_path, content: draft }, 'write')
+  const first = await run({ questions: [{ id: 'Q1', question,
+    options: [{ label: '是，以服务端为准', description: '便于核对回归用例。' }] }] }, 'ask_user_question')
+  assert.equal(first.answers[0].custom, '以服务端等待超时为准。')
+  const nextQuestion = '是否沿用服务端现有超时阈值？'
+  const followup = draft.replace('[Answer]:', `[Answer]: ${first.answers[0].custom}\n\n### Q2 ${nextQuestion}\n建议及理由：沿用现有配置，减少兼容风险。\n[Answer]:`)
+    .replace('未决事项：Q1', '未决事项：Q2')
+  await run({ file_path, content: followup }, 'write')
+  const second = await run({ questions: [{ id: 'Q2', question: nextQuestion,
+    options: [{ label: '是，接受建议', description: '沿用现有配置，减少兼容风险。' }] }] }, 'ask_user_question')
+  const transcript = followup.replace('[Answer]:\n\n##', `[Answer]: ${second.answers[0].selected[0]}\n\n##`)
+    .replace('未决事项：Q2', '未决事项：无')
+  await run({ file_path, content: transcript }, 'write')
   task = (await run({ action: 'status' })).active
-  const glossary = await run({ ...task.stageCalls.record_requirement_doc, requirementDoc: {
+  assert.equal(task.revision, interview.revision)
+  const glossary = await run({ ...task.stageCalls.td_aidlc_record_requirement_doc,
     path: 'aidlc/memory/GLOSSARY.md', decisionId: 'Q1', content: '# 登录词表\n\n**登录超时**：已发出登录请求且在规定时间内未收到答复。',
-  } })
+  }, 'td_aidlc_record_requirement_doc')
   assert.match(await readFile(join(workspace, glossary.path), 'utf8'), /登录超时/)
   task = (await run({ action: 'status' })).active
   answers.unshift('确认写入')
-  const adr = await run({ ...task.stageCalls.record_requirement_doc, requirementDoc: {
+  const adr = await run({ ...task.stageCalls.td_aidlc_record_requirement_doc,
     path: 'aidlc/memory/adr/0001-login-timeout.md', decisionId: 'Q1', content: '# 登录超时统一判定\n\n由登录服务记录超时结果。',
-  } })
+  }, 'td_aidlc_record_requirement_doc')
   task = (await run({ action: 'status' })).active
   for (const doc of fixtureDocuments(task.stage)) {
+    if (doc.name.endsWith('-questions.md')) continue
     await run({ file_path: join(task.artifactDirectory, doc.name), content: doc.content }, 'write')
   }
   task = await run({ ...task.stageCalls.submit, summary: '验收规则已确认。' })
   assert.equal(task.stage.id, '2.5')
+  assert.equal(await readFile(join(workspace, file_path), 'utf8'), transcript)
   const requirements = task.artifacts['1.3'].find(file => file.path.endsWith('/requirements.md')).path
   assert.match(await readFile(join(workspace, requirements), 'utf8'), /## 功能需求/)
   const planStep = await run({ action: 'next' })

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { interviewFile } from './requirements-interview.js'
 import { structuredArtifacts } from './artifact-rules.js'
 import { stageInstructions } from './stage-playbooks.js'
 import { routes, stageOf } from './workflow.js'
@@ -63,7 +64,7 @@ export function reportKey(args) {
 
 export function reportCoordinates(args) {
   if (args.reportId === undefined) return args
-  const match = /^([\da-f-]{36}):(\d+\.\d+):(\d+):(submit|skip)$/u.exec(args.reportId)
+  const match = /^([\da-f-]{36}):(\d+\.\d+):(\d+):(submit)$/u.exec(args.reportId)
   if (!match || !Number.isSafeInteger(Number(match[3]))) throw new WorkflowError('reportId 无效，请从 nextCall 复制。')
   const [, taskId, stage, revision, outcome] = match
   const fields = { taskId, stage, revision: Number(revision), outcome }
@@ -82,7 +83,10 @@ function artifactTemplate(name, task) {
   }
   const headings = task.writing.find(rule => rule.name === name)?.headings ?? []
   const sections = headings.map(title => '## ' + title + '\n\n')
-  if (name.endsWith('-questions.md')) sections.push('[Answer]: ')
+  if (name === interviewFile) {
+    sections[headings.indexOf('澄清记录')] += '### Q1 \n\n建议及理由：\n\n状态：待确认\n\n[Answer]: \n\n'
+    sections[headings.indexOf('完整性检查')] += '未决事项：待核对\n'
+  } else if (name.endsWith('-questions.md')) sections.push('[Answer]: ')
   if (Object.hasOwn(structuredArtifacts, name)) {
     const [key, fields] = structuredArtifacts[name]
     const arrays = ['depends_on', 'responsibilities', 'entities', 'attributes', 'relationships', 'external_dependencies']
@@ -122,6 +126,8 @@ export function directive(snapshot, args, holds = {}) {
     ...(approvedRequirements && { approvedRequirements }),
     ...(priorRequirements?.length && { priorRequirements: priorRequirements.map(file => file.path) }),
     ...(tools.dispatch_unit && { preferredCall: tools.dispatch_unit }),
+    ...(stage.id === '1.3' && { interviewFile: artifactDirectory + '/' + interviewFile }),
+    ...(task.requirementsFeedback && { requirementsFeedback: task.requirementsFeedback }),
     ...(stage.id === '1.3' && requirementsInterview.length && {
       interviewHistoryCall: { action: 'read_details', taskId, section: 'requirementsInterview' },
     }),
@@ -132,7 +138,7 @@ export function directive(snapshot, args, holds = {}) {
         Deferred: routes[task.route].slice(routes[task.route].findIndex(item => item.id === stage.id) + 1).map(item => item.id) },
     }),
     ...(Object.keys(holds).length && { holds }),
-    ...(skip && !holds.skip && { skipCall: reportCall({ ...skip, taskId }) }),
+    ...(skip && !holds.skip && { skipCall: skip }),
     ...(nextCall && { nextCall }) }
   const body = JSON.stringify(step)
   if (!args.offset && Buffer.byteLength(body) <= 22000) return JSON.parse(body)
