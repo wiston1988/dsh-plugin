@@ -61,6 +61,8 @@ export function reopenForRepair(task, route, candidate, files, automatic = task.
   delete task.verification
   delete task.acceptedVerification
   delete task.unitWave
+  delete task.codingDone
+  delete task.takeover
   delete task.pending
   delete task.testRisk
   for (const id of [codeStage, buildStage]) delete task.artifacts[id]

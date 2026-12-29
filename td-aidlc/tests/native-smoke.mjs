@@ -77,7 +77,8 @@ try {
       assert.equal(question.intent?.kind, 'approval')
       assert.match(question.detail, /2\.7 构建与测试/)
     }
-    const reply = answers.shift()
+    const reply = question.question.startsWith('独立评审未完成') ? '接受未评审风险继续'
+      : question.question.startsWith('开发子代理调用失败') ? '授权主代理接管' : answers.shift()
     return { answers: [{ id: question.id, ...(typeof reply === 'string' ? { selected: [reply] } : reply) }] }
   }, { global: true })
   await ctx.plugin(await load('@deepseek-ai/dsh-tool-fs'), { readImage: false })
@@ -235,6 +236,10 @@ try {
   const directoryProbe = await run({ command: 'cd aidlc && find stages -type f | sort && ls sensors 2>/dev/null',
     description: '盘点当前阶段目录' }, 'bash')
   assert.equal(directoryProbe.sandbox.mode, 'read-only')
+  const branchProbe = await run({ command: 'git branch --show-current 2>/dev/null; ls aidlc', workdir: workspace }, 'bash')
+  assert.equal(branchProbe.sandbox.mode, 'read-only')
+  assert.match(branchProbe.stdout.text, /stages/)
+  await run({ command: 'git branch -D old' }, 'bash', /当前阶段未授权/)
   assert.match(directoryProbe.stdout.text, /code-generation\.md/)
   await run({ command: 'ls && touch guard-denied.txt', description: '检查未经批准的写入' }, 'bash', /下一步.*td_aidlc/)
   await assert.rejects(readFile(join(workspace, 'guard-denied.txt')), { code: 'ENOENT' })
@@ -249,8 +254,7 @@ try {
   task = await submit(task, { implementation })
   const writer = { id: 'generate-text', command: 'printf approved > generated.txt && printf discarded > discarded.txt',
     cwd: '.', paths: ['generated.txt'] }
-  await run({ command: writer.command, description: '检查编码阶段终端调用' }, 'bash')
-  assert.equal(commands.pop().command, writer.command)
+  await run({ command: writer.command, description: '检查主代理未经授权的写入' }, 'bash', /未授权/)
   assert.equal(await readFile(join(workspace, 'generated.txt'), 'utf8'), '原内容')
   const planRevision = task.revision
   answers.unshift('批准局部修订')
@@ -263,6 +267,10 @@ try {
   assert.deepEqual(task.changedPaths, ['generated.txt'])
   assert.equal(await readFile(join(workspace, 'generated.txt'), 'utf8'), 'approved')
   await assert.rejects(readFile(join(workspace, 'discarded.txt')), { code: 'ENOENT' })
+  task = await run(task.stageCalls.dispatch_units)
+  assert.equal(task.takeover.id, 'task')
+  task = await run({ ...task.stageCalls.complete_unit, summary: '完成生成文件。' })
+  task = await run(task.stageCalls.integrate_units)
   task = await submit(task)
   assert.equal(task.stage.id, '2.7')
   assert.deepEqual(commands.map(call => call.command), ['npm run check'])
@@ -285,7 +293,7 @@ try {
   assert.equal(secondPage.nextOffset, null)
   const declined = await run({ action: 'pause', taskId: task.id })
   assert.equal(declined.status, 'active')
-  await run({ command: 'npm test', description: '拒绝暂停后仍允许实施' }, 'bash')
+  await run({ command: 'npm test', description: '拒绝暂停后仍执行主代理门禁' }, 'bash', /未授权/)
   const paused = await run({ action: 'pause', taskId: task.id })
   assert.equal(paused.status, 'paused')
   assert.equal((await run({ action: 'status' })).active, null)
@@ -316,7 +324,7 @@ try {
   assert.equal(task.stage.id, '3.1')
   assert.equal(task.stageCalls.submit.revision, task.revision)
   assert.equal(task.stageCalls.submit.artifacts, undefined)
-  task = await run({ ...task.stageCalls.submit, summary: '测试已验收。' })
+  task = await run({ ...task.stageCalls.submit, summary: '测试已验收。', release: { applications: [['订单', '修复', '缺陷', '', '']], configReview: [['订单', 'src', '无', '无']] } })
   assert.equal(task.status, 'completed')
   assert.equal(answers.length, 0)
   assert.match(await readFile(join(workspace, task.artifacts['3.1'][0].path), 'utf8'), /发布计划/)
@@ -343,9 +351,14 @@ try {
     command: "node -e \"require('node:assert').equal(require('./internal/handler'), 42)\"" }]
   step = await report({ implementation: { scope: '新建 td-oper-mcp 并迁移旧服务处理器。', checks } })
   assert.equal(step.stage, '2.6')
+  const takeover = await run(step.preferredCall)
+  assert.equal(takeover.takeover.id, 'task')
   const migration = await run({ command: 'mkdir -p td-oper-mcp/internal && mv old-service/handler.js td-oper-mcp/internal/',
     description: '迁移测试工作区的处理器' }, 'bash')
   assert.equal(migration.exitCode, 0)
+  const completed = await run({ ...takeover.stageCalls.complete_unit, summary: '处理器已迁移。' })
+  await run(completed.stageCalls.integrate_units)
+  step = await run({ action: 'next' })
   step = await report()
   const manifestPath = step.upstream.find(item => item.stage === '2.6').files.find(path => path.endsWith('source-manifest.json'))
   const manifest = JSON.parse(await readFile(join(workspace, manifestPath), 'utf8'))
@@ -356,7 +369,7 @@ try {
   step = await run({ action: 'next' })
   step = await report()
   assert.equal(step.stage, '3.1')
-  const last = { ...step.nextCall, summary: '迁移验收完成。' }
+  const last = { ...step.nextCall, summary: '迁移验收完成。', release: { applications: [['td-oper-mcp', '迁移', '功能', '', '']], configReview: [['td-oper-mcp', 'internal/handler.js', '无', '无']] } }
   assert.equal((await run(last)).kind, 'done')
   assert.equal((await run(last)).replayed, true)
   assert.equal(answers.length, 0)

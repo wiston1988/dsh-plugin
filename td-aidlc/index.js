@@ -8,14 +8,14 @@ import { inspect } from 'node:util'
 import { digest, WorkflowError } from './store.js'
 import { createIntentStore } from './intent-store.js'
 import { createCodeKb, identifyCodebase, scanScope } from './codekb.js'
-import { releaseFields, renderReleasePlan } from './release-plan.js'
+import { configurationIssues, releaseFields, renderReleasePlan } from './release-plan.js'
 import { allowsWriteCommandPath, canDispatchUnits, isVerificationStage, routeLabels, routes, editableDirectory, verificationRecovery,
   stageOf, taskView } from './workflow.js'
 import { submissionFiles, writingFor } from './artifact-rules.js'
 import { headings, requiredCoverage, submissionDocumentIssues, workUnits } from './artifact-checks.js'
 import { createReviewer, renderReview } from './reviewer.js'
 import { createRequirementsResearch, interviewFile, questionBlocks } from './requirements-interview.js'
-import { createUnitExecution, unitScopes } from './unit-execution.js'
+import { createUnitExecution, localFile, unitScopes } from './unit-execution.js'
 import { applicableChecks, describeChecks, evaluateChecks, qualityChecks, renderChecks } from './quality-checks.js'
 import { isProjectAdr, learningDraft, observationTopics, projectAdrDirectory, projectGlossary, projectKnowledgeStages,
   readLearnings, readProjectKnowledge, saveLearning, stageMemory, stageMemoryPath, topics } from './learnings.js'
@@ -36,7 +36,7 @@ const ordinaryTools = new Set(['read', 'read_image', 'glob', 'grep', 'run_code',
   'structured_output', 'job_kill', 'job_list', 'job_output', toolName,
   'td_aidlc_record_requirement_doc'])
 const actions = ['next', 'report', 'status', 'start', 'pause', 'resume', 'rewind', 'submit', 'review', 'complete_unit',
-  'dispatch_unit', 'dispatch_units', 'integrate_units', 'discard_unit_wave', 'note_memory', 'propose_learning', 'remember', 'check_codekb', 'analyze_reverse', 'run_verification',
+  'dispatch_unit', 'dispatch_units', 'integrate_units', 'discard_unit_wave', 'discover_practices', 'note_memory', 'propose_learning', 'remember', 'check_codekb', 'analyze_reverse', 'run_verification',
   'read_verification_output', 'read_details', 'amend_plan', 'run_write_command', 'recover_verification', 'set_repair_mode',
   'research_requirements']
 const description = '公司研发流程使用 td-aidlc 技能。实施、修复、继续研发任务时先加载该技能，首次调用 td_aidlc({"action":"next"})，按引擎返回的指令工作。普通问答和只读分析直接回答。'
@@ -326,6 +326,7 @@ function releaseIssues(release) {
       }
     }
   }
+  if (!issues.length) issues.push(...configurationIssues(release).map(message => new WorkflowError(message)))
   return issues
 }
 
@@ -391,7 +392,7 @@ function verifyImplementationPaths(workspace, task, implementation, previouslyAp
     const target = checkedPath(path)
     if (!target) continue
     const entry = lstatSync(target, { throwIfNoEntry: false })
-    if (entry?.isFile()) continue
+    if (entry?.isFile() || entry?.isDirectory() && implementation.scope) continue
     if (entry) {
       problems.push(`${path} 指向的目标不是文件。`)
       continue
@@ -434,7 +435,7 @@ export function apply(ctx) {
   registerWorkflowSkills(ctx.skills)
   const store = createIntentStore(ctx.profileContext.dir, ctx.logger)
   const codekb = createCodeKb(ctx, artifactTarget)
-  const reviewer = createReviewer(ctx)
+  const reviewer = createReviewer(ctx, recoveryQuestion)
   const readonlyTool = readonlyBashTool(ctx)
   const readonlyCalls = new WeakSet()
   const requirementsResearch = createRequirementsResearch(ctx)
@@ -518,7 +519,7 @@ export function apply(ctx) {
       if (task.stageCalls) result.instructions = { action: 'next' }
       if (task.writing) result.writing = task.writing.map(({ name, required, headings }) => ({ name, required, headings }))
       for (const [key, limit] of Object.entries({ playbook: 2300, expectedTraceability: 1100,
-        implementation: 3000, repair: 3500, testRisk: 1800, unitScopes: 1200, unitWave: 1200 })) {
+        takeover: 1200, implementation: 3000, repair: 3500, testRisk: 1800, unitScopes: 1200, unitWave: 1200 })) {
         if (task[key] !== undefined && Buffer.byteLength(JSON.stringify(task[key])) <= limit) result[key] = task[key]
       }
       if (Array.isArray(task.units)) result.units = task.units.slice(0, 24).map(({ id, name, title, dependsOn, completion }) =>
@@ -872,6 +873,32 @@ export function apply(ctx) {
     }
   }
 
+  async function reviewWithRecovery(state, task, stage, docs, exec, evidence) {
+    try {
+      let snapshot
+      const review = await reviewer.review(stage, docs, exec, task, evidence, async content => {
+        snapshot = await writeArtifacts(ctx, state.workspace, task, [
+          { name: '评审输入-' + digest(content) + '.md', content },
+        ], exec)
+        return snapshot[0].path
+      })
+      if (snapshot) await verifyArtifacts(ctx, state.workspace, snapshot, exec.signal)
+      if (review?.errors.length) {
+        event(task, '独立评审异常处理', task.owner, { stage: stage.id, source: review.fingerprint, reason: review.errors, approval: review.state })
+        store.commit(state, task)
+      }
+      return review
+    } catch (error) {
+      if (error.reviewDecision) {
+        const { choice, fingerprint, errors } = error.reviewDecision
+        if (choice === '暂停') task.status = 'paused'
+        event(task, '独立评审未完成', task.owner, { stage: stage.id, source: fingerprint, reason: errors, approval: choice })
+        store.commit(state, task)
+      }
+      throw error
+    }
+  }
+
   async function review(workspace, task, exec) {
     const stage = stageOf(task)
     const pending = task.pending
@@ -975,7 +1002,7 @@ export function apply(ctx) {
       [exec.approvalChange, pending.summary,
         pending.review ? `评审：${pending.review.state}，${pending.review.findings.length} 条建议。` : '',
         ...(pending.checkNotices ?? []), ...(pending.implementation ? [
-          ...(pending.implementation.serialUnits ?? []).map(unit => unit.id + ' 改为主对话串行实施，原因是' + unit.reason),
+          ...(pending.implementation.serialUnits ?? []).map(unit => unit.id + ' 改由开发子代理串行实施，原因是' + unit.reason),
           '实施范围\n' + (pending.implementation.scope || pending.implementation.paths.join('\n') || '详见编码计划。'),
           ...(pending.implementation.newPaths === undefined ? [] : [
             '其中拟新增文件\n' + (pending.implementation.newPaths.join('\n') || '无。'),
@@ -1024,6 +1051,7 @@ export function apply(ctx) {
         current.sourceBaseline = reference
         current.sourceFingerprintVersion = 2
         current.unitScopes = pending.scopes ?? []
+        delete current.codingDone
         current.implementation = pending.implementation
         current.planDigest = approvalDigest(current.implementation, pending.files)
         delete current.verification
@@ -1156,14 +1184,29 @@ export function apply(ctx) {
       choice = answer.choice
     }
     await verifyPlan(workspace, task, exec.signal)
-    if (source !== await sourceVersionFor(workspace, task.implementation, exec.signal)) {
+    const snapshot = await sourceFor(workspace, task.implementation, exec.signal)
+    if (source !== snapshot.version) {
       throw new WorkflowError('确认期间源码发生变化，请重新验证受影响目标。')
+    }
+    const landed = task.unitWave?.landed ? task.unitWave.items : []
+    const preserved = []
+    for (const item of landed) {
+      const unit = task.units?.find(unit => unit.id === item.id)
+      if (!unit || repair.units.includes(item.id)) continue
+      const checks = task.implementation.checks.filter(check => check.unitId === item.id)
+      const runs = resultsFor(task, check => verificationSource(task, snapshot, check, stage.id), checks)
+      if (item.outcome === 'skipped') unit.skipped = true
+      else if (!runs.length || !runs.every(run => run?.outcome === 'passed' && run.plan === task.planDigest)) continue
+      unit.completion = item.summary
+      unit.verification = unit.skipped ? [] : runs
+      preserved.push(item)
     }
     const notice = reopenForRepair(task, routes[task.route], repair, files, automatic)
     event(task, automatic ? '测试失败自动回退' : '测试失败确认回退', task.owner,
       { stage: '2.6', from: stage.id, units: repair.units, approval: choice, plan: evidence[0]?.plan,
         source, files, evidence, reason: repair.diagnosis })
     store.commit(state, task)
+    await unitExecution.cleanup(workspace, preserved, exec.signal)
     return { notice, ...taskView(task) }
   }
 
@@ -1260,6 +1303,7 @@ export function apply(ctx) {
         [['恢复', '在当前对话接着处理该任务。'], ['稍后处理', '保留当前状态。']],
         `当前阶段：${stage.id} ${stage.name}`)
       if (answer.choice !== '恢复') return { notice: '任务仍未恢复。' }
+      if (selected.owner !== session) delete selected.takeover
       selected.owner = session
       selected.status = 'active'
       const basis = selected.pending?.source
@@ -1366,6 +1410,7 @@ export function apply(ctx) {
       }
       exec.signal.throwIfAborted()
       current.status = 'paused'
+      delete current.takeover
       event(current, '暂停任务', session, { stage: stageOf(current).id, approval: '暂停',
         source: commandMessageId ? '用户斜杠命令' : '插件暂停确认' })
       store.commit(state, current)
@@ -1390,7 +1435,10 @@ export function apply(ctx) {
       delete current.pending
       delete current.testRisk
       const reset = new Set(route.slice(index).map(stage => stage.id))
-      for (const id of reset) delete current.artifacts[id]
+      for (const id of reset) {
+        delete current.artifacts[id]
+        if (current.stageLeads) delete current.stageLeads[id]
+      }
       if (reset.has('1.6')) delete current.units
       if (reset.has('1.1')) {
         delete current.codebaseScan
@@ -1408,7 +1456,12 @@ export function apply(ctx) {
       }
       delete current.verification
       delete current.acceptedVerification
-      if (reset.has('2.6')) delete current.unitWave
+      if (reset.has('2.6')) {
+        delete current.unitWave
+        delete current.takeover
+        delete current.codingDone
+        delete current.codingFeedback
+      }
       if (reset.has('2.7')) delete current.repairInProgress
       event(current, '回退阶段', session, { stage: args.stage, reason, approval: answer.choice,
         plan: taskPlanBeforeRewind, source: sourceBeforeRewind })
@@ -1426,11 +1479,14 @@ export function apply(ctx) {
       return { notice: '源码范围规则已升级，请在构建与测试阶段重新验证。', ...taskView(current) }
     }
     if (args.action === 'amend_plan') return amendPlan(workspace, state, current, args, exec)
-    if (args.action === 'recover_verification') return recoverVerification(workspace, state, current, args, exec)
+    if (args.action === 'recover_verification') {
+      if (current.unitWave && !current.unitWave.landed) throw new WorkflowError('请先完成当前批次的实施与合入。')
+      return recoverVerification(workspace, state, current, args, exec)
+    }
     if (args.action === 'review') return review(workspace, current, exec)
     const stage = stageOf(current)
     if (args.action === 'run_write_command') {
-      if (!isVerificationStage(stage.id) || current.pending || current.unitWave || current.revision !== args.revision) {
+      if (!isVerificationStage(stage.id) || current.pending || current.unitWave && !current.takeover || current.revision !== args.revision) {
         throw new WorkflowError('请在代码生成或构建与测试阶段使用当前修订，并先处理待确认事项或并行批次。')
       }
       await verifyPlan(workspace, current, exec.signal)
@@ -1535,18 +1591,30 @@ export function apply(ctx) {
       return { ...taskView(current), verification: withVerificationOutput(results, exec) }
     }
     let cachedScan
-    if (args.action === 'analyze_reverse') {
-      if (stage.id !== '1.1' || args.revision !== current.revision || current.pending) {
-        throw new WorkflowError('请使用当前 1.1 阶段返回的 analyze_reverse 调用。')
+    if (args.action === 'analyze_reverse' || args.action === 'discover_practices') {
+      const reverse = args.action === 'analyze_reverse'
+      if (stage.id !== (reverse ? '1.1' : '1.2') || args.revision !== current.revision || current.pending) {
+        throw new WorkflowError('请使用当前阶段返回的协作调用。')
       }
-      const scope = scanScope(args.scan)
-      const root = await artifactTarget(ctx, workspace, scope.reposPath === '.' ? '' : scope.reposPath, exec.signal)
-      if ((await ctx.fs.stat(root, exec.signal))?.type !== 'directory') throw new WorkflowError('逆向范围的仓库目录不存在。')
-      const brief = JSON.stringify({ scope, request: current.request, artifacts: stage.files })
-      const scan = await requirementsResearch.run(`以开发代理身份扫描现有代码，按列出的逆向产物整理可定位的证据。\n${brief}`, exec, '逆向开发扫描')
-      if (!scan.evidence || !args.collaborators) return scan
-      const synthesis = await requirementsResearch.run(`以架构代理身份验证扫描结论，说明系统边界、契约、依赖和风险，按列出的产物组织综合结果。\n${brief}\n开发扫描材料\n${scan.evidence}`, exec, '逆向架构综合')
-      return { scan: scan.evidence, ...synthesis }
+      const scope = reverse ? scanScope(args.scan) : undefined
+      if (scope) {
+        const root = await artifactTarget(ctx, workspace, scope.reposPath === '.' ? '' : scope.reposPath, exec.signal)
+        if ((await ctx.fs.stat(root, exec.signal))?.type !== 'directory') throw new WorkflowError('扫描范围的仓库目录不存在。')
+      }
+      const collaborators = args.collaborators ?? (current.route === 'feature')
+      const brief = JSON.stringify({ scope, request: current.request, artifacts: stage.files,
+        writing: await writingRules(workspace, current, stage, exec.signal), upstream: current.artifacts })
+      const { documents, ...report } = await requirementsResearch.lead(stage.id, brief, exec, collaborators)
+      if (documents.length !== stage.files.length || !stage.files.every(name =>
+        documents.some(doc => doc?.name === name && typeof doc.content === 'string' && doc.content.trim()))) {
+        throw new WorkflowError('阶段负责人未交付全部指定产物，请重试。')
+      }
+      const files = await writeArtifacts(ctx, workspace, current, documents.map(({ name, content }) => ({ name, content })), exec)
+      current.stageLeads ??= {}
+      current.stageLeads[stage.id] = { collaborators, files }
+      event(current, '阶段负责人交付', session, { stage: stage.id, collaborators, files, summary: report.evidence })
+      store.commit(state, current)
+      return { ...taskView(current), ...report }
     }
     if (args.action === 'check_codekb') {
       if (stage.id !== '1.1' || args.revision !== current.revision) {
@@ -1578,76 +1646,153 @@ export function apply(ctx) {
       return { notice, ...taskView(current) }
     }
     if (['dispatch_unit', 'dispatch_units', 'integrate_units', 'discard_unit_wave'].includes(args.action)) {
-      if (stage.id !== '2.6' || current.revision !== args.revision) {
-        throw new WorkflowError('请在代码生成阶段使用当前任务修订号管理并行单元。')
+      if (stage.id !== '2.6' || current.pending || current.revision !== args.revision) {
+        throw new WorkflowError('请在代码生成阶段使用当前任务修订号管理工作单元。')
       }
       await verifyPlan(workspace, current, exec.signal)
-      if (['dispatch_unit', 'dispatch_units'].includes(args.action)) {
-        if (current.unitWave) throw new WorkflowError('请先合入或撤销上一批单元实现。')
-        if (!ctx.get('subagents')?.getProvider('spawn')) return { ...taskView(current), kind: 'waiting',
-          notice: '当前没有可用的开发子代理，可由主对话逐个实施并验证工作单元。' }
-        const upstream = await upstreamDocuments(workspace, current, exec.signal)
-        const approved = ['requirements.md', 'contract-summary.md', 'functional-spec.md', 'code-generation-plan.md']
-          .map(name => ({ name, content: (upstream.get(name) ?? '').slice(0, 12_000) })).filter(doc => doc.content)
-        const learnings = (await readLearnings(ctx, artifactTarget, workspace, exec.signal)).slice(0, 12)
-        const { mode, proposals } = await unitExecution.dispatch(workspace, current, { approved, learnings }, exec, args.action === 'dispatch_units')
-        const file = await writeArtifacts(ctx, workspace, current, [{ name: 'unit-proposals.json', content: JSON.stringify(proposals, null, 2) + '\n' }], exec)
-        const ready = proposals.filter(item => item.changes.length > 0)
-        if (ready.length) current.unitWave = { file: file[0], units: ready.map(item => item.id) }
-        event(current, '编码子代理返回', session, { stage: stage.id, mode, units: proposals.map(({ id, summary, changes }) =>
-          ({ id, summary, ready: changes.length > 0 })), files: file })
+      if (current.takeover) throw new WorkflowError('已授权接管，请先调用 complete_unit 登记当前单元。')
+      const save = (type, details) => {
+        event(current, type, session, { stage: stage.id, ...details })
         store.commit(state, current)
-        const fallback = args.action === 'dispatch_units' && mode === 'serial' ? '本批没有至少两个可独立复现的工作树单元，已按串行方式调度。' : ''
-        return { notice: fallback + (ready.length ? '编码子代理已交付改动，请核对提案并用 integrate_units 合入。'
-          : '本次未返回可合入的改动，请查看执行记录后重试或在主对话继续实施。'), mode, ...taskView(current) }
       }
-      if (!current.unitWave) throw new WorkflowError('没有待合入的并行单元。')
+      const paths = Object.values(current.artifacts).flat().map(file => resolve(workspace, file.path))
+      const context = { paths, repair: current.repairInProgress ? current.repairs.at(-1) : undefined,
+        feedback: current.codingFeedback, learnings: (await readLearnings(ctx, artifactTarget, workspace, exec.signal)).slice(0, 12) }
+      const run = async slot => {
+        const item = await unitExecution.runWorker(current, workspace, slot, context, exec)
+        if (item.outcome === 'completed') await unitExecution.collect(workspace, item, exec.signal)
+        return item
+      }
+      if (args.action.startsWith('dispatch_')) {
+        if (current.unitWave) throw new WorkflowError('请先合入或处理上一批单元实现。')
+        if (!canDispatchUnits(current)) throw new WorkflowError('当前没有待派发单元。')
+        const slots = await unitExecution.dispatch(workspace, current, context, exec, args.action === 'dispatch_units')
+        const mode = slots.length > 1 ? 'parallel' : 'serial'
+        const units = slots.map(slot => slot.scope.id)
+        current.unitWave = { mode, units, items: slots.map(({ scope, tree }) =>
+          ({ id: scope.id, scope, tree, outcome: 'interrupted', summary: '未取得完整回执，请先核对现场。' })) }
+        save('派发编码单元', { units, mode, paths: slots.map(slot => slot.tree?.cwd ?? workspace) })
+        const returned = await Promise.allSettled(slots.map(run))
+        for (const [index, result] of returned.entries()) {
+          if (result.status === 'fulfilled') current.unitWave.items[index] = result.value
+          else {
+            ctx.logger.warn('编码结果未能收集\n%s', result.reason.stack)
+            current.unitWave.items[index].summary = result.reason.message
+          }
+        }
+        save('编码子代理返回', { units: current.unitWave.items.map(({ id, summary, outcome, errors }) => ({ id, summary, outcome, errors })) })
+        exec.signal.throwIfAborted()
+        if (current.unitWave.items.every(item => item.outcome === 'completed')) {
+          return { mode, notice: mode === 'serial' ? '已按串行方式调度，请调用 integrate_units 核对并验证。' : '请调用 integrate_units 评审合入。', ...taskView(current) }
+        }
+      }
       const wave = current.unitWave
-      if (args.action === 'integrate_units') {
-        await verifyArtifacts(ctx, workspace, [wave.file], exec.signal)
-        const target = await artifactTarget(ctx, workspace, wave.file.path, exec.signal)
-        const candidates = JSON.parse(await ctx.fs.readText(target, exec.signal)).filter(item => wave.units.includes(item.id))
-        await unitExecution.integrate(workspace, candidates, exec)
-        const unitIds = new Set(candidates.map(candidate => candidate.id))
-        const checks = current.implementation.checks.filter(check => unitIds.has(check.unitId))
-        const results = await verifyCommands(workspace, current, checks, exec)
-        if (outcomeOf(results) !== 'passed') {
-          store.commit(state, current)
-          return { ...taskView(current), verification: withVerificationOutput(results, exec),
-            kind: 'waiting', notice: '已应用改动，工作单元待验证。查看验证证据，处理失败后再合入确认。' }
+      if (!wave) throw new WorkflowError('没有可恢复的批次，请检查任务版本与已有成果。')
+      if (args.action === 'discard_unit_wave') {
+        const reason = required(args.reason, '撤销原因')
+        const answer = await ask(exec, '停止本批次并保留已有改动？', [['保留现场并停止', '不回滚或删除任何工作区内容。'], ['继续处理', '继续当前批次。']], reason)
+        if (answer.choice === '保留现场并停止') {
+          delete current.unitWave
+          save('保留待合入现场', { units: wave.units, reason })
         }
-        for (const candidate of candidates) {
-          const unit = current.units.find(item => item.id === candidate.id)
-          unit.completion = candidate.summary
-          unit.verification = results.filter(result => checks.find(check => check.id === result.id)?.unitId === unit.id)
-          event(current, '工作单元已合入', session, { stage: stage.id, unit: unit.id,
-            files: candidate.changes.map(({ path, after }) => ({ path, sha256: after })) })
+        return taskView(current)
+      }
+      if (!wave.items) throw new WorkflowError('旧版批次需先核对现场，再用 discard_unit_wave 保留现场并重新派发。')
+      for (const [index, item] of wave.items.entries()) {
+        if (item.outcome === 'completed' || item.outcome === 'skipped') continue
+        const unavailable = item.outcome === 'unavailable'
+        const answer = await ask(exec, unavailable ? '开发子代理调用失败，如何处理？' : '编码任务未完成，如何处理？',
+          unavailable ? [['授权主代理接管', '仅接管本次单元的批准范围。'], ['暂缓', '保留现场，稍后重新派发。']]
+            : [['重试', '仅重新派发此单元。'], ['跳过', '注明原因，保留已有改动。'], ['暂停', '保留全部现场。']],
+          [item.id, item.summary, item.tree?.cwd].filter(Boolean).join('\n'))
+        if (!answer.choice) return { ...taskView(current), kind: 'waiting', notice: '尚未取得处理决定。' }
+        if (answer.choice === '授权主代理接管') {
+          current.takeover = { id: item.id, owner: session, cwd: item.tree?.cwd ?? workspace, plan: current.planDigest }
+          save('授权主代理接管', { unit: item.id, approval: answer.choice, path: current.takeover.cwd })
+          return { notice: '仅在指定目录完成本单元，然后调用 complete_unit。', ...taskView(current) }
         }
-      } else {
-        event(current, '撤销待合入单元', session, { stage: stage.id, units: wave.units, reason: required(args.reason, '撤销原因') })
+        if (answer.choice === '跳过') {
+          item.outcome = 'skipped'
+          item.summary = '用户跳过：' + (answer.comment || item.summary)
+        } else if (answer.choice === '重试') {
+          wave.items[index] = await run(item)
+        } else {
+          current.status = 'paused'
+          item.outcome = 'interrupted'
+        }
+        save('编码异常处理', { unit: item.id, approval: answer.choice, reason: item.summary })
+        if (!['completed', 'skipped'].includes(wave.items[index].outcome)) return taskView(current)
+      }
+      const active = wave.items.filter(item => item.outcome === 'completed')
+      const snapshot = await sourceFor(workspace, current.implementation, exec.signal)
+      const manifest = await changeManifest(workspace, current, snapshot, exec.signal)
+      if (!wave.landed && current.units?.length > 1) {
+        for (const item of active) {
+          const files = item.tree ? item.changes : JSON.parse(manifest.content).files
+          const evidence = { unit: item.id, directory: item.tree?.cwd ?? workspace, files,
+            source: item.tree ? digest(JSON.stringify(files)) : snapshot.version }
+          const result = await reviewWithRecovery(state, current, stage, [{ name: '单元实施说明', content: item.summary }], exec, evidence)
+          const blockers = result.findings.filter(entry => entry.severity === 'blocking')
+          item.review = result
+          save('单元独立评审', { unit: item.id, source: result.fingerprint, summary: result.state, findings: result.findings })
+          if (blockers.length) {
+            context.feedback = blockers
+            const count = (item.revisions ?? 0) + 1
+            const updated = count <= 2 ? await run(item) : { ...item, outcome: 'failed', summary: '单元评审连续存在阻断问题。' }
+            wave.items[wave.items.indexOf(item)] = { ...updated, revisions: count }
+            save('单元评审退修', { unit: item.id, reason: blockers.map(entry => entry.finding).join('；') })
+            return { ...taskView(current), notice: '已退修，请继续处理批次。' }
+          }
+        }
+      }
+      if (snapshot.version !== await sourceVersionFor(workspace, current.implementation, exec.signal)) {
+        throw new WorkflowError('单元评审期间源码变化，请重新核对。')
+      }
+      if (!wave.landed) {
+        const merged = await unitExecution.integrate(workspace, active, exec, current, context)
+        if (merged?.revised) {
+          save('冲突已处理，待重新评审', { unit: merged.revised })
+          return { ...taskView(current), notice: '冲突处理结果须重新评审，再次调用 integrate_units。' }
+        }
+        wave.landed = true
+        save('批次已合入待验证', { units: wave.units })
+      }
+      const checks = current.implementation.checks.filter(check => active.some(item => item.id === check.unitId))
+      const results = wave.verificationStarted
+        ? resultsFor(current, check => verificationSource(current, snapshot, check, stage.id), checks)
+        : checks.length ? await verifyCommands(workspace, current, checks, exec) : []
+      wave.verificationStarted = true
+      if (checks.length && outcomeOf(results) !== 'passed') {
+        store.commit(state, current)
+        return { ...taskView(current), verification: withVerificationOutput(results, exec),
+          kind: 'waiting', notice: '改动已合入，验证未通过。按 nextActions 诊断后调用 recover_verification。' }
+      }
+      for (const item of wave.items) {
+        const unit = current.units?.find(entry => entry.id === item.id)
+        if (unit) {
+          unit.completion = item.summary
+          unit.verification = results.filter(result => checks.some(check => check.id === result.id && check.unitId === item.id))
+          if (item.outcome === 'skipped') unit.skipped = true
+        } else current.codingDone = item.outcome
+        event(current, item.outcome === 'skipped' ? '工作单元已跳过' : '工作单元已合入', session,
+          { stage: stage.id, unit: item.id, summary: item.summary, evidence: unit?.verification })
       }
       delete current.unitWave
+      delete current.codingFeedback
       store.commit(state, current)
+      await unitExecution.cleanup(workspace, active, exec.signal)
       return taskView(current)
     }
     if (args.action === 'complete_unit') {
-      if (stage.id !== '2.6' || current.revision !== args.revision || !current.units?.length) {
-        throw new WorkflowError('请在功能开发的代码生成阶段，使用当前修订登记工作单元。')
-      }
-      const unit = current.units.find(item => item.id === args.unitId)
-      if (!unit) throw new WorkflowError('找不到该工作单元，请查询当前依赖图。')
-      if (unit.completion) return taskView(current)
-      if (current.unitWave) throw new WorkflowError('请先处理待合入的并行单元。')
-      const blocked = unit.dependsOn.filter(id => !current.units.find(item => item.id === id)?.completion)
-      if (blocked.length) throw new WorkflowError(`请先完成依赖单元：${blocked.join('、')}。`)
+      const item = current.unitWave?.items?.find(unit => unit.id === current.takeover?.id)
+      if (stage.id !== '2.6' || current.revision !== args.revision || !item || args.unitId !== item.id
+        || item.outcome !== 'unavailable' || current.takeover.owner !== session || current.takeover.plan !== current.planDigest) throw new WorkflowError('仅在用户授权接管后可登记该单元，请使用派发入口。')
       await verifyPlan(workspace, current, exec.signal)
-      const checks = current.implementation.checks.filter(check => check.unitId === unit.id)
-      const snapshot = await sourceFor(workspace, current.implementation, exec.signal)
-      const results = resultsFor(current, check => verificationSource(current, snapshot, check, stage.id), checks)
-      if (outcomeOf(results) !== 'passed') throw new WorkflowError(`请先用 run_verification 通过 ${unit.id} 的验证目标。`)
-      unit.completion = required(args.summary, '单元改动和验证证据', 6_000)
-      unit.verification = results
-      event(current, '工作单元完成', session, { stage: stage.id, unit: unit.id, summary: unit.completion, evidence: results })
+      item.summary = required(args.summary, '单元改动和验证证据', 6000)
+      await unitExecution.collect(workspace, item, exec.signal)
+      item.outcome = 'completed'
+      delete current.takeover
+      event(current, '接管实施完成', session, { stage: stage.id, unit: item.id, summary: item.summary })
       store.commit(state, current)
       return taskView(current)
     }
@@ -1668,8 +1813,13 @@ export function apply(ctx) {
     if (args.action !== 'submit') throw new WorkflowError('未识别的研发流程操作。')
     assertSubmissionState(current, args)
     if (stage.id === '2.6') {
+      await verifyPlan(workspace, current, exec.signal)
+      if (current.unitWave || canDispatchUnits(current)) throw new WorkflowError('请先派发开发子代理并完成批次合入验证。')
       const outstanding = (current.units ?? []).filter(unit => !unit.completion)
-      if (outstanding.length) throw new WorkflowError(`请用 complete_unit 登记剩余工作单元：${outstanding.map(unit => unit.id).join('、')}。`)
+      if (outstanding.length) throw new WorkflowError(`请派发剩余工作单元：${outstanding.map(unit => unit.id).join('、')}。`)
+    }
+    if (['1.1', '1.2'].includes(stage.id) && !cachedScan && !current.stageLeads?.[stage.id]) {
+      throw new WorkflowError('请先调用 ' + (stage.id === '1.1' ? 'analyze_reverse' : 'discover_practices') + ' 获取阶段负责人产物。')
     }
     const submission = await submissionInput(current, stage, args, async name => {
       const directory = editableDirectory(current, stage)
@@ -1701,11 +1851,9 @@ export function apply(ctx) {
     let implementation
     if (stage.id === '2.5') {
       const unitPlan = docs.find(doc => doc.name === 'unit-execution-plan.json')
-      const serial = []
-      scopes = await unitScopes(unitPlan, current.units ?? [], workspace, exec, ctx.logger, issues, serial)
+      scopes = await unitScopes(unitPlan, current.units ?? [], ctx.logger, issues)
       if (args.implementation) {
         implementation = implementationPlan(args.implementation, current, scopes, issues)
-        if (serial.length) implementation.serialUnits = serial
         verifyImplementationPaths(workspace, current, implementation, [], issues)
       }
     }
@@ -1771,7 +1919,7 @@ export function apply(ctx) {
     let checkNotices
     let checksDigest
     let sensorResults
-    if (outcome !== 'failed') {
+    if (outcome !== 'failed' || args.test?.acceptFailure) {
       const configured = await qualityChecks(ctx, artifactTarget, workspace, stage, exec.signal, parseYaml)
       checksDigest = digest(JSON.stringify(configured))
       const applicable = applicableChecks(configured, docs)
@@ -1790,9 +1938,34 @@ export function apply(ctx) {
       const checkRunner = commandsAuthorized ? foreground : null
       const writeChecks = await evaluateChecks(applicable.filter(check => check.fireOn === 'write'), docs, workspace, exec, checkRunner)
       if (current.docRulesVersion === 1) {
-        peerReview = await reviewer.review(stage, docs, exec, current)
+        const versioned = implementation ?? current.implementation
+        const snapshot = versioned && await sourceFor(workspace, versioned, exec.signal)
+        const manifest = snapshot && current.sourceBaseline && await changeManifest(workspace, current, snapshot, exec.signal)
+        const reviewEvidence = { source: snapshot?.version, files: manifest && JSON.parse(manifest.content).files,
+          unit: stage.id === '2.6' && !(current.units?.length > 1) ? current.units?.[0]?.id ?? 'task' : undefined,
+          verification: evidence ?? Object.values(current.verification ?? {}), risk: current.testRisk }
+        peerReview = await reviewWithRecovery(state, current, stage, docs, exec, reviewEvidence)
+        if (snapshot && !source) source = snapshot.version
+        if (snapshot && snapshot.version !== await sourceVersionFor(workspace, versioned, exec.signal)) {
+          throw new WorkflowError('评审期间源码发生变化，请重新核对后提交。')
+        }
         const blocking = peerReview?.findings.filter(finding => finding.severity === 'blocking') ?? []
         if (blocking.length) {
+          if (stage.id === '2.6') {
+            current.codingFeedback = blocking
+            delete current.codingDone
+            const affected = blocking.map(finding => current.implementation.unitPaths.filter(unit =>
+              unit.paths.some(path => finding.artifact === path || finding.artifact.startsWith(path + '/'))))
+            const known = affected.every(matches => matches.length)
+            for (const unit of current.units ?? []) {
+              if (unit.skipped || known && !affected.some(matches => matches.some(match => match.id === unit.id))) continue
+              delete unit.completion
+              delete unit.verification
+            }
+            event(current, '代码评审退修', session, { stage: stage.id, reason: blocking, source: peerReview.fingerprint })
+            store.commit(state, current)
+            return { ...taskView(current), notice: '独立评审发现阻断问题，重新派发开发子代理修复。' }
+          }
           const instruction = stage.id === '1.3' ? '请回到访谈，查证事实或向用户追问，更新文件后重新提交' : '请调整产物后重新提交'
           throw new WorkflowError(`独立评审指出以下问题，${instruction}：\n` + blocking.map(finding =>
             `${finding.id} ${finding.artifact}：${finding.finding}。处理建议：${finding.remedy}`).join('\n'))
@@ -1863,7 +2036,11 @@ export function apply(ctx) {
       docs = docs.filter(doc => doc.name !== manifest.name)
       docs.push(manifest)
     }
-    if (implementation) source = await sourceVersionFor(workspace, implementation, exec.signal)
+    if (implementation) {
+      const latest = await sourceVersionFor(workspace, implementation, exec.signal)
+      if (source && source !== latest) throw new WorkflowError('评审后源码已变化，请重新提交编码计划。')
+      source = latest
+    }
     const files = [...sharedFiles, ...await writeArtifacts(ctx, workspace, current, docs, exec)]
     exec.signal.throwIfAborted()
     if (exec.report) current.reports[exec.report.revision] = exec.report.key
@@ -2055,7 +2232,7 @@ export function apply(ctx) {
   ctx.effect(() => ctx.tools.guard(unitExecution.denial))
   ctx.on('tools/execute', async (execution, next) => {
     if (!readonlyCalls.has(execution.token)) return next()
-    const args = readonlyBashArgs(execution.arguments)
+    const { description, ...args } = readonlyBashArgs(execution.arguments)
     const result = await readonlyTool.execute(args, execution)
     if (result.error) return { isError: true, error: { message: result.error },
       content: [{ type: 'text', text: result.error }] }
@@ -2064,7 +2241,7 @@ export function apply(ctx) {
       stdout: { text: stdout, truncated: stdoutTruncated }, stderr: { text: stderr, truncated: stderrTruncated },
       sandbox: { mode: 'read-only', enforcement: 'full', denied } }
     const status = timedOut ? '只读终端超时' : `只读终端退出状态 ${exitCode}`
-    return { isError: false, value, content: [{ type: 'text', text: [status, stdout, stderr].filter(Boolean).join('\n') }] }
+    return { isError: false, value, content: [{ type: 'text', text: [description, status, stdout, stderr].filter(Boolean).join('\n') }] }
   }, { global: true })
   ctx.effect(() => ctx.tools.guard(execution => {
     const agent = execution.agent
@@ -2097,7 +2274,16 @@ export function apply(ctx) {
         return '当前阶段请在主对话完成盘点。' + readOnlyGuidance
       }
       const stage = stageOf(task)
-      const implementing = isVerificationStage(stage.id) && !task.pending
+      if (isVerificationStage(stage.id) && !task.pending && (execution.name === 'bash' || destinations(execution).length)) {
+        if (busy.has(workspace)) return '研发流程正在校验或更新状态，请等待完成后再写入。'
+        for (const file of assertPlan(task)) {
+          if (!matchesArtifact(readFileSync(approvedPath(workspace, file.path), 'utf8'), file.sha256)) return '批准后的编码计划已变更，请回退编码计划。'
+        }
+      }
+      const takeover = task.takeover
+      const implementing = stage.id === '2.6' && !task.pending && takeover?.owner === task.owner
+        && takeover.plan === task.planDigest && task.unitWave?.items?.some(item => item.id === takeover.id
+          && item.outcome === 'unavailable' && (item.tree?.cwd ?? workspace) === takeover.cwd)
       if (!implementing && execution.name === 'bash' && execution.host === undefined
         && typeof execution.token === 'symbol' && readonlyBashArgs(execution.arguments)) {
         readonlyCalls.add(execution.token)
@@ -2105,12 +2291,9 @@ export function apply(ctx) {
       }
       const targets = destinations(execution)
       if (implementing && (execution.name === 'bash' || targets.length)) {
-        if (busy.has(workspace)) return '研发流程正在校验或更新状态，请等待完成后再写入。'
-        if (task.unitWave) return '先合入或撤销待处理的并行批次。'
-        for (const file of assertPlan(task)) {
-          const target = approvedPath(workspace, file.path)
-          if (!matchesArtifact(readFileSync(target, 'utf8'), file.sha256)) return '批准后的编码计划已变更，请回退编码计划。'
-        }
+        const root = task.takeover.cwd
+        if (targets.some(path => !localFile(root, relative(root, resolve(workspace, path))))) return '仅允许修改已接管单元的工作区。'
+        if (execution.name === 'bash' && root !== workspace) return '接管独立工作树时请用文件工具，避免修改原工作区。'
         if (execution.name === 'bash') return undefined
       }
       if (!targets.length || execution.host !== undefined) {
@@ -2134,7 +2317,7 @@ export function apply(ctx) {
         if (folder) return 'TD-DLC 阶段产物请通过 td_aidlc 的 report 提交。'
         projectWrite = true
       }
-      if (projectWrite && !implementing) return '当前阶段未授权修改项目文件。'
+      if (projectWrite && !implementing) return isVerificationStage(stage.id) ? '请派发开发子代理实施或修复，主代理未获接管授权。' : '当前阶段未授权修改项目文件。'
     } catch (error) {
       ctx.logger.warn('研发流程写入门禁校验失败\n%s', error instanceof Error ? error.stack : String(error))
       return error instanceof WorkflowError ? error.message : '无法核对已批准的写入范围。'

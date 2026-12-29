@@ -60,10 +60,8 @@ export function editableDirectory(task, stage) {
 }
 
 export function canDispatchUnits(task) {
-  const ready = new Set(readyUnits(task).map(unit => unit.id))
-  for (const unit of task.implementation?.serialUnits ?? []) ready.delete(unit.id)
-  return ready.size > 0 && (Boolean(task.implementation?.paths?.length)
-    || task.unitScopes?.some(scope => ready.has(scope.id)) === true)
+  if (task.unitWave || !task.implementation) return false
+  return task.units?.length ? readyUnits(task).length > 0 : !task.codingDone
 }
 
 export function allowsWriteCommandPath(task, stageId, path) {
@@ -79,6 +77,8 @@ function stageCallsFor(task, stage) {
   if (isVerificationStage(stage.id) && task.implementation?.checks.some(check => check.command)) {
     calls.run_verification = { action: 'run_verification', revision }
   }
+  if (stage.id === '2.6' && task.takeover) return { ...calls,
+    complete_unit: { action: 'complete_unit', revision, unitId: task.takeover.id, summary: '' } }
   if (stage.id === '2.6' && task.unitWave) {
     return {
       ...calls,
@@ -94,17 +94,14 @@ function stageCallsFor(task, stage) {
       calls.run_write_command = { action: 'run_write_command', revision, writeCommandId: writers.length === 1 ? writers[0].id : '' }
     }
   }
-  if (stage.id === '2.6' && task.units?.some(unit => !unit.completion)) {
-    if (canDispatchUnits(task)) {
-      calls.dispatch_unit = { action: 'dispatch_unit', revision }
-      calls.dispatch_units = { action: 'dispatch_units', revision }
-    }
-    return { ...calls, complete_unit: { action: 'complete_unit', revision, unitId: '', summary: '' } }
+  if (stage.id === '2.6' && canDispatchUnits(task)) {
+    return { ...calls, dispatch_unit: { action: 'dispatch_unit', revision }, dispatch_units: { action: 'dispatch_units', revision } }
   }
   if (stage.id === '1.1') {
     calls.check_codekb = { action: 'check_codekb', revision: task.revision, scan: { reposPath: '', paths: [] } }
-    calls.analyze_reverse = { action: 'analyze_reverse', revision: task.revision, scan: { reposPath: '', paths: [] }, collaborators: false }
+    calls.analyze_reverse = { action: 'analyze_reverse', revision: task.revision, scan: { reposPath: '', paths: [] }, collaborators: task.route === 'feature' }
   }
+  if (stage.id === '1.2' && !task.stageLeads?.['1.2']) calls.discover_practices = { action: 'discover_practices', revision, collaborators: task.route === 'feature' }
   const stageRevision = { stage: stage.id, revision: task.revision }
   if (stage.id === '1.3') {
     const interview = { taskId: task.id, revision: task.revision }
@@ -157,6 +154,7 @@ export function taskView(task) {
       note: !stage.optional && stage.id === '2.7' && task.route === 'feature'
         ? '适用时也可提交 integration-test-instructions.md。' : '',
     },
+    leadDelivered: Boolean(task.stageLeads?.[stage?.id]),
     playbook: task.status === 'completed' ? null : stageInstructions(stage, task.route),
     ...(task.status === 'active' && stage ? {
       stageCalls: stageCallsFor(task, stage),
@@ -167,7 +165,9 @@ export function taskView(task) {
     units: task.units ?? [],
     readyUnits: stage?.id === '2.6' ? readyUnits(task).map(unit => unit.id) : [],
     unitScopes: task.unitScopes ?? [],
-    unitWave: task.unitWave ?? null,
+    takeover: task.takeover ?? null,
+    unitWave: task.unitWave ? { units: task.unitWave.units, mode: task.unitWave.mode, landed: Boolean(task.unitWave.landed),
+      results: task.unitWave.items?.map(({ id, summary, outcome, tree }) => ({ id, summary, outcome, cwd: tree?.cwd ?? null })) } : null,
     learningCandidate: task.learningCandidate ?? null,
     learningProposals: task.learningProposals ?? [],
     memoryPath: stage && task.intentDirectory ? stageMemoryPath(task, stage) : null,
