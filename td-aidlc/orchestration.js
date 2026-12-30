@@ -81,16 +81,24 @@ function artifactTemplate(name, task) {
     const coverage = (task.expectedTraceability ?? []).map(id => ({ id, status: '', target: '' }))
     return JSON.stringify({ coverage })
   }
-  const headings = task.writing.find(rule => rule.name === name)?.headings ?? []
+  const { headings = [], labels, slices } = task.writing.find(rule => rule.name === name) ?? {}
   const sections = headings.map(title => '## ' + title + '\n\n')
   if (name === interviewFile) {
     sections[headings.indexOf('澄清记录')] += '### Q1 \n\n轮次：1\n依赖：无\n建议及理由：\n\n状态：待确认\n\n[Answer]: \n\n'
     sections[headings.indexOf('完整性检查')] += '未决事项：待核对\n'
   } else if (name.endsWith('-questions.md')) sections.push('[Answer]: ')
+  if (labels) {
+    const section = { 'requirements.md': '测试决策', 'components.md': '设计依据',
+      'contract-summary.md': '兼容与失败行为', 'code-generation-plan.md': '测试约定' }[name]
+    const fields = labels.map(label => label + '：').join('\n') + '\n\n'
+    if (headings.includes(section)) sections[headings.indexOf(section)] += fields
+    else sections.push('## ' + section + '\n\n' + fields)
+  }
   if (Object.hasOwn(structuredArtifacts, name)) {
     const [key, fields] = structuredArtifacts[name]
     const arrays = ['depends_on', 'responsibilities', 'entities', 'attributes', 'relationships', 'external_dependencies', 'requirements', 'domains']
     const row = Object.fromEntries(fields.map(field => [field, arrays.includes(field) ? [] : '']))
+    if (slices) Object.assign(row, { slice: 'behavior', delivery: '', acceptance: [] })
     sections.push('```json\n' + JSON.stringify({ [key]: [row] }) + '\n```')
   }
   return sections.join('')
@@ -151,12 +159,16 @@ export function directive(snapshot, args, holds = {}, recovery) {
     : tools.complete_unit ?? tools.integrate_units ?? tools.dispatch_units ?? tools.discover_practices)
   const nextCall = !holds.submit && report
   if (holds.submit && (!skip || holds.skip)) return { ...header, ...holds.submit }
+  const feedback = ['1.6', '2.5'].includes(stage.id) && task.decisions.findLast(item =>
+    item.type === '回退阶段' || (item.stage === stage.id && ['要求修改', '阶段完成'].includes(item.type)))
+  const revisionFeedback = feedback?.stage === stage.id && (feedback.comment || feedback.reason)
   const step = { ...header, kind: 'run_stage', triage: task.triage, reverseReport: task.reverseReport,
     name: stage.name, rule: stage.rule, playbook,
     request: task.request, automaticRepair: task.automaticRepair,
     writing, expectedTraceability, artifactDirectory, readyUnits, units, unitWave, repair, nextActions, reproduction, diagnosis: task.diagnosis,
     learnings, qualityChecks, upstreamIssue, testEvidence, implementation, tools, projectKnowledge, domainEvidence: task.domainEvidence,
     ...(approvedRequirements && { approvedRequirements }),
+    ...(revisionFeedback && { revisionFeedback }),
     ...(priorRequirements?.length && { priorRequirements: priorRequirements.map(file => file.path) }),
     ...(preferredCall && { preferredCall }), takeover: task.takeover, leadDelivered: task.leadDelivered,
     ...(stage.id === '1.3' && { interview: task.interview, interviewFile: artifactDirectory + '/' + interviewFile }),

@@ -30,7 +30,7 @@ export function diagnosisPlan(input, route, checks, problem) {
 
 // 同一检查可同时覆盖原场景和最小用例，只执行一次。
 export function reproductionIds(plan) {
-  const minimal = plan.reproductionCheckId ?? plan.checks.find(item => item.command)?.id
+  const minimal = plan.reproductionCheckId ?? plan.checks.find(item => item.command && !item.kind)?.id
   return [...new Set([plan.diagnosis?.originalCheckId, minimal].filter(Boolean))]
 }
 

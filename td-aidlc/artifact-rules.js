@@ -1,3 +1,5 @@
+import { engineeringRule } from './engineering.js'
+
 const sections = {
   'reverse-engineering.md': ['分析范围', '变更影响', '验证依据'],
   'business-overview.md': ['业务背景', '主要业务流程'],
@@ -110,7 +112,7 @@ export function submissionFiles(stage, route) {
   return [...stage.files.map(name => ({ name, required: true })), ...optional.map(name => ({ name, required: false }))]
 }
 
-export function writingFor(stage, route) {
+export function writingFor(stage, route, engineeringVersion) {
   return submissionFiles(stage, route).map(file => {
     const { name } = file
     let note = guidance[name] ?? '按本阶段的用途写结论、证据和适用范围。'
@@ -125,7 +127,10 @@ export function writingFor(stage, route) {
       ] }
       note = `逐项登记 requirements.md 中实际出现的 FR 和 NFR 编号。子项用 of 引用父需求。可用 domains、terms、adrs 数组补充领域标识、限定词条和有效决定。已关联至 FR/NFR 的访谈知识自动继承。示例 ${JSON.stringify(example)}`
     }
-    return { ...file, headings: sections[name] ?? [], note }
+    const rule = engineeringVersion === 1 && engineeringRule(name)
+    if (rule) note += rule.note
+    return { ...file, headings: sections[name] ?? [], note, ...(rule?.labels && { labels: rule.labels }),
+      ...(rule && name === 'unit-of-work-dependency.md' && { slices: true }) }
   })
 }
 

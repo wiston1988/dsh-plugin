@@ -171,7 +171,12 @@ export function createForegroundRunner(ctx) {
     return { ...retry, initialCallId: first.callId }
   }
 
-  return { execute, observe, preview, readOutput, permits: execution => Boolean(matching(execution)) }
+  function outputText(agent, callId) {
+    const output = captured.get(agent)?.get(callId)
+    return streams.map(stream => output?.[stream]?.text ?? '').join('\n')
+  }
+
+  return { execute, observe, preview, readOutput, outputText, permits: execution => Boolean(matching(execution)) }
 }
 
 export function readonlyBashTool(ctx) {

@@ -222,6 +222,11 @@ units:
     depends_on: []
     requirements: [FR1]
     domains: [ordering]
+    slice: behavior
+    delivery: 运营人员按编号查询自己有权查看的订单
+    acceptance:
+      - 有权时只返回编号匹配的订单
+      - 无权时拒绝查询且不泄露订单内容
 ```
 
 `next` 返回 `projectKnowledge` 的地图、路径索引和替代关系，正文放在 `domainEvidence`。优先展示全局有效 ADR、需求显式引用、单元所属领域和直接关联领域，关系仅扩展一层。多领域且无法判定归属时先看地图与全局决定，再按需补读。单份摘录最多 3000 字符，总计最多 12000 字符。按 `requiredReads` 补读截断或未展示的相关原文。完整资料指纹仍覆盖未选中的领域。
@@ -231,6 +236,78 @@ units:
 1.3 将结论、验收及词表和 ADR 的引用写入 `requirements.md`，在澄清记录中保留证据和真人原答，用 `traceability.json` 登记 `FR`、`NFR`。后续阶段读取已审批的 1.3 产物。1.4 的交互决策使用 `UX` 编号关联功能需求，1.5 的设计和后续交付按适用编号追溯。后续若需改变已确认的业务规则、范围或验收条件，先经真人确认回到 1.3，沿用上一版产物及未受影响的答案，只重开受影响的决定。
 
 1.6 生成工作单元优先按可独立验证的端到端行为拆分，记录每个单元承接的 `FR`、完成条件和真正阻塞它的前置单元。2.5 编码计划为待完成单元绑定验证命令。跳过单元后，依赖它的单元继续等待，独立分支可照常实施。只剩受阻单元时，`next` 返回 `skipped_dependency` 和阻塞关系。确认回退到 2.6 会保留文件并重开全部单元，调整依赖关系则需回到 1.6。
+
+#### 从测试入口到工作单元验收
+
+新建任务沿用原有阶段和审批点。升级前的任务继续使用原来的产物格式。以下字段可放在团队模板的任意章节，每个字段独占一行。没有同类测试时，写明查过哪里、准备怎样验证。空值、单独的“无”和代码块内的示例不能作为依据。
+
+| 阶段与产物 | 需填写的行 | 评审重点 |
+| --- | --- | --- |
+| 1.3 `requirements.md` | 测试入口、可观察结果、测试先例 | 从现有对话提炼用户目标和范围，优先复用能覆盖需求的最高层公开入口。随需求确认测试决定。 |
+| 1.5 `components.md` | 调用约束、删除推演、依赖与替身 | 检查调用方必须掌握的知识，推演移除封装后的影响，按实际依赖选择测试方式。 |
+| 1.7 `contract-summary.md` | 调用约束、行为验证 | 核对消费者使用顺序、不变量、失败行为及可观察断言。 |
+| 2.5 `code-generation-plan.md` | 入口与验收映射、测试边界与缺口 | 把已确认的行为对应到验证命令或补验安排，说明替身不能覆盖的部分。 |
+
+订单查询需求可以这样记录。
+
+```text
+测试入口：订单查询接口
+可观察结果：有权时返回匹配订单
+可观察结果：无权时拒绝且不返回订单明细
+测试先例：沿用订单列表的跨租户权限用例，增加按编号查询的场景
+```
+
+1.5 有重大接口分歧或用户要求比较时，先展示约束、依赖和调用示例。使用 `next` 返回的 `tools.explore_interfaces`，在 `fact` 中写明调用方、源码位置、耦合和约束。三个只读子代理并行探索精简接口、可扩展性和常见调用。调用不推进阶段。主对话保留有效结果，补齐缺失视角，比较接口深度、修改集中程度和可替换点的位置，在 `decisions.md` 记录取舍和推荐理由。
+
+1.6 依赖图的 `kind` 描述技术类型，`slice` 描述交付方式。每个单元用 `delivery` 写可观察的交付内容，用 `acceptance` 列出非空验收条件。有前置时用 `blockedReason` 说明每条依赖对应的阻塞原因。
+
+- 普通单元使用 `behavior`，按能在一次独立上下文中实现和验证的行为拆分。前置重构用 `prefactor`，必要支撑用 `support`，应有其他单元直接依赖它们。
+- 大范围兼容迁移给同组单元填写相同的 `migration` 名称。一个 `expand` 引入兼容形式，每个 `migrate` 批次直接依赖它，一个 `contract` 直接依赖所有迁移批次。清理前核实旧调用方已全部迁走。
+- 2.5 确认卡列出单元交付、验收和阻塞关系。需要合并、拆分或调整依赖时选“要求修改”并填写意见。主对话按 `revisionFeedback` 用 `tools.rewind_units` 确认回退到 1.6，修订后再提交计划。
+
+2.6 开发代理接收已确认的测试入口及本单元验收项，逐项报告用例、结果或缺口。2.6 和 2.7 的独立评审对照实现、断言和执行证据核验覆盖。程序检查字段和依赖图，交付是否真正独立、替身是否失真及验收是否充分由评审结合代码判断。
+
+### 逐项验收与 TDD
+
+新任务在 1.3 将不同测试入口和不同可观察结果分别写成多行，每行重复字段名。也可用中文分号分隔。每个入口应说明覆盖的行为和遗漏的分支。1.6 至少有一个单元的 `acceptance` 原文承接每个结果。2.5 的 `checks[].acceptance` 数组引用该单元的验收原文，未拆单时直接引用 1.3 的可观察结果。普通计划允许一条检查覆盖多项。2.7 的验收卡和 `test-results.md` 逐项列出检查、执行编号、结果和缺口。
+
+用户、团队实践或计划明确选择 TDD 时，设置 `implementation.tdd=true`。默认保留团队的其他测试实践。每个行为用一条独立命令，只运行一个用例。下面的 U1 承接上面的两项结果。实际命令和失败标记应与项目测试框架一致。
+
+```json
+{
+  "scope": "订单查询和权限控制",
+  "tdd": true,
+  "checks": [
+    {
+      "id": "allow", "unitId": "U1", "target": "有权查询", "acceptance": ["有权时返回匹配订单"],
+      "seam": "订单查询接口", "testPath": "tests/orders.test.js",
+      "expected": "FR1 的已授权样例返回订单 A", "redSignal": "应返回订单 A",
+      "mockSource": "使用真实测试数据库",
+      "command": "node --test --test-name-pattern='^有权查询$' tests/orders.test.js"
+    },
+    {
+      "id": "deny", "unitId": "U1", "target": "无权拒绝", "acceptance": ["无权时拒绝且不返回订单明细"],
+      "seam": "订单查询接口", "testPath": "tests/orders.test.js",
+      "expected": "FR1 的跨租户样例不含明细", "redSignal": "不得返回跨租户订单",
+      "mockSource": "鉴权替身遵循已验证的拒绝响应契约",
+      "command": "node --test --test-name-pattern='^无权拒绝$' tests/orders.test.js"
+    },
+    { "id": "types", "kind": "typecheck", "target": "类型检查", "command": "npm run typecheck" },
+    { "id": "all", "kind": "suite", "target": "全量回归", "command": "npm test" }
+  ]
+}
+```
+
+- 2.5 沿用计划审批，逐项确认入口、独立预期、替身来源和失败标记。各模式都应提供全局类型检查和全量回归。项目确实不适用时，用 `typecheckGap` 或 `suiteGap` 写清依据，随计划审批。
+- 2.6 按单元内的检查顺序实施。红灯代理仅能写指定测试文件，宿主要求非零退出、预期标记和可识别的断言失败同时出现。语法错误、依赖缺失、命令修改源码或用例已经通过都不能作为红灯。失败输出可用 `read_verification_output` 按调用编号查看。
+- 绿灯代理仅做最小实现，不得修改已登记的测试。宿主重跑同一命令及类型检查，通过后再进入下一行为。失败重试保留已完成项，恢复时校验当前源码。没有开发子代理时暂停或重试，不能用接管摘要或跳过替代红绿证据。结构性重构放在通过后的评审环节。
+- 工作树内的过程证据只供审计。合入后在原工作区运行单元验证，2.7 执行 `run_verification` 时将全量回归排在最后。预期值和替身是否真实、是否只写了一个逻辑断言、修改是否最小，仍由独立评审对照代码核实。测试框架输出无法识别时，需调整定向命令或断言信息并重新确认计划。
+
+执行流程参考 [tdd](https://github.com/mattpocock/skills/tree/558baad362af1352fb24c7998d758ba15ed8d581/skills/engineering/tdd)、[implement](https://github.com/mattpocock/skills/tree/558baad362af1352fb24c7998d758ba15ed8d581/skills/engineering/implement) 和 [implement-spec](https://github.com/mattpocock/skills/tree/558baad362af1352fb24c7998d758ba15ed8d581/skills/engineering/implement-spec)。
+
+前期需求、拆分与设计参考 [to-spec](https://github.com/mattpocock/skills/blob/558baad362af1352fb24c7998d758ba15ed8d581/skills/engineering/to-spec/SKILL.md)、[to-tickets](https://github.com/mattpocock/skills/blob/558baad362af1352fb24c7998d758ba15ed8d581/skills/engineering/to-tickets/SKILL.md) 和 [codebase-design](https://github.com/mattpocock/skills/tree/558baad362af1352fb24c7998d758ba15ed8d581/skills/engineering/codebase-design)。交付和审批均在本地工作流中完成。
+
+#### 阶段确认与发布计划
 
 桌面端和 Web 端由插件提供阶段确认卡片。点击卡片中的产物文件名可在当前会话的右侧栏查看文件，审批继续等待用户选择和提交。
 
@@ -244,7 +321,7 @@ units:
 
 ## 编码计划与测试证据
 
-缺陷修复在 2.5 编码计划记录实际症状、最小复现条件和拟执行的回归检查。可用 `implementation.reproductionCheckId` 指定复现检查，省略时使用第一项带命令的检查。只有人工验证目标时，记录已有证据和补验安排。
+缺陷修复在 2.5 编码计划记录实际症状、最小复现条件和拟执行的回归检查。可用 `implementation.reproductionCheckId` 指定复现检查，省略时使用第一项带命令的普通检查。只有人工验证目标时，记录已有证据和补验安排。
 
 普通缺陷进入 2.6 后，`next` 优先返回指定的 `run_verification`。首次派发要求检查已在当前计划和源码上运行。失败时核对症状是否一致，通过时记录未复现并补充最小用例。环境或沙箱阻塞时先恢复验证。修复前的结果只作对照，修复后重跑同一检查，在 2.7 核对验证证据及缺口。
 
@@ -256,7 +333,9 @@ units:
   "generatedPaths": ["coverage"],
   "reproductionCheckId": "orders-regression",
   "checks": [
-    { "id": "orders-regression", "target": "FR1 订单过滤回归", "cwd": ".", "command": "npm test", "timeoutMs": 60000 },
+    { "id": "orders-regression", "target": "FR1 订单过滤回归", "acceptance": ["按状态返回匹配订单"], "command": "npm run test:orders" },
+    { "id": "types", "kind": "typecheck", "target": "类型检查", "command": "npm run typecheck" },
+    { "id": "all", "kind": "suite", "target": "全量回归", "command": "npm test" },
     { "id": "inventory", "target": "库存服务联调" }
   ]
 }
@@ -274,8 +353,10 @@ units:
   "diagnosis": { "kind": "functional", "originalCheckId": "order-replay" },
   "reproductionCheckId": "refund-twice",
   "checks": [
-    { "id": "order-replay", "target": "双端取消同一订单只返一次券", "command": "npm run test:order-replay" },
-    { "id": "refund-twice", "target": "重复投递同一事件只产生一条流水", "command": "npm run test:refund-twice" }
+    { "id": "order-replay", "target": "双端取消同一订单只返一次券", "acceptance": ["双端取消同一订单只返一次券"], "command": "npm run test:order-replay" },
+    { "id": "refund-twice", "target": "重复投递同一事件只产生一条流水", "acceptance": ["重复投递同一事件只产生一条流水"], "command": "npm run test:refund-twice" },
+    { "id": "types", "kind": "typecheck", "target": "类型检查", "command": "npm run typecheck" },
+    { "id": "all", "kind": "suite", "target": "全量回归", "command": "npm test" }
   ]
 }
 ```
@@ -318,7 +399,7 @@ units:
 
 - **启动阶段**。入口分流由主对话只读查证。专项逆向默认由开发子代理独立完成。完整逆向先检查知识库，需要时派开发子代理扫描。功能开发的完整逆向默认由架构子代理综合，缺陷和快速路线默认关闭辅助协作。1.2 调用 `discover_practices`，发布工程子代理起草，质量、开发、安全子代理分别核查，发布工程子代理综合。1.3 主代理访谈，可派只读子代理查证。辅助协作不改变开发和独立评审的派发要求。
 - **工作单元调度**。三条路线的 2.6 都通过 `next` 的 `preferredCall` 派发开发子代理。没有拆分工作单元时派发整项任务。每个单元使用新的子代理，直接在工作区实施。调用失败精简上下文再试一次，仍失败时用户可授权主代理接管当前单元或暂缓。明确的编码失败提供重试、跳过和暂停选择。
-- **并行编码**。按阶段统一审批，`dispatch_units` 在依赖就绪后检查读写范围、Git 基线和执行槽，最多同时派发四个单元。最多一个单元写原工作区，其余用独立工作树。范围不明时串行派发。通过 `integrate_units` 核对改动并验证，三方合并保留未提交状态，不自动提交和推送。文本冲突由开发子代理处理，业务冲突须人工裁决。遇到二进制文件、执行权限变更、符号链接或子模块，插件保留独立工作树并提示人工核对。暂停或切换会话后需重新授权接管。
+- **并行编码**。按阶段统一审批，`dispatch_units` 在依赖就绪后检查读写范围、Git 基线和执行槽，最多同时派发四个单元。最多一个单元写原工作区，其余用独立工作树。范围不明时串行派发。其他单元均在独立工作树、读写互不干扰且有可补位单元时，已完成单元先独立评审、合入和验证。通过后立即在最新原工作区启动就绪单元。读写冲突、验证失败或缺少隔离时停止滚动派发。通过 `integrate_units` 处理剩余单元，三方合并保留未提交状态，不自动提交和推送。文本冲突由开发子代理处理，业务冲突须人工裁决。遇到二进制文件、执行权限变更、符号链接或子模块，插件保留独立工作树并提示人工核对。暂停或切换会话后需重新授权接管。
 - **独立评审**。评审子代理只读查证实际材料，按单元评审代码，多个单元合入后再做一次集成评审。发布计划另行核对配置加载路径、实际改动和部署材料。评审失败重试一次，仍失败时由用户决定重评、接受未评审风险或暂停。风险接受不会将评审标成通过。
 - **阶段观察**。进入阶段时，插件在阶段目录创建 `memory.md`。Agent 发现需要保留的解释、偏离、取舍或待确认问题时，用 `note_memory` 追加带时间戳的条目。暂停、恢复和重新提交继续使用同一份日志，审批卡可以打开它。
 - **经验沉淀**。阶段中提出的可复用纠正或明确要求保留的做法，会在下一次阶段审批前单独确认。选择范围后，插件将做法写入 `aidlc/memory/project.md` 或 `aidlc/memory/team.md`，并记录来源和选择。阶段观察留在 `memory.md`。仍可以在普通对话中说「把这条教训单独记为本项目的测试约定：订单查询要覆盖多租户隔离」，无需启动或暂停研发任务。也可以直接编辑规则文件，在 `## 通用约定`、`## 测试约定` 或 `## 禁止事项` 下用 `- ` 逐条记录。

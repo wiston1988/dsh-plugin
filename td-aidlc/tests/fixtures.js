@@ -1,10 +1,24 @@
 import { documentHeadings, structuredArtifacts } from '../artifact-rules.js'
 
+export function fixtureUnit(id, depends_on = [], domains = []) {
+  return { id, depends_on, kind: 'service', requirements: ['FR1'], domains, slice: 'behavior',
+    delivery: '按编号查询订单', acceptance: ['有权返回匹配订单', '无权拒绝查询'],
+    ...(depends_on.length && { blockedReason: '需要已交付的订单查询能力' }) }
+}
+
+export const testDecisions = '测试入口：订单查询接口\n可观察结果：有权返回匹配订单；无权拒绝查询\n测试先例：已有订单查询权限用例'
+const decisions = {
+  'requirements.md': testDecisions,
+  'components.md': '调用约束：须传入已认证身份\n删除推演：各调用方需自行鉴权\n依赖与替身：进程内规则直接验证',
+  'contract-summary.md': '调用约束：先登录再查询\n行为验证：从查询入口检查无权限响应',
+  'code-generation-plan.md': '入口与验收映射：订单查询接口核对有权和无权场景\n测试边界与缺口：使用本地订单库，线上数据需补验',
+}
+
 const structuredContent = {
   'components.md': { components: [{ id: 'orders', responsibilities: ['查询订单'], depends_on: [], external_dependencies: [], entities: [] }] },
   'entities.md': { entities: [{ id: 'order', attributes: [], relationships: [] }] },
   'rules.md': { rules: [{ id: 'BR1.1', condition: '订单存在', logic: '返回订单', onViolation: '拒绝', source: 'FR1' }] },
-  'unit-of-work-dependency.md': { units: [{ id: 'U1', depends_on: [], kind: 'service', requirements: ['FR1'], domains: [] }] },
+  'unit-of-work-dependency.md': { units: [fixtureUnit('U1')] },
 }
 
 const mappings = {
@@ -45,16 +59,19 @@ export function fixtureDocuments(stage) {
       return `## ${heading}\n\n${content}`
     }).join('\n\n')
     const shape = Object.hasOwn(structuredArtifacts, name) ? `\n\n\`\`\`json\n${JSON.stringify(structuredContent[name])}\n\`\`\`` : ''
-    return { name, content: ['# 阶段产物', headings + shape].join('\n\n') }
+    return { name, content: ['# 阶段产物', headings + shape, decisions[name]].filter(Boolean).join('\n\n') }
   })
 }
+
+export const testGaps = { typecheckGap: '测试项目没有类型检查器', suiteGap: '测试项目仅有本次定向用例' }
+export const observable = fixtureUnit('U1').acceptance
 
 export function fixtureImplementation(task) {
   const units = task.units ?? []
   const scopes = units.filter(unit => !unit.completion).map(unit => ({ id: unit.id, paths: [] }))
-  return { scope: '订单服务及相关测试', paths: [], unitPaths: scopes, checks: [
-    { id: 'regression', target: 'FR1 回归验证', command: 'npm test' },
-    ...units.map(unit => ({ id: unit.id, unitId: unit.id, target: `${unit.id} 验证`, command: `npm test -- ${unit.id}` })),
+  return { ...testGaps, scope: '订单服务及相关测试', paths: [], unitPaths: scopes, checks: [
+    { id: 'regression', ...(!units.length && { acceptance: observable }), target: 'FR1 回归验证', command: 'npm test' },
+    ...units.map(unit => ({ id: unit.id, unitId: unit.id, acceptance: unit.acceptance ?? fixtureUnit(unit.id).acceptance, target: `${unit.id} 验证`, command: `npm test -- ${unit.id}` })),
   ] }
 }
 
