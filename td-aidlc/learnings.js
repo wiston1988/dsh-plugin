@@ -2,10 +2,6 @@ import { join } from 'node:path'
 import { digest, WorkflowError } from './store.js'
 
 const root = join('aidlc', 'memory')
-export const projectGlossary = join(root, 'GLOSSARY.md')
-export const projectAdrDirectory = join(root, 'adr')
-export const projectKnowledgeStages = new Set(['1.3', '1.4', '1.5', '2.5'])
-const adrFilename = /^\d{4,}-[\p{L}\p{N}_-]+\.md$/u
 const scopes = ['project', 'team']
 export const topics = ['通用约定', '测试约定', '禁止事项']
 export const observationTopics = ['解释', '偏离', '取舍', '待确认问题']
@@ -108,25 +104,6 @@ export async function readLearnings(ctx, targetFor, workspace, signal) {
   }
   // 同一约定同时保存在项目和团队范围时，以团队记录为准。
   return [...new Map(all.map(record => [record.id, record])).values()].sort((a, b) => b.at.localeCompare(a.at))
-}
-
-export function isProjectAdr(path) {
-  return path.startsWith(projectAdrDirectory + '/') && adrFilename.test(path.slice(projectAdrDirectory.length + 1))
-}
-
-export async function readProjectKnowledge(ctx, targetFor, workspace, signal) {
-  const glossary = await targetFor(ctx, workspace, projectGlossary, signal)
-  const glossaryInfo = await ctx.fs.stat(glossary, signal)
-  if (glossaryInfo && glossaryInfo.type !== 'file') throw new WorkflowError(`${projectGlossary} 必须是普通文件。`)
-  const adrDirectory = await targetFor(ctx, workspace, projectAdrDirectory, signal)
-  const adrInfo = await ctx.fs.stat(adrDirectory, signal)
-  if (adrInfo && adrInfo.type !== 'directory') throw new WorkflowError(`${projectAdrDirectory} 必须是目录。`)
-  const entries = adrInfo ? await ctx.fs.listDir(adrDirectory, signal) : []
-  return {
-    glossary: glossaryInfo ? projectGlossary : null,
-    adrs: entries.filter(entry => entry.type === 'file' && adrFilename.test(entry.name))
-      .map(entry => join(projectAdrDirectory, entry.name)).sort(),
-  }
 }
 
 export async function saveLearning(ctx, targetFor, workspace, draft, scope, exec, origin) {

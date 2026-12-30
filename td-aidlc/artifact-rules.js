@@ -60,7 +60,7 @@ const sections = {
 
 const guidance = {
   'requirements.md': '用标题或表格明确列出 FR1、FR1.1、NFR1 等编号。每项功能需求写明适用的角色、目标、使用场景、正常行为和异常分支。验收条件直接写在对应的 FR 下，明确前置条件、操作和可观察结果。非功能需求写可验证目标。阐明假设及其理由，不能确定的事项单独标记。至少定义一项功能需求。',
-  'requirements-analysis-questions.md': '需求分析写范围、事实出处和分支。澄清记录中每题用「### Q1 问题」及唯一编号，记录依赖、建议及理由，保留真人原答，关联 FR、NFR 和项目文档。未决题标注「状态：待确认」，解决后改为「状态：已确认」。失效题改为「状态：已失效」并写「失效依据：具体原因」，删除空答案。完整性检查写核对依据，最后独立一行「未决事项：无」。',
+  'requirements-analysis-questions.md': '需求分析写范围、事实出处和分支。澄清记录中每题用「### Q1 问题」及唯一编号，逐行记录轮次、依赖（无或题号列表）、建议及理由。依赖题按 next 的 interview.basis 记录前置指纹，保留真人原答，关联 FR、NFR 和项目文档。未决题标注「状态：待确认」，解决后改为「状态：已确认」。失效题改为「状态：已失效」并写「失效依据：具体原因」，删除空答案。完整性检查写核对依据，最后独立一行「未决事项：无」。',
   'architecture.md': '写出组件/系统职责和调用方式。交互时序用 Mermaid 或文本呈现，区分证据和推断。',
   'interaction-spec.md': '按功能需求组织交互规则。使用 UX1.1.1 标识界面决策并引用对应的 FR，记录信息来源、操作结果和异常状态。',
   'components.md': '给出 fenced yaml 或 json 的对象，键 components 是数组，每项含 id、responsibilities、depends_on、external_dependencies、entities 字段。随后附组件图、数据归属和关键理由。YAML 块可以使用 JSON 语法。',

@@ -1,4 +1,4 @@
-import { interviewFile, interviewSections, questionBlocks } from './requirements-interview.js'
+import { interviewFile, interviewSections, decisionGraph, interviewIssues } from './requirements-interview.js'
 import { isAbsolute } from 'node:path'
 import { WorkflowError } from './store.js'
 import { answerTag, requirementKinds, structuredArtifacts } from './artifact-rules.js'
@@ -195,7 +195,7 @@ function verifyCoverage(stage, value, docs, context, future) {
   if (issues.length) fail(name, `追溯校验未通过。\n${issues.map(issue => `- ${issue}`).join('\n')}`)
 }
 
-function verifyInterview(name, text) {
+function verifyInterview(name, text, graph) {
   const sections = interviewSections(text)
   const analysis = sections.get('需求分析') ?? []
   const record = sections.get('澄清记录') ?? []
@@ -203,16 +203,8 @@ function verifyInterview(name, text) {
   const issues = []
   const substantive = line => line && !/^(?:#+\s|无$|完成$|待补充|待核对)/u.test(line)
   if (!analysis.some(substantive)) issues.push('请在需求分析中说明范围、已查证事实和决策分支。')
-  const ids = new Set()
-  const questions = questionBlocks(text)
-  for (const item of questions) {
-    if (ids.has(item.id)) issues.push(`${item.id} 编号重复，请合并原答和后续修订。`)
-    ids.add(item.id)
-    if (!item.question || item.pending || (!item.obsolete && !item.answer)) {
-      issues.push(`${item.id} 仍未解决，请补齐问题和真人原答，或注明失效依据。`)
-    }
-  }
-  if (!questions.length && !record.some(line => /^\[Answer\]:\s*无待澄清问题[，。；：, ]+[^\s。，；：]+/u.test(line))) {
+  issues.push(...interviewIssues(graph))
+  if (!graph.nodes.size && !record.some(line => /^\[Answer\]:\s*无待澄清问题[，。；：, ]+[^\s。，；：]+/u.test(line))) {
     issues.push('澄清记录请用「### Q1 问题」逐题记录。无需提问时写「[Answer]: 无待澄清问题，」并说明依据。')
   }
   const open = review.filter(line => /^未决事项[：:]/u.test(line))
@@ -251,7 +243,7 @@ function verifyAnswers(name, content) {
   if (issues.length) fail(name, issues.join('\n'))
 }
 
-export function submissionDocumentIssues({ stage, docs, rules, context, future, parseYaml }) {
+export function submissionDocumentIssues({ stage, docs, rules, context, future, parseYaml, graph }) {
   const index = new Map(docs.map(doc => [doc.name, doc.content]))
   const issues = []
   const check = validate => {
@@ -271,7 +263,7 @@ export function submissionDocumentIssues({ stage, docs, rules, context, future, 
     }
     if (Object.hasOwn(structuredArtifacts, name)) check(() => structureOf(name, content, parseYaml))
     if (name.endsWith('-questions.md')) check(() => verifyAnswers(name, content))
-    if (name === interviewFile) check(() => verifyInterview(name, content))
+    if (name === interviewFile) check(() => verifyInterview(name, content, graph ?? decisionGraph(content, 2)))
     if (name.endsWith('.json')) {
       check(() => {
         const value = jsonOf(name, content)
