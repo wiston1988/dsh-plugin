@@ -86,7 +86,9 @@ export async function verifyRelease({ name, version }, archive, {
   }
   await installPackage(name, version)
   console.log(spec + ' 验证通过，原始地址、SHA-512 和隔离安装均正常。')
-  console.log(JSON.stringify({ version, publishTimestamp: Math.floor(published / 1000), tarball: dist.tarball }))
+  const result = { version, publishTimestamp: Math.floor(published / 1000), tarball: dist.tarball }
+  console.log(JSON.stringify(result))
+  return result
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

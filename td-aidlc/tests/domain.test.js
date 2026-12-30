@@ -1,10 +1,11 @@
+import { installAnchor } from './host.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { readDomainKnowledge, selectDomainKnowledge, validateDomainChange } from '../domain/index.js'
 import { mapPath, orderGlossary } from './fixtures.js'
 
-const parseYaml = createRequire(new URL('../../../deepseek-harness/apps/cli/package.json', import.meta.url))('js-yaml').load
+const parseYaml = createRequire(installAnchor)('js-yaml').load
 const map = [
   '# 领域地图', '## 领域定义', '\x60\x60\x60yaml',
   'domains:',

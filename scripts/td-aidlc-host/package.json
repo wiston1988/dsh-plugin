@@ -1,0 +1,24 @@
+{
+  "name": "td-aidlc-test-host",
+  "private": true,
+  "dependencies": {
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh-bash-sandbox": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-fs-local": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-ptc-runtime": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-sandbox-local": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-data-persisted": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-projection": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-skill": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-subprocess-local": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-tool-ask-user": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-tool-bash": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-tool-fs": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-tool-registry-native": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-tool-registry-ptc": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-user-questions": "0.3.0-rc.3",
+    "js-yaml": "4.3.2"
+  }
+}
