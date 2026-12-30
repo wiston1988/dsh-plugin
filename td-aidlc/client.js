@@ -5,19 +5,19 @@ window.__ModuleLoader__.load({
     const { Button, MarkdownDelegateProvider, MarkdownText } = require('@deepseek-ai/dsh-client-ui-primitives/client')
     const labels = {
       zh: {
-        triage: '只读查证需求并建议研发路线', feature: '功能开发', bugfix: '修复已知缺陷并验证回归', express: '需求明确的小范围改动',
+        architecture: '只读架构体检，发现并排序重构机会', feature: '功能开发', bugfix: '修复已知缺陷并验证回归', express: '需求明确的小范围改动',
         approval: '研发流程审批', options: '审批选项', comment: '审批说明（选填）', submit: '提交',
         submitFailed: '提交失败，请重试。', openFailed: '无法打开文件，请检查该文件是否仍在工作区。',
         copy: '复制', copied: '已复制', code: '代码块', wrap: '自动换行', unwrap: '关闭自动换行', footnotes: '脚注',
       },
       en: {
-        triage: 'triage', feature: 'Develop a feature', bugfix: 'Fix a known defect and verify the fix', express: 'Make a small, well-defined change',
+        architecture: 'architecture', feature: 'Develop a feature', bugfix: 'Fix a known defect and verify the fix', express: 'Make a small, well-defined change',
         approval: 'Workflow approval', options: 'Approval options', comment: 'Approval comment (optional)', submit: 'Submit',
         submitFailed: 'Submission failed. Please try again.', openFailed: 'Could not open the file. Check that it is still in the workspace.',
         copy: 'Copy', copied: 'Copied', code: 'Code block', wrap: 'Wrap lines', unwrap: 'Unwrap lines', footnotes: 'Footnotes',
       },
     }
-    const names = ['feature', 'bugfix', 'express', 'triage']
+    const names = ['feature', 'bugfix', 'express', 'architecture']
 
     function ApprovalCard({ pending, openFile, locale, t }) {
       useSyncExternalStore(listener => locale.subscribe(listener), () => locale.getSnapshot().active)

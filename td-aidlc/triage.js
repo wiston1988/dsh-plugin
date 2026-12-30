@@ -5,9 +5,8 @@ export const reverseStages = new Set(['1.3', '1.5', '2.5'])
 export const triageStates = ['ready-for-agent', 'needs-info', 'ready-for-human', 'wontfix']
 export const reverseModes = ['light', 'focused', 'full']
 
-// 旧任务保留原来的阶段索引、逆向清单及审批依据。
 export function needsTriage(task) {
-  return task.intakeVersion === 1 && task.index === 0 && task.triage?.state !== 'ready-for-agent'
+  return task.index === 0 && task.triage?.state !== 'ready-for-agent'
 }
 
 export function triageTemplate(route) {

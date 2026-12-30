@@ -1,3 +1,5 @@
+import { isLightweight, directCoding, needsFixEvidence, prepareLightweight, requirementsDocument, changeDocument } from './lightweight.js'
+import { architectureParameters, createArchitecture } from './architecture.js'
 import { runCycles } from './red-green.js'
 import { acceptanceFor, coverageReport, requireCycles, testingSummary, requiresTdd } from './testing.js'
 import { directive, registerWorkflowSkills, reportCoordinates, reportKey, skill, submissionCorrection, workflowInstruction } from './orchestration.js'
@@ -26,7 +28,7 @@ import { createDomainEdits, managedKnowledge, readDomainKnowledge, resolveKnowle
   requirementBindings, taskKnowledge, validateUnitDomains } from './domain/index.js'
 import { createForegroundRunner, readonlyBashTool } from './foreground.js'
 import { approvalDigest, implementationPlan, isProjectPath, outcomeOf, resultsFor, sourceSnapshot, verificationSource } from './verification.js'
-import { diagnosisReport, diagnosisSummary, recordDiagnosis, reproductionIds } from './bug-diagnosis.js'
+import { diagnosisReport, recordDiagnosis, reproductionIds } from './bug-diagnosis.js'
 import { renderRepairLog, reopenForRepair, repairCandidate } from './test-repair.js'
 import { runIsolatedWrite } from './write-command.js'
 import { createPatchRecovery } from './patch-recovery.js'
@@ -42,11 +44,11 @@ const templateDirectory = join('aidlc', 'memory', 'templates')
 const testLabels = { passed: '通过', failed: '失败', unverified: '未验证' }
 const ordinaryTools = new Set(['read', 'read_image', 'glob', 'grep', 'run_code', 'ask_user_question', 'update_plan', 'todo_write', 'readonly_bash',
   'structured_output', 'job_kill', 'job_list', 'job_output', toolName])
-const actions = ['next', 'report', 'status', 'start', 'triage', 'pause', 'resume', 'rewind', 'submit', 'review', 'complete_unit',
+const actions = ['next', 'report', 'status', 'start', 'triage', 'architecture', 'rank_architecture', 'pause', 'resume', 'rewind', 'submit', 'review', 'complete_unit',
   'dispatch_unit', 'dispatch_units', 'integrate_units', 'discard_unit_wave', 'discover_practices', 'note_memory', 'propose_learning', 'remember', 'check_codekb', 'analyze_reverse', 'run_verification',
-  'read_verification_output', 'read_details', 'record_diagnosis', 'amend_plan', 'run_write_command', 'recover_verification', 'set_repair_mode',
+  'read_verification_output', 'read_details', 'begin_fix', 'record_diagnosis', 'amend_plan', 'run_write_command', 'recover_verification', 'set_repair_mode',
   'research_requirements', 'retain_requirement_doc', 'explore_interfaces']
-const description = '公司研发流程使用 td-aidlc 技能。实施、修复、继续研发任务时先加载该技能，首次调用 td_aidlc({"action":"next"})，按引擎返回的指令工作。普通问答和只读分析直接回答。'
+const description = '公司研发流程使用 td-aidlc 技能。/architecture 只做架构体检，先调用 td_aidlc({"action":"architecture"})，可用 request 指定方向。实施、修复、继续研发任务时先加载该技能，首次调用 td_aidlc({"action":"next"})，按引擎返回的指令工作。普通问答和只读分析直接回答。'
 
 const string = { type: 'string' }
 const spec = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false })
@@ -58,6 +60,7 @@ const measurementFields = { attempts: { type: 'integer' }, failures: { type: 'in
   workload: string, metric: string, value: { type: 'number' } }
 const parameters = spec({
   action: { type: 'string', enum: actions, description: '阶段提交使用 nextCall 或 stageCalls.report，原样保留 reportId。submit 仅供旧调用兼容。' },
+  ...architectureParameters(spec, string),
   reportId: { ...string, description: '提交产物时从 nextCall 原样复制。跳过可选阶段按 skipCall 传阶段和原因。' },
   outcome: { type: 'string', enum: ['submit', 'skip'], description: 'report 使用指令给出的结果类型。' },
   route: { type: 'string', enum: Object.keys(routes), description: 'start 时指定路线。bugfix 用于修复已知缺陷，express 用于需求明确的小范围改动，feature 用于需要完整设计和交付流程的开发。' },
@@ -82,6 +85,7 @@ const parameters = spec({
   learning: spec({ text: string, topic: { type: 'string', enum: topics } }, ['text', 'topic']),
   observation: spec({ text: string, topic: { type: 'string', enum: observationTopics } }, ['text', 'topic']),
   implementation: spec({
+    risk: { ...string, description: '轻量任务涉及资金、权限、安全或表结构时填写风险和复核重点。' },
     tdd: { type: 'boolean', description: '选择 TDD 时按检查顺序逐行为执行先红后绿。' },
     typecheckGap: string, suiteGap: string,
     scope: { ...string, description: '实施范围，写明目标及主要项目、模块或目录。' },
@@ -179,8 +183,8 @@ function advance(task, session, details) {
 function recordTriage(task, session, triage) {
   task.triage = triage
   event(task, '需求分流', session, { triage })
-  if (triage.state === 'ready-for-agent' && triage.mode === 'light') {
-    advance(task, session, { skipped: true, reason: triage.summary })
+  if (triage.state === 'ready-for-agent' && (isLightweight(task) || triage.mode === 'light')) {
+    advance(task, session, isLightweight(task) ? { summary: triage.summary } : { skipped: true, reason: triage.summary })
   } else if (['ready-for-human', 'wontfix'].includes(triage.state)) {
     task.status = 'paused'
   }
@@ -480,6 +484,10 @@ export function apply(ctx) {
   const patchCalls = new WeakMap()
   const patches = createPatchRecovery(ctx)
   const requirementsResearch = createRequirementsResearch(ctx)
+  const architecture = createArchitecture(ctx, { domainSnapshot, codekb, research: requirementsResearch, required, approvedPath, regularFileInfo })
+  const architectureSessions = new WeakSet()
+  // 仅复用宿主已接收的当轮真人请求，工具自行构造的启动参数不能替代用户意图。
+  const developmentRequests = new WeakMap()
   const unitExecution = createUnitExecution(ctx, artifactTarget, destinations)
   const foreground = createForegroundRunner(ctx)
   let parseYaml
@@ -686,7 +694,7 @@ export function apply(ctx) {
   }
 
   async function writingRules(workspace, task, stage, signal) {
-    const rules = writingFor(stage, task.route, task.engineeringVersion)
+    const rules = writingFor(stage, task.route)
     for (const rule of rules) {
       if (!rule.name.endsWith('.md')) continue
       const file = join(templateDirectory, rule.name)
@@ -738,7 +746,7 @@ export function apply(ctx) {
     if (task.stage.intake) return snapshot
     task.qualityChecks = describeChecks(await qualityChecks(ctx, artifactTarget, workspace, task.stage, exec.signal, parseYaml))
     if (['2.6', '2.7', '3.1'].includes(task.stage.id) && !current.implementation) {
-      task.upstreamIssue = '当前任务使用旧版编码计划，请回退到编码计划补充实施范围和验证目标。'
+      task.upstreamIssue = '缺少实施范围和验证目标，请回退到 2.5 补充。'
     }
     if (task.stage.id === '2.7' && current.diagnosis && !current.pending) {
       const source = await sourceVersionFor(workspace, current.implementation, exec.signal)
@@ -757,22 +765,17 @@ export function apply(ctx) {
         if (run.outcome !== 'passed') break
       }
     } else if (task.stage.id === '2.7') {
-      task.testEvidence = Object.values(current.verification ?? {}).map(run =>
-        current.sourceFingerprintVersion === 2 ? run : { ...run, current: false, cause: 'stale_source' })
+      task.testEvidence = Object.values(current.verification ?? {})
     }
     if (task.stage.id === '2.7' && !task.pending && !task.retestCall && !task.nextActions?.length &&
-      current.implementation?.checks.some(check => check.kind === 'suite' || check.kind === 'typecheck' || check.testPath)) {
+      (isLightweight(current) || current.implementation?.checks.some(check => check.kind === 'suite' || check.kind === 'typecheck' || check.testPath))) {
       const source = await sourceVersionFor(workspace, current.implementation, exec.signal)
       task.testEvidence = resultsFor(current, source)
       if (task.testEvidence.some(run => run.command && run.outcome === 'unverified' && (!run.callId || run.current === false))) {
         task.retestCall = task.stageCalls.run_verification
       }
     }
-    if (current.implementation && current.sourceFingerprintVersion !== 2 && ['2.6', '2.7', '3.1'].includes(task.stage.id)) {
-      task.upstreamIssue = '源码范围规则已升级，旧验证证据需要重跑。'
-      if (task.stage.id === '3.1') task.stageCalls.run_verification = { action: 'run_verification', revision: task.revision }
-    }
-    if (current.docRulesVersion !== 1) {
+    if (isLightweight(current)) {
       snapshot.active.writing = []
       return snapshot
     }
@@ -825,7 +828,6 @@ export function apply(ctx) {
     const stage = stageOf(task).id
     const evidenceSource = check => verificationSource(task, before, check, stage)
     const baselineIds = reproductionFor(task) ? reproductionIds(task.implementation) : []
-    task.sourceFingerprintVersion = 2
     task.verification ??= {}
     for (const check of checks) {
       if (!check.command) continue
@@ -928,7 +930,7 @@ export function apply(ctx) {
       if (selection.fingerprint && selection.fingerprint !== knowledge.fingerprint) throw new WorkflowError('领域资料已变化，请重新提交。')
       const projectKnowledge = taskKnowledge(knowledge, task, evidence.unit, selection)
       if (projectKnowledge.index.missing?.length) throw new WorkflowError('请恢复或复核缺失的领域引用：' + projectKnowledge.index.missing.join('、'))
-      const engineering = task.engineeringVersion === 1 && ['2.5', '2.6', '2.7'].includes(stage.id)
+      const engineering = ['2.5', '2.6', '2.7'].includes(stage.id)
         ? { testDecisions: task.testDecisions, units: task.units?.filter(unit => !evidence.unit || unit.id === evidence.unit)
           .map(({ id, delivery, acceptance, requirements, dependsOn, blockedReason, skipped }) =>
             ({ id, delivery, acceptance, requirements, dependsOn, blockedReason, skipped })) } : {}
@@ -1077,9 +1079,6 @@ export function apply(ctx) {
           ]),
           '批准后按 DSH 会话权限执行，必要的关联修改在实施后汇总。',
           '不纳入代码版本计算的生成物\n' + (pending.implementation.generatedPaths.join('\n') || '无。'),
-          ...(task.route === 'bugfix' ? ['修复前复现检查：' + (pending.implementation.reproductionCheckId ??
-            pending.implementation.checks.find(check => check.command && !check.kind)?.id ?? '无可执行命令，需记录补验安排')] : []),
-          ...(pending.implementation.diagnosis ? ['系统诊断原始场景及测量条件 ' + JSON.stringify(pending.implementation.diagnosis)] : []),
           '验证目标\n\n' + pending.implementation.checks.map(check =>
             `${check.id} ${check.target}（${check.cwd}）${check.unitId ? ' · ' + check.unitId : ''}\n\n` +
             (check.command ?? '人工补验').split('\n').map(line => '    ' + line).join('\n')).join('\n\n'),
@@ -1127,7 +1126,6 @@ export function apply(ctx) {
           { name: 'source-baseline.json', content: JSON.stringify(baseline.records) },
         ], exec)
         current.sourceBaseline = reference
-        current.sourceFingerprintVersion = 2
         current.unitScopes = pending.scopes ?? []
         delete current.codingDone
         delete current.diagnosis
@@ -1180,6 +1178,7 @@ export function apply(ctx) {
       if (file.testRepair) proposed.testRepairPaths.push(file.path)
     }
     if (amendment.generatedPaths !== undefined) proposed.generatedPaths = amendment.generatedPaths
+    if (stage.lightweight && amendment.writeCommands?.length) throw new WorkflowError('请使用文件工具直接实施轻量改动。')
     if (amendment.writeCommands !== undefined) proposed.writeCommands = [...(proposed.writeCommands ?? []), ...amendment.writeCommands]
     const existing = proposed.unitPaths.filter(unit => unit.paths.some(path => !proposed.paths.includes(path)))
     if (existing.some(unit => changedUnits.has(unit.id))) {
@@ -1188,7 +1187,7 @@ export function apply(ctx) {
     proposed.unitPaths = proposed.unitPaths.filter(unit => !existing.includes(unit))
     const units = (task.units ?? []).map(unit => ({ ...unit, completion: existing.some(item => item.id === unit.id) ? unit.completion : undefined }))
     const next = implementationPlan(proposed, { ...task, units }, [])
-    if (task.diagnosis && !reproductionFor(task) && reproductionIds(previous).some(id => changedChecks.has(id))) {
+    if ((task.diagnosis || task.fixEvidence) && !reproductionFor(task) && reproductionIds(previous).some(id => changedChecks.has(id))) {
       throw new WorkflowError('修复后应按相同命令复测原场景和最小用例。若要更换检查，请回退到编码计划。')
     }
     if (previous.serialUnits) next.serialUnits = previous.serialUnits
@@ -1350,6 +1349,8 @@ export function apply(ctx) {
     const state = store.load(workspace)
     const task = Object.values(state.tasks).find(item => item.status === 'active')
     const current = task?.owner === session ? task : null
+    if (args.action === 'architecture') return architecture.explore(workspace, args, exec)
+    if (args.action === 'rank_architecture') return architecture.rank(workspace, args, exec, Boolean(task))
     if (args.action === 'next') {
       if (args.request !== undefined) {
         const request = required(args.request, '待分流请求')
@@ -1370,15 +1371,21 @@ export function apply(ctx) {
         if (existing) return taskView(existing)
       }
       if (task) throw new WorkflowError('这个工作区有进行中的任务，请先暂停，再开始另一项。')
+      const selected = args.reviewId !== undefined || args.candidateId !== undefined
+        ? await architecture.select(workspace, args, exec) : undefined
+      if (selected) args = selected
       if (!Object.hasOwn(routes, args.route)) throw new WorkflowError('请选择 bugfix、feature 或 express。')
       const request = required(args.request, '任务描述')
       const title = required(args.title, '任务标题', 100)
       const intake = args.triage === undefined ? undefined : triageResult(args.triage, required)
       if (intake && intake.state !== 'ready-for-agent') throw new WorkflowError('分流未就绪，请先处理待补问题或人工决定。')
-      if (!commandMessageId) {
-        const answer = await ask(exec, `启动${routeLabels[args.route]}：${title}？`,
-          [['开始', '在当前对话启动研发流程。'], ['先聊聊', '先讨论，保留普通对话。']], request)
-        if (answer.choice !== '开始') return { notice: '尚未启动研发流程。', ...view(state, session) }
+      const directRequest = isLightweight(args) && intake && developmentRequests.get(exec.agent.session) === request
+      if (!commandMessageId && !directRequest) {
+        const start = selected?.conflict ? '重议并开始' : '开始'
+        const answer = await ask(exec, selected?.conflict ? `重议冲突的 ADR 并启动功能开发：${title}？` : `启动${routeLabels[args.route]}：${title}？`,
+          [[start, selected?.conflict ? '启动研发讨论，不改变原决定。' : '在当前对话启动研发流程。'], ['先聊聊', '先讨论，保留普通对话。']], request)
+        if (answer.choice !== start) return { notice: '尚未启动研发流程。', ...view(state, session) }
+        await selected?.verify()
       }
       const id = randomUUID()
       const date = new Date().toISOString().slice(2, 10).replaceAll('-', '')
@@ -1386,13 +1393,14 @@ export function apply(ctx) {
       const label = Array.from(words).slice(0, 32).join('').replace(/-$/, '')
       const created = { id, title, request, route: args.route, index: 0, revision: 0,
         intentDirectory: `${date}-${label}`,
-        owner: session, status: 'active', intakeVersion: 1, docRulesVersion: 1, engineeringVersion: 1, testingVersion: 1, artifacts: {}, history: [] }
+        owner: session, status: 'active', artifacts: {}, history: [] }
       if (commandMessageId) created.startMessageId = commandMessageId
-      event(created, '启动任务', session, { source: commandMessageId ? '用户斜杠命令' : '对话确认' })
+      event(created, '启动任务', session, { source: commandMessageId ? '用户斜杠命令' : directRequest ? '自然语言研发请求' : '对话确认' })
       if (intake) recordTriage(created, session, intake)
       state.tasks[id] = created
       exec.signal.throwIfAborted()
       store.commit(state, created)
+      developmentRequests.delete(exec.agent.session)
       return taskView(created)
     }
     if (args.action === 'resume') {
@@ -1591,6 +1599,9 @@ export function apply(ctx) {
         delete unit.verification
       }
       if (reset.has('2.5')) {
+        delete current.risk
+        delete current.preparation
+        if (isLightweight(current)) delete current.testDecisions
         delete current.sourceBaseline
         delete current.unitScopes
         delete current.implementation
@@ -1600,6 +1611,8 @@ export function apply(ctx) {
       delete current.verification
       delete current.acceptedVerification
       if (reset.has('2.6')) {
+        delete current.implementationSource
+        delete current.fixEvidence
         delete current.cycles
         delete current.diagnosis
         delete current.unitWave
@@ -1613,16 +1626,6 @@ export function apply(ctx) {
       store.commit(state, current)
       return taskView(current)
     }
-    if (stageOf(current).id === '3.1' && current.implementation && current.sourceFingerprintVersion !== 2
-      && ['submit', 'run_verification', 'review'].includes(args.action)) {
-      current.index = routes[current.route].findIndex(stage => stage.id === '2.7')
-      delete current.acceptedVerification
-      delete current.pending
-      delete current.testRisk
-      event(current, '升级源码指纹后重新验收', session, { stage: '2.7', from: '3.1' })
-      store.commit(state, current)
-      return { notice: '源码范围规则已升级，请在构建与测试阶段重新验证。', ...taskView(current) }
-    }
     if (args.action === 'amend_plan') return amendPlan(workspace, state, current, args, exec)
     if (args.action === 'recover_verification') {
       if (current.unitWave && !current.unitWave.landed) throw new WorkflowError('请先完成当前批次的实施与合入。')
@@ -1630,6 +1633,23 @@ export function apply(ctx) {
     }
     if (args.action === 'review') return review(workspace, current, exec)
     const stage = stageOf(current)
+    if (args.action === 'begin_fix') {
+      if (stage.id !== '2.6' || !needsFixEvidence(current) || current.id !== args.taskId || current.revision !== args.revision) {
+        throw new WorkflowError('请使用当前修复任务的 begin_fix 登记证据。')
+      }
+      await verifyPlan(workspace, current, exec.signal)
+      const source = await sourceVersionFor(workspace, current.implementation, exec.signal)
+      const blocked = reproductionBlock(reproductionFor(current, source))
+      if (blocked) throw new WorkflowError(blocked)
+      const reason = required(args.reason, '根因和复现证据，未复现时请提供独立的现场依据')
+      const runs = reproductionIds(current.implementation).map(id => current.verification[id])
+      current.fixEvidence = { source, reason, runs }
+      // 修复前基线不能充当修复后的验收结果。
+      current.verification = {}
+      event(current, '确认修复依据', session, { stage: stage.id, reason, source, evidence: runs })
+      store.commit(state, current)
+      return taskView(current)
+    }
     if (args.action === 'record_diagnosis') {
       if (stage.id !== '2.6' || current.pending || current.revision !== args.revision || !current.implementation?.diagnosis) {
         throw new WorkflowError('请在 2.6 使用当前修订和已批准的系统诊断计划。')
@@ -1643,7 +1663,9 @@ export function apply(ctx) {
       store.commit(state, current)
       return taskView(current, source)
     }
+    if (stage.lightweight && args.action === 'analyze_reverse') throw new WorkflowError('轻量任务直接查证源码或查询 CodeKB，无需提交逆向报告。')
     if (args.action === 'run_write_command') {
+      if (stage.lightweight) throw new WorkflowError('轻量任务请用文件工具实施。')
       if (!isVerificationStage(stage.id) || current.pending || current.unitWave && !current.takeover || current.revision !== args.revision) {
         throw new WorkflowError('请在代码生成或构建与测试阶段使用当前修订，并先处理待确认事项或并行批次。')
       }
@@ -1959,7 +1981,7 @@ export function apply(ctx) {
         }
         return taskView(current)
       }
-      if (!wave.items) throw new WorkflowError('旧版批次需先核对现场，再用 discard_unit_wave 保留现场并重新派发。')
+      if (!wave.items) throw new WorkflowError('批次缺少实施记录，请先核对现场，再用 discard_unit_wave 保留现场并重新派发。')
       for (const [index, item] of wave.items.entries()) {
         if (item.outcome === 'completed' || item.outcome === 'skipped') continue
         const unavailable = item.outcome === 'unavailable' && !current.implementation.tdd
@@ -2066,7 +2088,7 @@ export function apply(ctx) {
         throw new WorkflowError('只有当前适用性可选且修订一致的阶段才能跳过。')
       }
       const reason = required(args.reason, '跳过原因')
-      if (stage.id === '1.7' && current.docRulesVersion === 1) {
+      if (stage.id === '1.7') {
         const report = await phaseReport(workspace, current, 'inception', exec, reason)
         current.artifacts[stage.id] = await writeArtifacts(ctx, workspace, current, [report], exec)
       }
@@ -2079,6 +2101,7 @@ export function apply(ctx) {
     assertSubmissionState(current, args)
     if (stage.id === '2.6') {
       await verifyPlan(workspace, current, exec.signal)
+      if (needsFixEvidence(current)) throw new WorkflowError('请先按 next 完成缺陷复现和根因登记。')
       const blocked = skippedDependency(current)
       if (blocked) throw new WorkflowError(blocked)
       if (current.unitWave || canDispatchUnits(current)) throw new WorkflowError('请先派发开发子代理并完成批次合入验证。')
@@ -2106,7 +2129,7 @@ export function apply(ctx) {
     }
     const selection = {}
     let domainReferences
-    if (current.docRulesVersion === 1 && stage.id !== '3.1') {
+    if (!stage.lightweight && stage.id !== '3.1') {
       const rules = await writingRules(workspace, current, stage, exec.signal)
       const context = await upstreamDocuments(workspace, current, exec.signal)
       if (stage.id === '2.5') selection.teamTdd = requiresTdd(context.get('team-practices.md') ?? '')
@@ -2137,10 +2160,10 @@ export function apply(ctx) {
             selection.bindings = requirementBindings(trace.ids, graph, references, knowledge)
             domainReferences = references
           } else {
-            selection.units = workUnits(docs.find(doc => doc.name === 'unit-of-work-dependency.md').content, parseYaml, current.engineeringVersion)
+            selection.units = workUnits(docs.find(doc => doc.name === 'unit-of-work-dependency.md').content, parseYaml)
             validateUnitDomains(selection.units, current.domainBindings, knowledge.index)
-            if (current.engineeringVersion === 1) validateSlices(selection.units)
-            if (current.testingVersion && current.testDecisions) {
+            validateSlices(selection.units)
+            if (current.testDecisions) {
               const covered = new Set(selection.units.flatMap(unit => unit.acceptance))
               const missing = acceptanceFor(current).filter(item => !covered.has(item))
               if (missing.length) throw new WorkflowError('单元 acceptance 缺少已确认的可观察结果：' + missing.join('、'))
@@ -2167,7 +2190,8 @@ export function apply(ctx) {
       scopes = await unitScopes(unitPlan, current.units ?? [], ctx.logger, issues)
       if (args.implementation) {
         const planText = docs.find(doc => doc.name === 'code-generation-plan.md')?.content ?? ''
-        implementation = implementationPlan(args.implementation, { ...current, tddRequired: selection.teamTdd || requiresTdd(planText) }, scopes, issues)
+        const input = stage.lightweight ? prepareLightweight(current, args.implementation) : args.implementation
+        implementation = implementationPlan(input, { ...current, tddRequired: selection.teamTdd || requiresTdd(planText) }, scopes, issues)
         verifyImplementationPaths(workspace, current, implementation, [], issues)
       }
     }
@@ -2179,7 +2203,16 @@ export function apply(ctx) {
     assertSubmissionIssues(issues)
     const summary = args.summary.trim()
     if (stage.id === '3.1') docs.push({ name: '发布计划.md', content: renderReleasePlan(current, args.release) })
-    await stageMemory(ctx, artifactTarget, workspace, stageMemoryPath(current, stage), exec)
+    if (stage.lightweight) {
+      if (stage.id === '2.5') {
+        current.preparation = summary
+        current.risk = args.implementation.risk?.trim()
+        if (current.route === 'express') docs.push(requirementsDocument(current, summary, implementation))
+      } else if (stage.id === '2.7') {
+        docs.push({ name: 'test-results.md', content: '# 测试报告\n\n' + current.title + '\n' })
+        await verifyArtifacts(ctx, workspace, current.artifacts['2.6'], exec.signal)
+      }
+    } else await stageMemory(ctx, artifactTarget, workspace, stageMemoryPath(current, stage), exec)
     if (['2.6', '2.7', '3.1'].includes(stage.id)) await verifyPlan(workspace, current, exec.signal)
     if (stage.id === '3.1' && (current.acceptedVerification?.plan !== current.planDigest
       || current.acceptedVerification?.source !== await sourceVersionFor(workspace, current.implementation, exec.signal))) {
@@ -2197,13 +2230,24 @@ export function apply(ctx) {
     let outcome
     let source
     if (['2.6', '2.7'].includes(stage.id)) requireCycles(current)
-    if (stage.id === '2.6' && current.diagnosis) {
-      generatedSection(docs.find(doc => doc.name === 'code-summary.md'), diagnosisSummary(current.diagnosis))
+    let lightweightManifest
+    if (stage.lightweight && stage.id === '2.6') {
+      const snapshot = await sourceFor(workspace, current.implementation, exec.signal, current.diagnosis?.probeTag)
+      source = snapshot.version
+      lightweightManifest = await changeManifest(workspace, current, snapshot, exec.signal)
+      docs.push(changeDocument(current, summary, lightweightManifest))
     }
     if (stage.id === '2.7') {
       source = (await sourceFor(workspace, current.implementation, exec.signal, current.diagnosis?.probeTag)).version
       evidence = resultsFor(current, source)
       outcome = outcomeOf(evidence)
+      if (stage.lightweight) {
+        if (current.implementationSource !== source) throw new WorkflowError('实施后源码已变化，请回退到 2.6 重新核对实际改动。')
+        if (evidence.some(run => run.command && (run.current === false || (!run.callId && !run.detail)))) {
+          throw new WorkflowError('请先使用 run_verification 对当前版本运行已登记的检查。')
+        }
+        if (outcome !== 'failed' || args.test?.acceptFailure) assertSubmissionIssues(releaseIssues(args.release))
+      }
       if (args.test?.outcome && args.test.outcome !== outcome) {
         throw new WorkflowError(`本次验证判定为「${testLabels[outcome]}」，请按当前验证记录提交。`)
       }
@@ -2220,6 +2264,10 @@ export function apply(ctx) {
         `- ${run.id} · ${run.target} · ${run.cwd} · ${run.command ?? '人工补验'} · ${testLabels[run.outcome]}${run.callId ? ` · ${run.callId}` : ''}`).join('\n') + '\n'
       generatedSection(results, conclusion + coverageReport(current, evidence) + renderRepairLog(current.repairs, repair)
         + diagnosisReport(current, evidence, args.test?.diagnosis))
+      if (stage.lightweight && outcome !== 'failed') {
+        current.testRisk = followUp ? { outcome, summary, followUp, checks: evidence.filter(run => run.outcome !== 'passed') } : undefined
+        docs.push({ name: '发布计划.md', content: renderReleasePlan(current, args.release) })
+      }
     }
     if (stage.id === '2.5') {
       const repair = current.repairInProgress && current.repairs?.at(-1)
@@ -2256,11 +2304,11 @@ export function apply(ctx) {
       }
       const checkRunner = commandsAuthorized ? foreground : null
       const writeChecks = await evaluateChecks(applicable.filter(check => check.fireOn === 'write'), docs, workspace, exec, checkRunner)
-      if (current.docRulesVersion === 1) {
+      if (!stage.lightweight || (stage.id === '2.6' && current.risk)) {
         const versioned = implementation ?? current.implementation
         const snapshot = versioned && await sourceFor(workspace, versioned, exec.signal, current.diagnosis?.probeTag)
         const manifest = snapshot && current.sourceBaseline && await changeManifest(workspace, current, snapshot, exec.signal)
-        const reviewEvidence = { checks: versioned?.checks, cycles: current.cycles, source: snapshot?.version, files: manifest && JSON.parse(manifest.content).files,
+        const reviewEvidence = { ...(current.risk && { riskFocus: current.risk }), checks: versioned?.checks, cycles: current.cycles, source: snapshot?.version, files: manifest && JSON.parse(manifest.content).files,
           unit: stage.id === '2.6' && !(current.units?.length > 1) ? current.units?.[0]?.id ?? 'task' : undefined,
           diagnosis: ['2.6', '2.7'].includes(stage.id) ? current.diagnosis : undefined, verification: evidence ?? Object.values(current.verification ?? {}), risk: current.testRisk }
         peerReview = await reviewWithRecovery(state, current, stage, docs, exec, reviewEvidence, selection)
@@ -2283,7 +2331,8 @@ export function apply(ctx) {
             }
             event(current, '代码评审退修', session, { stage: stage.id, reason: blocking, source: peerReview.fingerprint })
             store.commit(state, current)
-            return { ...taskView(current), notice: '独立评审发现阻断问题，重新派发开发子代理修复。' }
+            return { ...taskView(current), notice: directCoding(current)
+              ? '独立评审发现阻断问题，请按具体意见修复后重新提交。' : '独立评审发现阻断问题，重新派发开发子代理修复。' }
           }
           const instruction = stage.id === '1.3' ? '请回到访谈，查证事实或向用户追问，更新文件后重新提交' : '请调整产物后重新提交'
           if (exec.report) {
@@ -2313,7 +2362,7 @@ export function apply(ctx) {
         }
         checkNotices = checks.filter(check => check.outcome !== '通过')
           .map(check => `质量检查 ${check.id}：${check.outcome}${check.severity === 'blocking' && override ? '（用户已覆盖）' : ''}。`)
-        const report = { name: '阶段质量检查.md', content: renderChecks(checks, override) }
+        const report = { name: stage.lightweight ? stage.id + '-阶段质量检查.md' : '阶段质量检查.md', content: renderChecks(checks, override) }
         if (blocked.length && !override) {
           if (exec.report) exec.report.source = source ?? digest(JSON.stringify(docs))
           const files = await writeArtifacts(ctx, workspace, current, [report], exec)
@@ -2328,10 +2377,10 @@ export function apply(ctx) {
       }
     }
     if (peerReview) docs.push({ name: '阶段评审记录.md', content: renderReview(peerReview) })
-    if (current.docRulesVersion === 1 && (stage.id === '1.7' || stage.id === '3.1')) {
+    if (stage.id === '1.7' || stage.id === '3.1') {
       docs.push(await phaseReport(workspace, current, stage.id === '1.7' ? 'inception' : 'construction', exec))
     }
-    if (current.docRulesVersion === 1 && stage.id === '1.6') {
+    if (stage.id === '1.6') {
       current.units = selection.units
     }
     let reusedFolder
@@ -2354,25 +2403,30 @@ export function apply(ctx) {
       !== await sourceVersionFor(workspace, current.implementation, exec.signal)) {
       throw new WorkflowError('准备发布计划时受检代码发生变化，请重新验收。')
     }
-    if (isVerificationStage(stage.id) && current.sourceBaseline) {
+    if (isVerificationStage(stage.id) && current.sourceBaseline && !(stage.lightweight && stage.id === '2.7')) {
       const snapshot = await sourceFor(workspace, current.implementation, exec.signal)
       if (source && source !== snapshot.version) throw new WorkflowError('提交期间代码已变化，请重新验证。')
-      const manifest = await changeManifest(workspace, current, snapshot, exec.signal)
+      const manifest = lightweightManifest ?? await changeManifest(workspace, current, snapshot, exec.signal)
       docs = docs.filter(doc => doc.name !== manifest.name)
       docs.push(manifest)
     }
     if (implementation) {
-      const latest = await sourceVersionFor(workspace, implementation, exec.signal)
+      const baseline = await sourceFor(workspace, implementation, exec.signal)
+      const latest = baseline.version
+      if (stage.lightweight) docs.push({ name: 'source-baseline.json', content: JSON.stringify(baseline.records) })
       if (source && source !== latest) throw new WorkflowError('评审后源码已变化，请重新提交编码计划。')
       source = latest
+    }
+    if (stage.lightweight && stage.id === '2.7' && source !== await sourceVersionFor(workspace, current.implementation, exec.signal)) {
+      throw new WorkflowError('验证后源码已变化，请重新核对结果。')
     }
     const files = [...sharedFiles, ...await writeArtifacts(ctx, workspace, current, docs, exec)]
     exec.signal.throwIfAborted()
     if (exec.report) current.reports[exec.report.revision] = exec.report.key
     if (outcome === 'failed' && args.test?.acceptFailure) {
       current.artifacts[stage.id] = files
-      const answer = await recoveryQuestion(exec, '接受本次测试失败并进入结果验收？',
-        [['接受测试失败', '保留原失败结果与处理安排，随后另行验收。'], ['留在测试阶段', '继续修复或重跑。']],
+      const answer = await recoveryQuestion(exec, stage.lightweight ? '保留失败结论和补验要求，结束本次任务？' : '接受本次测试失败并进入结果验收？',
+        [['接受测试失败', stage.lightweight ? '在发布计划中保留风险，实际发布前需补验。' : '保留原失败结果与处理安排，随后另行验收。'], ['留在测试阶段', '继续修复或重跑。']],
         [summary, followUp, ...evidence.filter(run => run.outcome === 'failed').map(run => `${run.id} · ${run.callId ?? '需重跑'}`)].join('\n'))
       event(current, answer.choice === '接受测试失败' ? '同意接受真实测试失败' : '保留当前验证阶段', session,
         { stage: stage.id, decision: answer.decision, approval: answer.choice, source, plan: current.planDigest, evidence, followUp, files })
@@ -2388,6 +2442,24 @@ export function apply(ctx) {
       if (!repair?.fix) return { notice: '测试未通过。可读取输出后诊断、重跑、修订计划，或请求人工接受真实失败。', ...taskView(current) }
       return reopenOrStay(workspace, state, current, repair, files, evidence, source, exec)
     }
+    if (stage.lightweight) {
+      if (stage.id === '2.5') {
+        current.implementation = implementation
+        current.sourceBaseline = files.find(file => file.path.endsWith('/source-baseline.json'))
+        current.planDigest = approvalDigest(implementation, files)
+      } else if (stage.id === '2.6') {
+        current.implementationSource = source
+        delete current.codingFeedback
+      } else if (stage.id === '2.7') {
+        if (outcome === 'failed') {
+          current.testRisk = { outcome, summary, followUp, checks: evidence.filter(run => run.outcome !== 'passed') }
+          files.push(...await writeArtifacts(ctx, workspace, current,
+            [{ name: '发布计划.md', content: renderReleasePlan(current, args.release) }], exec))
+        }
+        current.acceptedVerification = { outcome, source, plan: current.planDigest }
+        delete current.repairInProgress
+      }
+    }
     if (stage.gate) {
       current.pending = { files, summary, ...(selection.decisions && { decisions: selection.decisions }), ...(domainReferences && { domainReferences, domainBindings: selection.bindings }), inputs: { implementation: args.implementation, test: args.test }, ...(implementation === undefined ? {} : { scopes, implementation, source }),
         ...(checksDigest === undefined ? {} : { checksDigest, checkNotices }),
@@ -2397,7 +2469,7 @@ export function apply(ctx) {
       return review(workspace, current, exec)
     }
     current.artifacts[stage.id] = files
-    advance(current, session, { files, checks: sensorResults, ...(reusedFolder ? { codekb: reusedFolder, reused: Boolean(cachedScan) } : {}) })
+    advance(current, session, { files, checks: sensorResults, ...(stage.lightweight && { summary, source, evidence, outcome, followUp }), ...(reusedFolder ? { codekb: reusedFolder, reused: Boolean(cachedScan) } : {}) })
     store.commit(state, current)
     return taskView(current)
   }
@@ -2425,7 +2497,7 @@ export function apply(ctx) {
       const cwd = await ctx.workingDirectory.ensure(exec.agent, signal)
       workspace = ctx.fs.processPath(await ctx.fs.resolve(cwd, { signal }))
       if (!isAbsolute(workspace)) throw new WorkflowError('当前工作区必须位于本地文件系统。')
-      if (!['next', 'status', 'read_details'].includes(args.action)) {
+      if (!['next', 'status', 'read_details', 'architecture', 'rank_architecture'].includes(args.action)) {
         if (ctx.get('sandboxPolicy')?.resolve({ session: exec.agent.session }).mode === 'read-only') {
           throw new WorkflowError('只读会话只能查看研发流程状态。')
         }
@@ -2469,7 +2541,9 @@ export function apply(ctx) {
           ...(result.replayed && { replayed: true }), ...(result.notice && { notice: result.notice }) }
         if (result.pending) return { ...receipt, kind: 'waiting', reason: 'approval', taskId: result.id,
           revision: result.revision, reviewCall: { action: 'review', taskId: result.id, revision: result.revision } }
-        if (result.status === 'completed') return { ...receipt, kind: 'done', taskId: result.id, artifacts: result.artifacts['3.1'] }
+        if (result.status === 'completed') return { ...receipt, kind: 'done', taskId: result.id, artifacts: isLightweight(result)
+          ? Object.values(result.artifacts).flat().filter(file => file.path.endsWith('.md')) : result.artifacts['3.1'],
+          ...(isLightweight(result) && { outcome: result.decisions.at(-1).outcome, testRisk: result.testRisk }) }
         if (result.status === 'paused') return { ...receipt, kind: 'parked', taskId: result.id }
         const snapshot = await status(workspace, store.load(workspace), session, exec)
         return { ...receipt, ...stageDirective(snapshot, {}) }
@@ -2527,6 +2601,18 @@ export function apply(ctx) {
     const sent = messages.findLast(message => message.source?.kind === 'user')
     const admitted = sent?.id && decision.messages.some(message => message.id === sent.id && message.source?.kind === 'user')
     const text = admitted ? sent.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim() : ''
+    if (admitted) {
+      architectureSessions.delete(agent.session)
+      developmentRequests.delete(agent.session)
+    }
+    if (/^\/architecture(?:\s|$)/u.test(text)) architectureSessions.add(agent.session)
+    if (architectureSessions.has(agent.session)) {
+      // 后续工具步骤继续只读，不注入已有研发任务的推进指令。
+      if (!admitted) return decision
+      const instruction = { id: randomUUID(), role: 'user', source: { kind: 'skill-invocation', name: skill.name, form: 'instructions' },
+        content: [{ type: 'text', text: skill.content + '\n本轮只执行 /architecture，停止在候选报告。' }] }
+      return { ...decision, messages: [...decision.messages, instruction] }
+    }
     if (text === '/pause') {
       await execute({ action: 'pause' }, { agent, signal }, String(sent.id))
       return decision
@@ -2548,6 +2634,7 @@ export function apply(ctx) {
     const resume = /^(?:继续|放弃本次)(提交|跳过)[。！!]?$/u.exec(text)
     if (active && resume) refusals.delete(targetKey(active, resume[1] === '跳过' ? 'skip' : 'submit'))
     const development = /(?:开发|实现|新增|新建|修复|重构|迁移|改造|继续研发|修改代码|修一下|加个|增加|添加|修正|\b(?:implement|fix|refactor|build)\b)/iu.test(text)
+    if (!active && development && !text.startsWith('/')) developmentRequests.set(agent.session, text)
     if (!active && !match && !development && !/^\/triage(?:\s|$)/u.test(text)) return decision
     const content = workflowInstruction(agent.session, active, decision.messages)
     if (!content) return decision
@@ -2565,6 +2652,12 @@ export function apply(ctx) {
     foreground.observe(exec, result)
     patches.observe(exec, result)
   }, { global: true })
+  ctx.effect(() => ctx.tools.guard(execution => {
+    if (!architectureSessions.has(execution.agent?.session)) return
+    if (['read', 'read_image', 'grep', 'glob', 'readonly_bash', 'run_code', 'structured_output'].includes(execution.name)) return
+    if (execution.name === toolName && ['architecture', 'rank_architecture', 'read_details', 'status'].includes(execution.arguments?.action)) return
+    return '架构体检仅允许只读查证和候选排序。请先展示报告，等待用户选择。'
+  }))
   ctx.effect(() => ctx.tools.guard(reviewer.denial))
   ctx.effect(() => ctx.tools.guard(requirementsResearch.denial))
   ctx.effect(() => ctx.tools.guard(unitExecution.denial))
@@ -2727,6 +2820,8 @@ export function apply(ctx) {
       if (isVerificationStage(stage.id) && !task.pending && (execution.name === 'bash' || destinations(execution).length)) {
         if (busy.has(workspace)) return '研发流程正在校验或更新状态，请等待完成后再写入。'
         for (const file of assertPlan(task)) {
+          // 大型仓库的基线在验证和提交时核对，避免每次编辑都同步读取整个清单。
+          if (stage.lightweight && file.path === task.sourceBaseline.path) continue
           if (!matchesArtifact(readFileSync(approvedPath(workspace, file.path), 'utf8'), file.sha256)) return '批准后的编码计划已变更，请回退编码计划。'
         }
       }
@@ -2791,6 +2886,14 @@ export function apply(ctx) {
         && execution.arguments.sandbox_permissions === undefined && execution.arguments.justification === undefined) {
         patchCalls.set(execution.token, { workspace, targets, revision: task.revision, id: task.id })
       }
+      if (projectWrite && directCoding(task) && stage.id === '2.6') {
+        if (needsFixEvidence(task)) return '请先完成复现检查并通过 begin_fix 登记修复依据。'
+        if (!localPaths.every(path => localFile(workspace, path)
+          && task.implementation.paths.some(root => path === root || path.startsWith(root + '/')))) {
+          return '仅可修改本次登记的项目路径。请先核对范围，必要时用 amend_plan 增补文件。'
+        }
+        return undefined
+      }
       if (projectWrite && !implementing) return isVerificationStage(stage.id) ? '请派发开发子代理实施或修复，主代理未获接管授权。' : '当前阶段未授权修改项目文件。'
     } catch (error) {
       ctx.logger.warn('研发流程写入门禁校验失败\n%s', error instanceof Error ? error.stack : String(error))
@@ -2803,7 +2906,7 @@ export function apply(ctx) {
     render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] }
   ctx.effect(() => ctx.tools.register({
     name: toolName,
-    description: '公司研发流程。首次调用 {"action":"next"}，按返回的 kind、nextCall 和阶段模板执行。用 report 提交阶段结果，等待原生确认。',
+    description: '公司研发流程。/architecture 用 architecture 只读体检，再用 rank_architecture 排序。研发任务首次调用 {"action":"next"}，按返回的 kind、nextCall 和阶段指引用 report 提交。lightweight 为真时自动生成文档，无固定阶段审批。',
     parameters, output,
     execute: (args, execution) => execute(args, execution),
   }))

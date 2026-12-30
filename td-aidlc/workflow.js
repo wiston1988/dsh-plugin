@@ -1,3 +1,4 @@
+import { isLightweight, directCoding, lightweightStages, lightweightPlaybook, needsFixEvidence } from './lightweight.js'
 import { needsTriage, reverseFile, reverseStages, triageTemplate, triageRule } from './triage.js'
 import { diagnosisPhase, diagnosisTemplate, measurementTemplate, reproductionIds } from './bug-diagnosis.js'
 import { stageInstructions } from './stage-playbooks.js'
@@ -41,14 +42,12 @@ const stages = [
     files: ['发布计划.md'] },
 ]
 
-const bugfixIds = new Set(['1.1', '1.3', '2.5', '2.6', '2.7', '3.1'])
-const bugfixStages = stages.filter(stage => bugfixIds.has(stage.id))
 const stagesById = new Map(stages.map(stage => [stage.id, stage]))
 export const reverseStage = stagesById.get('1.1')
 export const routes = {
-  bugfix: bugfixStages,
+  bugfix: lightweightStages,
   feature: stages,
-  express: bugfixStages,
+  express: lightweightStages,
 }
 export const routeLabels = { bugfix: '缺陷修复', feature: '功能开发', express: '快速路线' }
 
@@ -65,12 +64,12 @@ export function stageOf(task) {
 export const isVerificationStage = stageId => stageId === '2.6' || stageId === '2.7'
 
 export function editableDirectory(task, stage) {
-  if (stage?.intake || task.status !== 'active' || !task.intentDirectory || !stage || stage.id === '3.1' || task.pending) return undefined
+  if (stage?.lightweight || stage?.intake || task.status !== 'active' || !task.intentDirectory || !stage || stage.id === '3.1' || task.pending) return undefined
   return `aidlc/intents/${task.intentDirectory}/${stage.directory}`
 }
 
 export function canDispatchUnits(task) {
-  if (task.unitWave || !task.implementation) return false
+  if (directCoding(task) || task.unitWave || !task.implementation) return false
   return task.units?.length ? readyUnits(task).length > 0 : !task.codingDone
 }
 
@@ -82,7 +81,7 @@ export function allowsWriteCommandPath(task, stageId, path) {
 
 // 只在首次修复前取基线。定向回退已有失败证据，接管和批次重试沿用首次派发的依据。
 export function reproductionFor(task, source) {
-  if (task.route !== 'bugfix' || stageOf(task)?.id !== '2.6' || !task.implementation ||
+  if (task.fixEvidence || task.route !== 'bugfix' || stageOf(task)?.id !== '2.6' || !task.implementation ||
     task.repairInProgress || task.unitWave || task.codingDone || task.codingFeedback) return
   const runs = []
   for (const checkId of reproductionIds(task.implementation)) {
@@ -147,13 +146,17 @@ function stageCallsFor(task, stage, reproduction, dependencyBlock) {
     }
     return calls
   }
+  if (stage.id === '2.6' && needsFixEvidence(task)) {
+    calls.begin_fix = { action: 'begin_fix', taskId: task.id, revision, reason: '' }
+    return calls
+  }
   if (dependencyBlock) return calls
   if (stage.id === '2.6' && canDispatchUnits(task)) {
     return { ...calls, dispatch_unit: { action: 'dispatch_unit', revision }, dispatch_units: { action: 'dispatch_units', revision } }
   }
   if (stage.id === '1.1' || reverseStages.has(stage.id)) {
     calls.check_codekb = { action: 'check_codekb', taskId: task.id, revision, scan: { reposPath: '', paths: [] } }
-    calls.analyze_reverse = { action: 'analyze_reverse', taskId: task.id, revision,
+    if (!stage.lightweight) calls.analyze_reverse = { action: 'analyze_reverse', taskId: task.id, revision,
       scan: (stage.id === '1.1' && task.scanScope) || { reposPath: '', paths: [] },
       collaborators: task.route === 'feature' && stage.id === '1.1' && task.triage?.mode !== 'focused',
       ...(stage.id !== '1.1' && { fact: '' }) }
@@ -172,17 +175,17 @@ function stageCallsFor(task, stage, reproduction, dependencyBlock) {
   if (stage.id === '2.7' && task.diagnosis) {
     submit.test = { diagnosis: { cleanup: '', regression: '', prevention: '', ...measurementTemplate(task.implementation.diagnosis) } }
   }
-  if (stage.id === '3.1') {
+  if (stage.id === '3.1' || (stage.lightweight && stage.id === '2.7')) {
     submit.release = Object.fromEntries(Object.keys(releaseFields).map(field => [field, []]))
   }
   if (stage.id === '2.5') {
     if (task.units?.length) calls.rewind_units = { taskId: task.id, action: 'rewind', stage: '1.6', reason: '' }
     const unitIds = (task.units ?? []).filter(unit => !unit.completion).map(unit => unit.id)
     submit.implementation = {
-      scope: '',
+      scope: '', ...(stage.lightweight && { paths: [] }),
       checks: unitIds.length ? unitIds.map(unitId => ({ id: '', target: '', unitId, command: '',
-        ...(task.testingVersion && { acceptance: task.units.find(unit => unit.id === unitId).acceptance }) }))
-        : [{ id: '', target: '', ...(task.testingVersion && { acceptance: acceptanceFor(task) }) }],
+        acceptance: task.units.find(unit => unit.id === unitId).acceptance }))
+        : [{ id: '', target: '', ...(!stage.lightweight && { acceptance: acceptanceFor(task) }) }],
       ...(task.repairInProgress && task.repairs?.at(-1)?.sourceRoots?.length
         ? { sourceRoots: task.repairs.at(-1).sourceRoots } : {}),
 
@@ -215,6 +218,9 @@ export function taskView(task, source) {
     ? Object.values(task.verification ?? {}).filter(run => run.callId && run.outcome !== 'passed'
       && (!reproduction || (run.id === reproduction.checkId && reproduction.outcome === 'unverified'))).slice(-4) : []
   return {
+    ...(isLightweight(task) && {
+      ...(task.fixEvidence && { fixEvidence: task.fixEvidence }), ...(task.risk && { risk: task.risk }),
+      ...(task.codingFeedback && { codingFeedback: task.codingFeedback }), ...(task.preparation && { preparation: task.preparation }) }),
     id: task.id, title: task.title, request: task.request, route: task.route, status: task.status, revision: task.revision,
     intentDirectory: task.intentDirectory ?? null,
     stage: task.status === 'completed' ? null : {
@@ -222,10 +228,11 @@ export function taskView(task, source) {
       note: !stage.optional && stage.id === '2.7' && task.route === 'feature'
         ? '适用时也可提交 integration-test-instructions.md。' : '',
     },
-    ...(task.triage && ['1.1', '1.2', '1.3'].includes(stage?.id) && { triage: task.triage }),
+    ...(task.triage && (stage?.lightweight || ['1.1', '1.2', '1.3'].includes(stage?.id)) && { triage: task.triage }),
     ...(task.reverseReports?.[stage?.id] && { reverseReport: task.reverseReports[stage.id] }),
     leadDelivered: Boolean(task.stageLeads?.[stage?.id]),
-    playbook: task.status === 'completed' ? null : stageInstructions(stage, task.route),
+    playbook: task.status === 'completed' ? null : stage.lightweight && !stage.intake
+      ? lightweightPlaybook(task, stage, stageInstructions(stage, task.route)) : stageInstructions(stage, task.route),
     ...(task.status === 'active' && stage ? {
       stageCalls: stageCallsFor(task, stage, reproduction, dependencyBlock),
       ...(reproduction && { reproduction }),
@@ -243,11 +250,11 @@ export function taskView(task, source) {
       results: task.unitWave.items?.map(({ id, summary, outcome, tree, domainSuggestions }) => ({ id, summary, outcome, ...(domainSuggestions && { domainSuggestions }), cwd: tree?.cwd ?? null })) } : null,
     learningCandidate: task.learningCandidate ?? null,
     learningProposals: task.learningProposals ?? [],
-    memoryPath: stage && !stage.intake && task.intentDirectory ? stageMemoryPath(task, stage) : null,
+    memoryPath: stage && !stage.lightweight && !stage.intake && task.intentDirectory ? stageMemoryPath(task, stage) : null,
     implementation: task.implementation ?? null,
     automaticRepair: task.automaticRepair !== false,
     repair: task.repairInProgress ? task.repairs?.at(-1) : null,
-    writing: task.status === 'completed' ? [] : writingFor(stage, task.route, task.engineeringVersion),
+    writing: task.status === 'completed' ? [] : writingFor(stage, task.route),
     pending: task.pending ? { files: task.pending.files.map(file => file.path), summary: task.pending.summary, outcome: task.pending.outcome ?? null } : null,
     testRisk: task.testRisk ?? null,
     artifacts: task.artifacts,
@@ -255,7 +262,7 @@ export function taskView(task, source) {
     ...(stage?.id === '1.3' && { priorRequirements: priorRequirements(task) ?? [], requirementsFeedback: requirementFeedback(task) ?? null }),
     decisions: task.history.map(event => {
       if (!event.stage) return event
-      const decisionStage = stagesById.get(event.stage)
+      const decisionStage = routes[task.route].find(item => item.id === event.stage)
       return { ...event, stageName: decisionStage?.name }
     }),
   }

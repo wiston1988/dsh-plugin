@@ -128,7 +128,7 @@ export function implementationPlan(input, task, scopes, issues) {
       }
       if (command.length > 4000 || (check?.command !== undefined && check.command !== '' && !command)) {
         problem(key + '.command', field + '.command 需要有效的命令。')
-      } else if (unitId !== undefined && !command && !(task.testingVersion && check?.acceptance?.length && !input.tdd)) {
+      } else if (unitId !== undefined && !command && !(check?.acceptance?.length && !input.tdd)) {
         problem(key + '.command', '验证目标 ' + id + ' 属于单元 ' + unitId + '，请填写 implementation.checks 中该目标的 command。')
       }
       ids.add(id)

@@ -1,0 +1,74 @@
+import { WorkflowError } from './store.js'
+import { diagnosisSummary } from './bug-diagnosis.js'
+
+export const lightweightStages = [
+  { id: '1.1', name: '需求分流', rule: '核对已有实现、预期行为和影响范围。' },
+  { id: '2.5', name: '准备变更', rule: '说明范围、方案和验证目标。缺陷修复登记复现方式。' },
+  { id: '2.6', name: '实施与自检', rule: '按登记范围完成改动和测试，检查实际差异。' },
+  { id: '2.7', name: '验证与交付', rule: '运行验证，提交测试结论与发布资料，自动生成独立文档。' },
+].map(stage => ({ ...stage, directory: '', files: [], lightweight: true }))
+
+export function isLightweight(task) {
+  return task?.route === 'express' || task?.route === 'bugfix'
+}
+
+export function directCoding(task) {
+  return isLightweight(task) && !task.implementation?.tdd
+}
+
+export function needsFixEvidence(task) {
+  return directCoding(task) && task.route === 'bugfix' && !task.fixEvidence && !task.repairInProgress
+}
+
+export function lightweightPlaybook(task, stage, standard) {
+  const bug = task.route === 'bugfix'
+  const checks = {
+    '2.5': '沿用分流结论和既有词表、ADR，按需查 CodeKB。只补问业务歧义。简述方案后直接 report，summary 写清目标和边界，implementation.scope 写方案，paths 列要修改的相对路径，checks 逐项列验收目标及命令，无法执行时省略 command。涉及资金、权限、安全或表结构时填写 risk，触发独立代码评审。跨系统契约或大范围重构先建议升级 feature。'
+      + (bug ? '登记能复现原症状的最窄检查。疑难、偶发、性能缺陷增加 diagnosis。' : '插件据此生成独立需求文档。')
+      + '明确要求 TDD 时设置 tdd=true，逐项填 acceptance、seam、testPath、expected、redSignal、mockSource 和单例命令，另列类型检查和全量回归或不适用依据。',
+    '2.6': (directCoding(task) ? '主对话用文件工具直接修改登记的项目路径，无需派发或接管。'
+      : '按 preferredCall 执行逐项 TDD 红绿循环、集成和验证。')
+      + (bug ? '先运行复现检查。需要 begin_fix 时核实症状，reason 填根因和证据，未复现且没有其他可靠证据时停止。' : '')
+      + '核对实际改动及风险后 report，summary 写明实现、自检和遗留风险。修复后重新验证。',
+    '2.7': '用 run_verification 执行登记的检查，按当前版本的真实结果填写 summary。失败先诊断、修复并重跑，无法验证填写 test.followUp。交付时同时填写 release.applications、configReview、适用的 SQL、环境变量、SCM、发布、监控及回滚安排。插件自动生成测试报告和发布计划。禁止实际发布。',
+  }
+  return { mode: directCoding(task) ? 'inline' : standard.mode, check: checks[stage.id],
+    testing: standard.testing, domain: standard.domain, ...(bug && { diagnosis: standard.diagnosis }) }
+}
+
+// 计划复用通用校验。未拆单时，检查目标本身就可以作为验收条件。
+export function prepareLightweight(task, input) {
+  const checks = (input.checks ?? []).map(check => check.kind ? check : {
+    ...check, acceptance: check.acceptance ?? [check.target],
+  })
+  const acceptance = [...new Set(checks.flatMap(check => check.acceptance ?? []))]
+  const seams = [...new Set(checks.map(check => check.seam).filter(Boolean))]
+  if (!input.scope?.trim() || !acceptance.length || acceptance.some(item => !item?.trim())) throw new WorkflowError('请填写实施范围和至少一项行为验收目标。')
+  if (!input.tdd && !input.paths?.length) throw new WorkflowError('请在 paths 登记本次修改的文件或目录。')
+  if (input.writeCommands?.length) throw new WorkflowError('轻量任务请使用文件工具修改项目，验证命令填入 checks。')
+  task.testDecisions = { 可观察结果: acceptance, 测试入口: seams }
+  return { ...input, checks }
+}
+
+export function requirementsDocument(task, summary, plan) {
+  return { name: 'requirements.md', content: [
+    '# 需求说明', '## 原始请求', task.request, '## 现状和边界', task.triage.existing,
+    task.triage.precedent, summary, '## 实施范围', plan.scope, '## 验收条件',
+    task.testDecisions.可观察结果.map(item => '- ' + item).join('\n'),
+  ].join('\n\n') + '\n' }
+}
+
+export function changeDocument(task, summary, manifest) {
+  const bug = task.route === 'bugfix'
+  const operations = { created: '新增', modified: '修改', deleted: '删除' }
+  const files = JSON.parse(manifest.content).files.map(item => '- ' + operations[item.operation] + ' ' + item.path)
+  return { name: bug ? 'bugfix-report.md' : 'change-summary.md', content: [
+    bug ? '# 缺陷修复报告' : '# 变更记录', '## 原始请求', task.request, '## 查证结论', task.triage.existing,
+    task.triage.summary, task.preparation, '## 实施方案', task.implementation.scope,
+    ...(task.fixEvidence ? ['## 复现与根因', task.fixEvidence.reason, ...task.fixEvidence.runs.map(run =>
+      '- ' + run.id + ' · ' + run.callId + ' · ' + (run.outcome === 'failed' ? '复现检查失败' : '检查通过，未复现'))] : []),
+    ...(task.diagnosis ? [diagnosisSummary(task.diagnosis)] : []),
+    '## 实施与自检', summary, '## 实际变更', files.join('\n') || '没有检测到受跟踪文件变化。',
+    '## 验证', '[独立测试报告](test-results.md)',
+  ].join('\n\n') + '\n' }
+}

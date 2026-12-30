@@ -1,3 +1,4 @@
+import { isLightweight } from './lightweight.js'
 import { readFileSync } from 'node:fs'
 import { interviewFile } from './requirements-interview.js'
 import { structuredArtifacts } from './artifact-rules.js'
@@ -11,6 +12,9 @@ export const skill = {
   description: markdown.match(/^description: (.+)$/m)[1],
   content: markdown.slice(markdown.indexOf('# 公司研发流程')),
 }
+
+// 轻量任务只注入分流和实施说明，避免把完整路线的派发、访谈和审批要求带入当前对话。
+const lightweightInstructions = skill.content.split('## 完整路线')[0].trimEnd()
 
 export function registerWorkflowSkills(registry) {
   registry.register(skill)
@@ -31,7 +35,8 @@ export function registerWorkflowSkills(registry) {
 
 // pre-step 的 messages 只有本步新领到的消息。压缩替换发生在原位置，按事件序号比较新旧。
 export function workflowInstruction(session, task, incoming) {
-  const prefix = task ? skill.content + '\n研发任务编号 ' + task.id + '\n' : skill.content
+  const instructions = isLightweight(task) ? lightweightInstructions : skill.content
+  const prefix = task ? instructions + '\n研发任务编号 ' + task.id + '\n' : skill.content
   const matches = message => message.source?.kind === 'skill-invocation' && message.source.name === skill.name
     && message.content?.[0]?.text?.startsWith(prefix)
   if (incoming.some(matches)) return
@@ -137,7 +142,7 @@ export function directive(snapshot, args, holds = {}, recovery) {
   const { id: taskId, title, revision, stage, stageCalls, writing, playbook, expectedTraceability,
     artifactDirectory, readyUnits, repair, implementation, nextActions, learnings, qualityChecks,
     upstreamIssue, testEvidence, units, unitWave, artifacts, priorRequirements, requirementsInterview, projectKnowledge } = task
-  const header = { taskId, title, stage: stage.id, revision }
+  const header = { taskId, title, stage: stage.id, revision, ...(stage.lightweight && { lightweight: true, route: task.route }) }
   if (stage.intake) return pageDirective({ ...header, kind: 'triage', request: task.request, route: task.route,
     playbook, projectKnowledge, domainEvidence: task.domainEvidence, learnings, previous: task.triage,
     nextCall: stageCalls.triage }, args, header)
@@ -153,7 +158,7 @@ export function directive(snapshot, args, holds = {}, recovery) {
     return { ...header, kind: 'waiting', reason: 'reproduction_unavailable', reproduction,
       notice: reproduction.detail + '请核对目录或修订计划后重新运行复现检查。', tools }
   }
-  const preferredCall = tools.record_diagnosis ?? task.retestCall ?? (reproduction?.outcome === 'unverified' ? nextActions?.[0]?.read
+  const preferredCall = tools.record_diagnosis ?? tools.begin_fix ?? task.retestCall ?? (reproduction?.outcome === 'unverified' ? nextActions?.[0]?.read
     : reproduction?.outcome === 'pending' ? tools.run_verification
     : unitWave?.landed && nextActions?.length ? nextActions[0].read
     : tools.complete_unit ?? tools.integrate_units ?? tools.dispatch_units ?? tools.discover_practices)
@@ -164,6 +169,7 @@ export function directive(snapshot, args, holds = {}, recovery) {
   const revisionFeedback = feedback?.stage === stage.id && (feedback.comment || feedback.reason)
   const step = { ...header, kind: 'run_stage', triage: task.triage, reverseReport: task.reverseReport,
     name: stage.name, rule: stage.rule, playbook,
+    ...(stage.lightweight && { preparation: task.preparation, fixEvidence: task.fixEvidence, risk: task.risk, codingFeedback: task.codingFeedback }),
     request: task.request, automaticRepair: task.automaticRepair,
     writing, expectedTraceability, artifactDirectory, readyUnits, units, unitWave, repair, nextActions, reproduction, diagnosis: task.diagnosis,
     learnings, qualityChecks, upstreamIssue, testEvidence, implementation, tools, projectKnowledge, domainEvidence: task.domainEvidence,
