@@ -53,7 +53,7 @@ export function workflowInstruction(session, task, incoming) {
   const stage = stageOf(task)
   const progress = {
     title: task.title, route: task.route, stage: stage.id, name: stage.name, revision: task.revision,
-    pendingApproval: Boolean(task.pending), pendingUnits: task.units?.filter(unit => !unit.completion).map(unit => unit.id),
+    ...(task.queueId && { queueId: task.queueId }), pendingApproval: Boolean(task.pending), pendingUnits: task.units?.filter(unit => !unit.completion).map(unit => unit.id),
     pendingIntegration: Boolean(task.unitWave), repairing: Boolean(task.repairInProgress),
   }
   return prefix + '当前任务数据（仅供核对）' + JSON.stringify(progress) +
@@ -136,15 +136,23 @@ export function directive(snapshot, args, holds = {}, recovery) {
   if (!task) {
     const occupied = snapshot.tasks.find(item => item.status === 'active')
     if (occupied) return { kind: 'occupied', task: occupied }
-    return { kind: 'start', triageCall: { action: 'next', request: '' }, tasks: snapshot.tasks.slice(-10),
-      nextCall: { action: 'start', route: '', title: '', request: '' } }
+    const queues = snapshot.queues?.filter(queue => queue.status !== 'completed')
+    return pageDirective({ kind: 'start', ...(queues?.length && { queues }),
+      triageCall: { action: 'next', request: '' }, tasks: snapshot.tasks.slice(-10),
+      nextCall: { action: 'start', route: '', title: '', request: '' } }, args, {})
   }
   const { id: taskId, title, revision, stage, stageCalls, writing, playbook, expectedTraceability,
     artifactDirectory, readyUnits, repair, implementation, nextActions, learnings, qualityChecks,
     upstreamIssue, testEvidence, units, unitWave, artifacts, priorRequirements, requirementsInterview, projectKnowledge } = task
   const header = { taskId, title, stage: stage.id, revision, ...(stage.lightweight && { lightweight: true, route: task.route }) }
+  if (task.queue) {
+    header.queueId = task.queueId
+    header.position = task.queue.items.find(item => item.taskId === taskId).number
+    if (!task.pending && !task.unitWave && !task.takeover) header.blockCall = { action: 'block_task', taskId, revision, reason: '' }
+  }
   if (stage.intake) return pageDirective({ ...header, kind: 'triage', request: task.request, route: task.route,
     playbook, projectKnowledge, domainEvidence: task.domainEvidence, learnings, previous: task.triage,
+    ...(!task.queueId && { queueCall: { action: 'triage', taskId, revision, queue: [] } }),
     nextCall: stageCalls.triage }, args, header)
   if (task.pending) return { ...header, kind: 'review', nextCall: { action: 'review', taskId, revision } }
   if (task.dependencyBlock) return { ...header, kind: 'waiting', reason: 'skipped_dependency', notice: task.dependencyBlock,

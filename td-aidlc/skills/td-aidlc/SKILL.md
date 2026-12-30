@@ -15,8 +15,15 @@ description: 启动、继续或管理公司研发任务，包括功能开发、�
 
 - start 表示工作区空闲。显式 /feature、/bugfix、/express 加描述由宿主启动。自然语言研发请求先将原文填入 triageCall.request 查证，只有命令名时请用户补充描述。/triage 只给出分流建议，不启动、恢复或推进任务。已有活动任务时也不得因 /triage 推进它。
 - triage 按 playbook.check 只读查证，按项目词表和别名搜索已有实现，核对历史否决。已有工单或外部 PR 时结合能读取的正文、讨论、既往答复及差异。不写外部平台。报告类别、证据、结论和下一步，不能把既有入口当作行为已满足。缺陷在登记实施范围后按当前路线复现。
-- preview 为真时，分流未就绪就报告原因或用 ask_user_question 只补问关键缺口，不调用 start。已明确要求研发且可实施时，按 nextCall 携带查证结论提议启动，已知缺陷选 bugfix，范围明确的小改动选 express，完整设计交付选 feature。传递真人原文，按宿主返回结果继续。
-- 已启动任务按 nextCall 提交 triage。previous 中已有结论不重复查问。needs-info 收到 waiting 后用 ask_user_question 提问，保留原答，等用户补充后再 next 重新分流。未答不重复提问。parked 说明已有实现、否决依据或需人工原因后停止。ready-for-agent 后重新 next，不另行审批。
+- 单项请求且 preview 为真时，分流未就绪就报告原因或用 ask_user_question 只补问关键缺口，不调用 start。已明确要求研发且可实施时，按 nextCall 携带查证结论提议启动，已知缺陷选 bugfix，范围明确的小改动选 express，完整设计交付选 feature。传递真人原文，按宿主返回结果继续。
+- 已启动的单项任务或已确认的队列成员按 nextCall 提交 triage。previous 中已有结论不重复查问。needs-info 收到 waiting 后用 ask_user_question 提问，保留原答，等用户补充后再 next 重新分流。未答不重复提问。parked 说明已有实现、否决依据或需人工原因后停止。ready-for-agent 后重新 next，不另行审批。
+
+## 混合需求与任务队列
+
+- 在普通分流之前检查整条请求。修复与回归测试通常属于一个目标，可分别验收的修复和新增功能需拆分。无法分开的目标合并后按整体范围选路线。已指定路线保留给对应的首项，有冲突先澄清。单项沿用原流程。
+- 有多个目标时，先只读查证并列出每项范围、路线和直接前置依赖，按依赖先后及用户优先级排列。只为真实的交付依赖连线。用 queueCall 填 queue 数组，每项填 title、request（该项范围及相关原文约束）、route、dependsOn（前序编号数组，从 1 开始，无依赖填 []）。只用插件的一次确认，不逐项询问启动。确认后立即调用 nextCall，按返回的当前项范围重新核对分流。/triage 仅展示建议。取消或要求调整时停止，不能回退成整段单任务实施。
+- 有 queueId 时仅处理当前项，按 next 查证和执行，不重新拆分。queue_next 表示已切换，报告上一项结果或阻塞原因，立即调用 nextCall。需要外部条件且本轮确实无法继续时，用当前 blockCall 填 reason，分流阶段直接提交真实的分流状态。审批、正常访谈、可修正错误和用户要求暂停不能当作阻塞。用户暂停用 pause，整个队列停止。parked 时报告剩余项及原因，用户要求恢复后根据 status 的 queues 使用 resumeCall 或指定受阻项的 taskId。只有队列所有项完成才汇总交付。
+
 ## 轻量任务
 
 当 next 或 report 返回 lightweight=true 时，优先遵循本节和当前 playbook。只读分流后自动进入 2.5、2.6、2.7，无需完整访谈、模板、逐阶段审批或 3.1。查证已有规范、词表和 ADR，缺资料无需建档。根据信息缺口询问业务决定，避免重复确认需求、方案或文档。

@@ -1,3 +1,4 @@
+import { newTask, prepareQueue, queueDetail, queueView, startNext } from './task-queue.js'
 import { isLightweight, directCoding, needsFixEvidence, prepareLightweight, requirementsDocument, changeDocument } from './lightweight.js'
 import { architectureParameters, createArchitecture } from './architecture.js'
 import { runCycles } from './red-green.js'
@@ -44,7 +45,7 @@ const templateDirectory = join('aidlc', 'memory', 'templates')
 const testLabels = { passed: '通过', failed: '失败', unverified: '未验证' }
 const ordinaryTools = new Set(['read', 'read_image', 'glob', 'grep', 'run_code', 'ask_user_question', 'update_plan', 'todo_write', 'readonly_bash',
   'structured_output', 'job_kill', 'job_list', 'job_output', toolName])
-const actions = ['next', 'report', 'status', 'start', 'triage', 'architecture', 'rank_architecture', 'pause', 'resume', 'rewind', 'submit', 'review', 'complete_unit',
+const actions = ['next', 'report', 'status', 'start', 'triage', 'block_task', 'architecture', 'rank_architecture', 'pause', 'resume', 'rewind', 'submit', 'review', 'complete_unit',
   'dispatch_unit', 'dispatch_units', 'integrate_units', 'discard_unit_wave', 'discover_practices', 'note_memory', 'propose_learning', 'remember', 'check_codekb', 'analyze_reverse', 'run_verification',
   'read_verification_output', 'read_details', 'begin_fix', 'record_diagnosis', 'amend_plan', 'run_write_command', 'recover_verification', 'set_repair_mode',
   'research_requirements', 'retain_requirement_doc', 'explore_interfaces']
@@ -66,6 +67,10 @@ const parameters = spec({
   route: { type: 'string', enum: Object.keys(routes), description: 'start 时指定路线。bugfix 用于修复已知缺陷，express 用于需求明确的小范围改动，feature 用于需要完整设计和交付流程的开发。' },
   title: string,
   request: { ...string, description: 'start 的任务原文。next 携带 request 时只预览需求分流，不改变活动任务。' },
+  queue: { type: 'array', description: '混合需求用 start 或首次 triage 提交，按执行顺序列出，dependsOn 只引用从 1 开始的前序编号。', items: spec({
+    title: string, request: string, route: { type: 'string', enum: Object.keys(routes) },
+    dependsOn: { type: 'array', items: { type: 'integer' } },
+  }, ['title', 'request', 'route', 'dependsOn']) },
   triage: spec({
     category: { type: 'string', enum: ['bug', 'enhancement'] }, state: { type: 'string', enum: triageStates },
     mode: { type: 'string', enum: reverseModes }, existing: string, precedent: string, summary: string, question: string,
@@ -192,13 +197,16 @@ function recordTriage(task, session, triage) {
 
 function view(state, session) {
   const available = Object.values(state.tasks)
+  const queues = available.filter(item => item.queuePlan).map(item => queueView(state, item.id))
   const active = available.find(task => task.status === 'active')
   return {
+    ...(queues.length && { queues }),
     active: active?.owner === session ? taskView(active) : null,
     tasks: available.map(task => {
       const stage = stageOf(task)
       return {
         id: task.id, title: task.title, route: task.route, status: task.status,
+        ...(task.queueId && { queueId: task.queueId }),
         stage: stage?.id ?? null,
         stageName: stage?.name ?? null, inThisChat: task.owner === session,
       }
@@ -485,6 +493,7 @@ export function apply(ctx) {
   const patches = createPatchRecovery(ctx)
   const requirementsResearch = createRequirementsResearch(ctx)
   const architecture = createArchitecture(ctx, { domainSnapshot, codekb, research: requirementsResearch, required, approvedPath, regularFileInfo })
+  const previewSessions = new WeakSet()
   const architectureSessions = new WeakSet()
   // 仅复用宿主已接收的当轮真人请求，工具自行构造的启动参数不能替代用户意图。
   const developmentRequests = new WeakMap()
@@ -523,6 +532,7 @@ export function apply(ctx) {
         if (hold) holds[outcome] = hold
       }
     }
+    if (task?.queueId) task.queue = snapshot.queues.find(item => item.id === task.queueId)
     const recovery = task && !holds.submit && refusals.get(targetKey(task, 'submit'))?.recovery
     return directive(snapshot, args, holds, recovery)
   }
@@ -565,7 +575,7 @@ export function apply(ctx) {
     function brief(task) {
       const result = {}
       for (const key of ['id', 'title', 'route', 'status', 'revision', 'intentDirectory', 'artifactDirectory', 'decision',
-        'kind', 'committed', 'errorCode', 'memoryPath', 'automaticRepair', 'readyUnits', 'dependencyBlock', 'reproduction', 'nextActions', 'readTools', 'approvedWriteCommandIds', 'mode']) {
+        'kind', 'queueId', 'nextCall', 'committed', 'errorCode', 'memoryPath', 'automaticRepair', 'readyUnits', 'dependencyBlock', 'reproduction', 'nextActions', 'readTools', 'approvedWriteCommandIds', 'mode']) {
         if (task[key] !== undefined) result[key] = task[key]
       }
       for (const key of ['notice', 'error', 'upstreamIssue']) {
@@ -804,7 +814,7 @@ export function apply(ctx) {
     await verifyArtifacts(ctx, workspace, assertPlan(task), signal)
   }
 
-  async function changeManifest(workspace, task, snapshot, signal) {
+  async function changedSourceFiles(workspace, task, snapshot, signal) {
     const reference = task.sourceBaseline
     const target = await artifactTarget(ctx, workspace, reference.path, signal)
     const contents = await ctx.fs.readText(target, signal)
@@ -820,6 +830,11 @@ export function apply(ctx) {
       const operation = !old ? 'created' : !current ? 'deleted' : 'modified'
       files.push({ path, operation })
     }
+    return files
+  }
+
+  async function changeManifest(workspace, task, snapshot, signal) {
+    const files = await changedSourceFiles(workspace, task, snapshot, signal)
     return { name: 'source-manifest.json', content: JSON.stringify({ files }, null, 2) + '\n' }
   }
 
@@ -1340,6 +1355,66 @@ export function apply(ctx) {
     return reopenOrStay(workspace, state, task, candidate, task.artifacts[stage.id] ?? [], [run], snapshot.version, exec)
   }
 
+  async function confirmQueue(state, args, exec, current) {
+    if (current?.queueId || current?.history.some(item => item.type === '阶段完成') || args.reviewId !== undefined || args.candidateId !== undefined) {
+      throw new WorkflowError('不能对队列成员重复拆分或替换架构体检确认。')
+    }
+    const session = String(exec.agent.session.id)
+    const request = current?.request ?? required(args.request, '任务原文')
+    const plan = prepareQueue(args.queue, required, current)
+    const answer = await ask(exec, '按以下顺序启动任务队列？', [
+      ['确认队列', '依赖满足后自动启动，保留各任务内部审批。'], ['调整拆分', '保留原请求，暂不执行。'],
+    ], '原请求：' + request + '\n\n' + queueDetail(plan))
+    if (answer.choice !== '确认队列') return { kind: 'waiting', reason: 'queue_confirmation',
+      notice: '未启动队列，请先核对拆分范围、顺序和依赖。', ...view(state, session) }
+    const first = current ?? newTask(plan[0], session)
+    if (current) {
+      first.title = plan[0].title
+      first.request = plan[0].request
+      delete first.triage
+    } else event(first, '启动任务', session, { source: '已确认的任务队列' })
+    first.queueId = first.id
+    first.queuePlan = plan
+    first.queueRequest = request
+    event(first, '确认任务队列', session, { approval: answer.choice, summary: queueDetail(plan) })
+    store.commit(state, first)
+    return { ...taskView(first), nextCall: { action: 'next' } }
+  }
+
+  async function switchRisk(state, task, exec) {
+    if (!task.sourceBaseline) {
+      if (task.implementation || task.routeUpgrade || task.history.some(item => item.stage === '2.6')) return '无法确认实施前的源码状态。'
+      return
+    }
+    try {
+      const snapshot = await sourceFor(state.workspace, task.implementation, exec.signal)
+      const files = await changedSourceFiles(state.workspace, task, snapshot, exec.signal)
+      if (files.length) return '发现 ' + files.length + ' 项未完成的源码变更：' + files.slice(0, 8).map(item => item.path).join('、')
+    } catch (error) {
+      ctx.logger.warn('核对切换任务前的源码变更失败\n%s', error.stack ?? String(error))
+      exec.signal.throwIfAborted()
+      return '无法核验当前源码与实施前基线的差异。'
+    }
+  }
+
+  async function blockTask(state, task, reason, exec) {
+    const session = task.owner
+    const queue = queueView(state, task.queueId)
+    const next = queue.items.find(item => item.status === 'ready')
+    const risk = next && await switchRisk(state, task, exec)
+    if (risk) {
+      const answer = await ask(exec, '保留当前改动并切换到「' + next.title + '」？',
+        [['切换', '保留修改并继续独立任务。'], ['留在当前任务', '暂不切换。']], reason + '\n' + risk)
+      if (answer.choice !== '切换') return { kind: 'waiting', reason: 'queue_switch', committed: false,
+        taskId: task.id, notice: '保留当前任务，未切换队列。' }
+    }
+    task.status = 'paused'
+    task.blockedReason = reason
+    event(task, '任务受阻', session, { reason, ...(risk && { approval: '切换', summary: risk }) })
+    store.commit(state, task)
+    return { ...taskView(task), notice: reason }
+  }
+
   async function handle(workspace, args, exec, commandMessageId) {
     if (args.action === 'remember' && args.revision === undefined) {
       const { notice } = await remember(workspace, args.learning, exec)
@@ -1358,7 +1433,8 @@ export function apply(ctx) {
         const preview = { kind: 'triage', preview: true, request, playbook: { check: triageRule },
           projectKnowledge: knowledge.index, domainEvidence: knowledge.excerpts,
           learnings: (await readLearnings(ctx, artifactTarget, workspace, exec.signal)).slice(0, 12),
-          ...(!task && { nextCall: { action: 'start', request, route: '', title: '', triage: triageTemplate() } }) }
+          ...(!task && { nextCall: { action: 'start', request, route: '', title: '', triage: triageTemplate() },
+            ...(!previewSessions.has(exec.agent.session) && { queueCall: { action: 'start', request, queue: [] } }) }) }
         return directive({ preview }, args)
       }
       return stageDirective(await status(workspace, state, session, exec), args)
@@ -1371,6 +1447,11 @@ export function apply(ctx) {
         if (existing) return taskView(existing)
       }
       if (task) throw new WorkflowError('这个工作区有进行中的任务，请先暂停，再开始另一项。')
+      if (args.queue !== undefined) {
+        const result = await confirmQueue(state, args, exec)
+        if (result.queueId) developmentRequests.delete(exec.agent.session)
+        return result
+      }
       const selected = args.reviewId !== undefined || args.candidateId !== undefined
         ? await architecture.select(workspace, args, exec) : undefined
       if (selected) args = selected
@@ -1387,17 +1468,11 @@ export function apply(ctx) {
         if (answer.choice !== start) return { notice: '尚未启动研发流程。', ...view(state, session) }
         await selected?.verify()
       }
-      const id = randomUUID()
-      const date = new Date().toISOString().slice(2, 10).replaceAll('-', '')
-      const words = title.normalize('NFC').match(/[\p{L}\p{N}]+/gu)?.join('-') ?? args.route
-      const label = Array.from(words).slice(0, 32).join('').replace(/-$/, '')
-      const created = { id, title, request, route: args.route, index: 0, revision: 0,
-        intentDirectory: `${date}-${label}`,
-        owner: session, status: 'active', artifacts: {}, history: [] }
+      const created = newTask({ title, request, route: args.route }, session)
       if (commandMessageId) created.startMessageId = commandMessageId
       event(created, '启动任务', session, { source: commandMessageId ? '用户斜杠命令' : directRequest ? '自然语言研发请求' : '对话确认' })
       if (intake) recordTriage(created, session, intake)
-      state.tasks[id] = created
+      state.tasks[created.id] = created
       exec.signal.throwIfAborted()
       store.commit(state, created)
       developmentRequests.delete(exec.agent.session)
@@ -1405,11 +1480,23 @@ export function apply(ctx) {
     }
     if (args.action === 'resume') {
       const selected = state.tasks[required(args.taskId, '任务编号', 100)]
+      if (!selected && !task) {
+        const root = Object.values(state.tasks).find(item => item.queuePlan?.some(row => row.id === args.taskId))
+        if (root && queueView(state, root.id).resumeCall?.taskId === args.taskId) {
+          const answer = await ask(exec, '恢复中断的任务队列？', [['恢复', '从下一项就绪任务继续。'], ['稍后处理', '保留当前状态。']], queueDetail(root.queuePlan))
+          if (answer.choice !== '恢复') return { notice: '队列仍未恢复。' }
+          return taskView(startNext(state, root.id, session, store, event))
+        }
+      }
       if (!selected || !Object.hasOwn(state.tasks, args.taskId) || selected.status === 'completed') {
         throw new WorkflowError('没有对应的待恢复任务。')
       }
       if (task && task !== selected) throw new WorkflowError('请先暂停这个工作区中的当前任务。')
       if (current === selected) return taskView(selected)
+      if (selected.queueId) {
+        const queue = queueView(state, selected.queueId)
+        if (queue.status === 'paused' && selected.blockedReason) throw new WorkflowError('请先恢复队列中主动暂停的任务。')
+      }
       const stage = stageOf(selected)
       const answer = await ask(exec, `恢复研发任务：${selected.title}？`,
         [['恢复', '在当前对话接着处理该任务。'], ['稍后处理', '保留当前状态。']],
@@ -1418,6 +1505,7 @@ export function apply(ctx) {
       if (selected.owner !== session) delete selected.takeover
       selected.owner = session
       selected.status = 'active'
+      delete selected.blockedReason
       const basis = selected.pending?.source
         ? { source: selected.pending.source, plan: selected.pending.plan, implementation: selected.pending.implementation }
         : selected.acceptedVerification
@@ -1488,8 +1576,12 @@ export function apply(ctx) {
       if (!needsTriage(current) || args.taskId !== current.id || args.revision !== current.revision || current.pending) {
         throw new WorkflowError('请使用当前任务入口的分流调用，已分流的任务无需重复处理。')
       }
+      if (args.queue !== undefined) return confirmQueue(state, args, exec, current)
       const triage = triageResult(args.triage, required)
       recordTriage(current, session, triage)
+      if (current.queueId && triage.state !== 'ready-for-agent') {
+        return blockTask(state, current, triage.question ?? triage.summary, exec)
+      }
       store.commit(state, current)
       if (triage.state !== 'ready-for-agent') {
         return { kind: current.status === 'paused' ? 'parked' : 'waiting', reason: triage.state,
@@ -1503,6 +1595,13 @@ export function apply(ctx) {
     if (!exec.report && args.action === 'submit') {
       const hold = held(current, args.action)
       if (hold) return { ...hold, taskId: current.id, revision: current.revision }
+    }
+    if (args.action === 'block_task') {
+      if (!current.queueId || current.id !== args.taskId || current.revision !== args.revision
+        || current.pending || current.unitWave || current.takeover) {
+        throw new WorkflowError('请使用队列当前任务的最新修订，审批或工作单元尚未结束时不能切换。')
+      }
+      return blockTask(state, current, required(args.reason, '阻塞原因', 1600), exec)
     }
     if (args.action === 'explore_interfaces') {
       if (stageOf(current).id !== '1.5' || current.pending || args.taskId !== current.id || args.revision !== current.revision) {
@@ -1533,7 +1632,7 @@ export function apply(ctx) {
       if (args.taskId !== undefined && args.taskId !== current.id) throw new WorkflowError('要暂停的任务与当前对话的任务不一致。')
       if (!commandMessageId) {
         const stage = stageOf(current)
-        const question = `暂停研发任务：${current.title}？`
+        const question = current.queueId ? '暂停整个任务队列？' : `暂停研发任务：${current.title}？`
         const detail = `当前阶段 ${stage.id} ${stage.name}。暂停会保存进度及待确认产物，并允许在普通对话执行独立操作。`
         const answer = await ask(exec, question,
           [['暂停', '保存当前进度并暂停。'], ['继续任务', '保持任务进行中。']], detail,
@@ -2483,6 +2582,12 @@ export function apply(ctx) {
     let exec
     let session
     try {
+      if (previewSessions.has(execution.agent?.session) && (args?.queue !== undefined || args?.action === 'block_task')) {
+        throw new WorkflowError('/triage 仅供预览，不能启动或切换队列。')
+      }
+      if (args?.queue !== undefined && !['start', 'triage'].includes(args.action)) {
+        throw new WorkflowError('队列只能在研发请求首次分流时确认，/triage 仅供预览。')
+      }
       if (!actions.includes(args?.action)) throw new WorkflowError('未识别的研发流程操作。')
       if (!execution.agent || !execution.agent.session.id || execution.agent.session.header.origin === 'subagent') {
         throw new WorkflowError('研发流程只能在用户的主对话中执行。')
@@ -2536,12 +2641,30 @@ export function apply(ctx) {
       else if (previousTask && args.action === 'submit' && !result.error) {
         refusals.delete(targetKey(previousTask, args.action))
       }
+      // 仅由本次已提交的结束或阻塞触发调度。重放、查询、人工暂停都不推进队列。
+      if (result.queueId && (result.status === 'completed' || result.blockedReason)) {
+        const state = store.load(workspace)
+        const finished = state.tasks[result.id]
+        const progress = previousTaskId === result.id && !result.replayed && result.committed
+          && finished?.revision === result.revision && finished.owner === session
+        if (progress) startNext(state, result.queueId, session, store, event)
+        const queue = queueView(state, result.queueId)
+        const active = queue.items.find(item => item.status === 'active')
+        const continuing = active && state.tasks[active.taskId].owner === session
+        if (queue.status !== 'completed') return compactReceipt({
+          kind: continuing ? 'queue_next' : 'parked', committed: Boolean(progress), taskId: result.id, queueId: result.queueId,
+          ...(result.replayed && { replayed: true }), ...(result.notice && { notice: result.notice }),
+          queue, ...(continuing && { nextCall: { action: 'next' } }),
+          ...(result.status === 'completed' && { artifacts: result.artifacts, testRisk: result.testRisk }),
+        }, session)
+        result.queue = queue
+      }
       if (args.action === 'report') {
         const receipt = { committed: !result.replayed && result.committed === true,
           ...(result.replayed && { replayed: true }), ...(result.notice && { notice: result.notice }) }
         if (result.pending) return { ...receipt, kind: 'waiting', reason: 'approval', taskId: result.id,
           revision: result.revision, reviewCall: { action: 'review', taskId: result.id, revision: result.revision } }
-        if (result.status === 'completed') return { ...receipt, kind: 'done', taskId: result.id, artifacts: isLightweight(result)
+        if (result.status === 'completed') return { ...receipt, kind: 'done', taskId: result.id, ...(result.queue && { queue: result.queue }), artifacts: isLightweight(result)
           ? Object.values(result.artifacts).flat().filter(file => file.path.endsWith('.md')) : result.artifacts['3.1'],
           ...(isLightweight(result) && { outcome: result.decisions.at(-1).outcome, testRisk: result.testRisk }) }
         if (result.status === 'paused') return { ...receipt, kind: 'parked', taskId: result.id }
@@ -2602,9 +2725,11 @@ export function apply(ctx) {
     const admitted = sent?.id && decision.messages.some(message => message.id === sent.id && message.source?.kind === 'user')
     const text = admitted ? sent.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim() : ''
     if (admitted) {
+      previewSessions.delete(agent.session)
       architectureSessions.delete(agent.session)
       developmentRequests.delete(agent.session)
     }
+    if (/^\/triage(?:\s|$)/u.test(text)) previewSessions.add(agent.session)
     if (/^\/architecture(?:\s|$)/u.test(text)) architectureSessions.add(agent.session)
     if (architectureSessions.has(agent.session)) {
       // 后续工具步骤继续只读，不注入已有研发任务的推进指令。

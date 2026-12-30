@@ -533,7 +533,19 @@ try {
   assert.equal(step.kind, 'done', JSON.stringify(step))
   assert.equal(step.artifacts.length, 4)
   assert.equal(answers.length, 0)
-  console.log(`DSH ${useProgram ? 'PTC' : '原生'} 工具管线、只读架构体检、阶段目录直写、问答、经验读取、阶段检查、发布计划落盘与 TDD 逐项红绿验证通过`)
+  const mixed = await run({ action: 'next', request: '修复登录异常并调整订单样式' })
+  answers.push('确认队列')
+  const firstQueued = await run({ ...mixed.queueCall, queue: [
+    { title: '修复登录', request: '修复登录异常', route: 'bugfix', dependsOn: [] },
+    { title: '订单样式', request: '调整订单样式', route: 'express', dependsOn: [] },
+  ] })
+  const queued = await run(firstQueued.nextCall)
+  assert.equal(queued.position, 1)
+  const switched = await run({ ...queued.blockCall, reason: '等待用户提供复现样本' })
+  assert.equal(switched.kind, 'queue_next')
+  assert.equal((await run(switched.nextCall)).position, 2)
+  assert.equal(answers.length, 0)
+  console.log(`DSH ${useProgram ? 'PTC' : '原生'} 工具管线、任务队列、只读架构体检、阶段目录直写、问答、经验读取、阶段检查、发布计划落盘与 TDD 逐项红绿验证通过`)
 } finally {
   await ctx.fiber.dispose()
   await rm(dir, { recursive: true, force: true })

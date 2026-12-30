@@ -1,6 +1,6 @@
 {
   "name": "td-aidlc",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "在 DeepSeek Harness 对话中运行公司的研发流程",
   "type": "module",
   "repository": {
@@ -24,6 +24,7 @@
     "workflow.js",
     "lightweight.js",
     "triage.js",
+    "task-queue.js",
     "architecture.js",
     "store.js",
     "intent-store.js",

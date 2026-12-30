@@ -222,6 +222,7 @@ export function taskView(task, source) {
       ...(task.fixEvidence && { fixEvidence: task.fixEvidence }), ...(task.risk && { risk: task.risk }),
       ...(task.codingFeedback && { codingFeedback: task.codingFeedback }), ...(task.preparation && { preparation: task.preparation }) }),
     id: task.id, title: task.title, request: task.request, route: task.route, status: task.status, revision: task.revision,
+    ...(task.queueId && { queueId: task.queueId }), ...(task.blockedReason && { blockedReason: task.blockedReason }),
     intentDirectory: task.intentDirectory ?? null,
     stage: task.status === 'completed' ? null : {
       ...stage, optional: Boolean(stage.optional), gate: stage.gate ?? null,

@@ -51,6 +51,16 @@ function readTask(folder, name) {
       || !task.artifacts || !stageOf(task) && task.status !== 'completed') {
       throw new Error('任务状态字段无效')
     }
+    if (task.queuePlan !== undefined) {
+      const plan = task.queuePlan
+      if (!Array.isArray(plan) || plan.length < 2 || plan[0]?.id !== task.id || task.queueId !== task.id
+        || new Set(plan.map(row => row.id)).size !== plan.length || plan.some((row, i) =>
+          !taskIdPattern.test(row.id) || !Object.hasOwn(routes, row.route) || typeof row.title !== 'string'
+          || typeof row.request !== 'string' || !Array.isArray(row.dependsOn)
+          || row.dependsOn.some(n => !Number.isSafeInteger(n) || n < 1 || n > i))) {
+        throw new Error('队列清单或前置依赖无效')
+      }
+    }
     return task
   } catch (error) {
     throw new WorkflowError(`无法读取任务状态：${path}`, { cause: error })
@@ -66,6 +76,10 @@ function renderState(task) {
   return ['# 研发任务状态', '', `- 任务 ${oneLine(task.title)}`, `- 路线 ${task.route}`,
     `- 当前阶段 ${stage ? `${stage.id} ${stage.name}` : '已结束'}`,
     `- 状态 ${labels[task.status]}`, `- 修订 ${task.revision}`,
+    ...(task.queueId ? ['- 所属队列 ' + task.queueId] : []),
+    ...(task.blockedReason ? ['- 阻塞原因 ' + oneLine(task.blockedReason)] : []),
+    ...(task.queuePlan ? ['', '## 已确认的任务队列', '', ...task.queuePlan.map((row, i) =>
+      (i + 1) + '. ' + oneLine(row.title) + '（' + row.route + '，前置任务 ' + (row.dependsOn.join('、') || '无') + '）')] : []),
     '', '## 阶段进度', '', ...routes[task.route].map((step, index) =>
       `- [${index < task.index ? 'x' : ' '}] ${step.id} ${step.name}`),
     '', '## 待确认产物', '', ...(files.length ? files : ['无。']), '', marker, payload, '-->', ''].join('\n')
@@ -151,6 +165,14 @@ export function createIntentStore(profileDir, logger) {
       }
       state.tasks[task.id] = task
     }
+    for (const member of Object.values(state.tasks)) {
+      if (!member.queueId) continue
+      const plan = state.tasks[member.queueId]?.queuePlan
+      const row = plan?.find(item => item.id === member.id)
+      if (!row || row.dependsOn.some(n => state.tasks[plan[n - 1].id]?.status !== 'completed')) {
+        throw new WorkflowError('任务队列记录不完整，请核对首项及前置任务目录。')
+      }
+    }
     baselines.set(state, versions)
     return state
   }
@@ -167,6 +189,10 @@ export function createIntentStore(profileDir, logger) {
     try {
       const latest = load(state.workspace)
       const expected = baselines.get(state)?.get(task.id)
+      const plan = task.queueId && state.tasks[task.queueId]?.queuePlan
+      if (plan?.some(row => baselines.get(latest).get(row.id) !== baselines.get(state).get(row.id))) {
+        throw new WorkflowError('任务队列已在其他对话中更新，请刷新状态。')
+      }
       if (baselines.get(latest)?.get(task.id) !== expected
         || task.status === 'active' && Object.values(latest.tasks).some(item => item.id !== task.id && item.status === 'active')) {
         throw new WorkflowError('流程状态已在别处更新，请先刷新状态再试。')

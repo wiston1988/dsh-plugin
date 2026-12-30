@@ -4247,3 +4247,198 @@ test('轻量各阶段的质量检查互不覆盖，交付检查能读取独立�
   assert.equal(new Set(done.artifacts.filter(file => file.path.endsWith('阶段质量检查.md')).map(file => file.path)).size, 3)
   assert.equal(h.questions.length, 0)
 })
+
+const mixedRequest = '修复筛选异常，新增依赖筛选的导出功能，调整样式'
+const mixedQueue = [
+  { title: '修复筛选', request: '修复筛选异常', route: 'bugfix', dependsOn: [] },
+  { title: '新增导出', request: '导出当前筛选结果', route: 'feature', dependsOn: [1] },
+  { title: '调整样式', request: '调整列表样式', route: 'express', dependsOn: [] },
+]
+
+async function startMixed(h, queue = mixedQueue) {
+  await h.send(mixedRequest)
+  const preview = await h.run({ action: 'next', request: mixedRequest })
+  assert.equal(preview.queueCall.request, mixedRequest)
+  h.answers.push('确认队列')
+  const first = await h.run({ ...preview.queueCall, queue })
+  assert.equal(first.queueId, first.id, JSON.stringify(first))
+  assert.equal(first.title, queue[0].title)
+  assert.equal(first.request, queue[0].request)
+  return first
+}
+
+test('混合需求拒绝无效依赖，预览和拒绝确认都不留任务', async t => {
+  const h = await harness(t)
+  const start = { action: 'start', request: mixedRequest, queue: mixedQueue }
+  for (const dependsOn of [[0], [2], [1, 1], ['1'], [3]]) {
+    const result = await h.run({ ...start, queue: [mixedQueue[0], { ...mixedQueue[1], dependsOn }] })
+    assert.match(result.error, /前置任务/)
+  }
+  assert.match((await h.run({ ...start, queue: [mixedQueue[0]] })).error, /至少/)
+  assert.match((await h.run({ ...start, queue: [mixedQueue[0], mixedQueue[0]] })).error, /标题/)
+  assert.equal(h.questions.length, 0)
+  h.answers.push('调整拆分')
+  assert.equal((await h.run(start)).kind, 'waiting')
+  assert.match(h.questions[0].detail, /新增导出.*前置任务 1/)
+  await h.send('/triage ' + mixedRequest)
+  assert.equal((await h.run({ action: 'next', request: mixedRequest })).queueCall, undefined)
+  assert.match((await h.run(start)).error, /预览/)
+  assert.deepEqual((await h.run({ action: 'status' })).tasks, [])
+})
+
+test('混合需求斜杠命令复用首项，阻塞跳过依赖，暂停后跨会话恢复', async t => {
+  const h = await harness(t)
+  await h.send('/bugfix ' + mixedRequest)
+  const initial = await h.run({ action: 'next' })
+  const call = { ...initial.queueCall, queue: mixedQueue }
+  assert.match((await h.run({ ...call, queue: [mixedQueue[2], mixedQueue[0]] })).error, /首项/)
+  h.answers.push('确认队列')
+  const first = await h.run(call)
+  assert.equal(first.id, initial.taskId)
+  assert.match((await h.run(call)).error, /分流/)
+  const intake = await h.run({ action: 'next' })
+  assert.equal(intake.queueCall, undefined)
+  const result = await h.run(triageInput(intake.nextCall, 'light', { state: 'needs-info', question: '缺少复现样本' }))
+  assert.equal(result.kind, 'queue_next', JSON.stringify(result))
+  assert.deepEqual(result.queue.items.map(x => x.status), ['blocked', 'waiting', 'active'])
+  assert.equal(h.questions.length, 1)
+  h.restart()
+  const third = await h.run(result.nextCall)
+  assert.equal(third.position, 3)
+  assert.equal(third.route, 'express')
+  await h.send('/pause')
+  const idle = await h.run({ action: 'next' })
+  assert.equal(idle.kind, 'start')
+  assert.equal(idle.queues[0].status, 'paused')
+  assert.match((await h.run({ action: 'resume', taskId: first.id })).error, /主动暂停/)
+  h.answers.push('恢复')
+  const owner = h.agent('chat-2')
+  const resumed = await h.run(idle.queues[0].resumeCall, owner)
+  assert.equal(resumed.id, third.taskId)
+  assert.equal((await h.run({ action: 'next' })).kind, 'occupied')
+  const parked = await h.run({ ...third.blockCall, revision: resumed.revision, reason: '等待样式稿' }, owner)
+  assert.equal(parked.kind, 'parked')
+  assert.equal(parked.queue.status, 'blocked')
+  h.answers.push('恢复')
+  assert.equal((await h.run(parked.queue.resumeCall)).id, first.id)
+  assert.equal((await h.run({ action: 'next' })).previous.question, '缺少复现样本')
+})
+
+async function mixedCoding(h) {
+  await projectFile(h, 'orders.js', '用户已有内容')
+  await startMixed(h)
+  await triage(h)
+  const step = await h.run({ action: 'next' })
+  return h.run({ ...step.nextCall, summary: '修复筛选。', implementation: {
+    scope: '复用订单查询入口', paths: ['orders.js'], checks: [{ id: 'filter', target: '只返回匹配的订单', command: 'npm test' }],
+  } })
+}
+
+test('混合需求按实施基线判断切换风险，保留未完成改动，拒绝过期阻塞', async t => {
+  const h = await harness(t, null)
+  const coding = await mixedCoding(h)
+  const call = { ...coding.blockCall, reason: '等待环境恢复' }
+  assert.equal(coding.stage, '2.6')
+  await projectFile(h, 'orders.js', '未完成的修复')
+  h.answers.push('留在当前任务')
+  assert.equal((await h.run(call)).kind, 'waiting')
+  assert.match(h.questions.at(-1).detail, /orders.js/)
+  assert.equal((await h.run({ action: 'next' })).taskId, coding.taskId)
+  h.answers.push('切换')
+  assert.equal((await h.run(call)).kind, 'queue_next')
+  assert.match((await h.run(call)).error, /最新修订/)
+  assert.equal(await readFile(join(h.workspace, 'orders.js'), 'utf8'), '未完成的修复')
+  assert.equal(h.questions.length, 3)
+})
+
+test('混合需求已有源码未变化自动切换，无法核验基线时必须先询问', async t => {
+  for (const broken of [false, true]) {
+    const h = await harness(t, null)
+    const coding = await mixedCoding(h)
+    if (broken) {
+      const task = (await h.run({ action: 'status' })).active
+      const file = task.artifacts['2.5'].find(item => item.path.endsWith('source-baseline.json'))
+      await projectFile(h, file.path, '损坏')
+      h.answers.push('切换')
+    }
+    const result = await h.run({ ...coding.blockCall, reason: '等待环境' })
+    assert.equal(result.kind, 'queue_next', JSON.stringify(result))
+    assert.equal(h.questions.length, broken ? 2 : 1)
+    if (broken) assert.match(h.questions.at(-1).detail, /无法核验/)
+  }
+})
+
+test('混合需求交付自动解锁功能开发，重复报告不再起单', async t => {
+  const h = await harness(t, null)
+  const coding = await mixedCoding(h)
+  const red = await h.verify(coding, 1)
+  await h.run({ ...red.stageCalls.begin_fix, reason: '筛选条件未传递' })
+  await projectFile(h, 'orders.js', '按状态筛选')
+  const verify = await h.run({ ...(await h.run({ action: 'next' })).nextCall, summary: '已传递筛选条件。' })
+  await h.verify(verify)
+  const call = { ...(await h.run({ action: 'next' })).nextCall, summary: '筛选行为已经验证。', release: lightweightRelease }
+  const result = await h.run(call)
+  assert.equal(result.kind, 'queue_next', JSON.stringify(result))
+  assert.equal((await h.run(call)).replayed, true)
+  h.restart()
+  const second = await h.run(result.nextCall)
+  assert.equal(second.position, 2)
+  assert.equal(second.route, 'feature')
+  assert.equal((await triage(h)).stage.id, '1.2')
+  assert.equal((await h.run({ action: 'status' })).tasks.length, 2)
+  assert.equal(h.questions.length, 1)
+})
+
+test('混合需求多前置和间接依赖均等待，切换中断后按原顺序恢复', async t => {
+  const h = await harness(t)
+  const first = await startMixed(h, [...mixedQueue,
+    { title: '新增汇总', route: 'feature', request: '汇总导出记录', dependsOn: [2, 3] }])
+  // 模拟阻塞已提交，下一项尚未创建时进程退出。
+  const store = createIntentStore(h.profileDir, { warn: assert.fail })
+  const state = store.load(h.workspace)
+  const root = state.tasks[first.id]
+  root.status = 'paused'
+  root.blockedReason = '缺少样本'
+  root.revision++
+  store.commit(state, root)
+  h.restart()
+  const idle = await h.run({ action: 'next' })
+  const queue = idle.queues[0]
+  assert.deepEqual(queue.items.map(item => item.status), ['blocked', 'waiting', 'ready', 'waiting'])
+  assert.equal(queue.resumeCall.taskId, queue.items[2].taskId)
+  assert.match((await h.run({ action: 'resume', taskId: queue.items[3].taskId })).error, /待恢复/)
+  h.answers.push('恢复')
+  const resumed = await h.run(queue.resumeCall)
+  assert.equal(resumed.id, queue.items[2].taskId)
+  assert.equal((await h.run({ action: 'status' })).tasks.length, 2)
+})
+
+test('混合需求同一队列从完整路线衔接轻量路线，保留内部审批，全部交付才结束', async t => {
+  const h = await harness(t)
+  const first = await startMixed(h, [{ ...mixedQueue[1], dependsOn: [] }, { ...mixedQueue[2], dependsOn: [1] }])
+  let task = await advanceTo(h, first, '2.7')
+  task = await h.verify(task)
+  h.answers.push('确认并继续')
+  task = await submit(h, task, { test: { outcome: 'passed' } })
+  assert.equal(task.stage.id, '3.1')
+  const switched = await submit(h, task, { artifacts: [] })
+  assert.equal(switched.kind, 'queue_next', JSON.stringify(switched))
+  assert.equal(h.questions.filter(item => item.question.includes('启动任务队列')).length, 1)
+  assert.ok(h.questions.length >= 4)
+  const before = h.questions.length
+  await triage(h)
+  const step = await h.run({ action: 'next' })
+  const coding = await h.run({ ...step.nextCall, summary: '仅调整样式', implementation: {
+    scope: '列表样式', paths: ['orders.css'], tdd: false, nonBehaviorReason: '仅调整列表样式，无行为变化',
+    checks: [{ id: 'style', target: '样式检查', command: 'npm test' }],
+  } })
+  await projectFile(h, 'orders.css', 'body { color: black }')
+  const verify = await h.run({ ...coding.nextCall, summary: '样式已调整' })
+  const checked = await h.verify(verify)
+  const done = await h.run({ ...checked.stageCalls.report, summary: '检查通过', release: lightweightRelease })
+  assert.equal(done.kind, 'done', JSON.stringify(done))
+  assert.equal(done.queue.status, 'completed')
+  assert.ok(done.queue.items.every(item => item.status === 'completed'))
+  assert.equal(h.questions.length, before)
+  assert.equal((await h.run({ action: 'next' })).queues, undefined)
+})
