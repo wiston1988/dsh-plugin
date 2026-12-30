@@ -1,0 +1,172 @@
+name: TD-DLC 工作流发布
+
+on:
+  push:
+    branches: [main]
+    paths: [td-aidlc/package.json]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 发布尚未收录的正式版本（默认仅演练）
+        type: boolean
+        default: false
+
+permissions: {}
+concurrency:
+  group: release-td-aidlc
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'wiston1988/dsh-plugin' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      version: ${{ steps.plan.outputs.version }}
+      digest: ${{ steps.pack.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - name: 检查版本变更
+        id: plan
+        env:
+          BEFORE: ${{ github.event.before }}
+          PUBLISH: ${{ inputs.publish }}
+        run: node scripts/release-td-aidlc.mjs plan
+      - name: 测试发布脚本和插件，联调原生及 PTC 工具管线
+        env:
+          DSH_TEST_HOST: npm
+        run: |
+          node --test scripts/*.test.mjs
+          npm ci --prefix scripts/td-aidlc-host --ignore-scripts --no-audit --no-fund
+          npm test --prefix td-aidlc
+          npm run test:native --prefix td-aidlc
+      - name: 打包并加载入口
+        id: pack
+        working-directory: td-aidlc
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          tar -xzf "td-aidlc-$VERSION.tgz"
+          node --input-type=module -e "import './package/index.js'"
+          echo "digest=$(sha256sum "td-aidlc-$VERSION.tgz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: td-aidlc
+          path: ${{ runner.temp }}/td-aidlc-${{ steps.plan.outputs.version }}.tgz
+          if-no-files-found: error
+          retention-days: 14
+
+  npm:
+    needs: build
+    environment: npm-td-aidlc
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      timestamp: ${{ steps.publish.outputs.timestamp }}
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      DIGEST: ${{ needs.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: td-aidlc
+      - name: 校验安装包并准备发布工具
+        run: |
+          echo "$DIGEST  td-aidlc-$VERSION.tgz" | sha256sum -c -
+          npm install --prefix "$RUNNER_TEMP/tools" --ignore-scripts --no-audit --no-fund npm@11.19.1 pnpm@10.5.0
+          echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: 演练可信发布，验证 npm 接受本工作流的身份
+        if: needs.build.outputs.mode == 'preview'
+        run: |
+          # 演练使用已发布版本，允许本地模拟重名，绝不写入注册表。
+          npm publish "./td-aidlc-$VERSION.tgz" --dry-run --force --ignore-scripts --loglevel=verbose 2>"$RUNNER_TEMP/preview.log" || {
+            grep -E '^npm (error|verbose stack)' "$RUNNER_TEMP/preview.log" >&2
+            exit 1
+          }
+          grep -F 'oidc Successfully retrieved and set token' "$RUNNER_TEMP/preview.log"
+      - name: 发布或恢复并校验 npm 源和隔离安装
+        id: publish
+        if: needs.build.outputs.mode == 'publish'
+        run: node scripts/release-td-aidlc.mjs npm
+
+  github:
+    needs: [build, npm]
+    if: needs.build.outputs.mode == 'publish' && needs.npm.outputs.timestamp != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      DIGEST: ${{ needs.build.outputs.digest }}
+      TIMESTAMP: ${{ needs.npm.outputs.timestamp }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: td-aidlc
+      - name: 创建发布并核对标签和附件
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="td-aidlc-v$VERSION"
+          file="td-aidlc-$VERSION.tgz"
+          echo "$DIGEST  $file" | sha256sum -c -
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
+          else
+            git tag "$tag" "$GITHUB_SHA"
+            git push origin "refs/tags/$tag"
+          fi
+          if ! gh release view "$tag" >/dev/null; then
+            previous=$(node -p "require('./index.json').plugins.find(p=>p.name==='td-aidlc').versions[0].version")
+            git log --no-merges --format='- %s' "td-aidlc-v$previous..$GITHUB_SHA" -- td-aidlc > "$RUNNER_TEMP/notes.md"
+            gh release create "$tag" "$file" --verify-tag --title "TD-DLC 工作流 $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+          gh release view "$tag" --json assets,isDraft,isPrerelease > "$RUNNER_TEMP/release.json"
+          jq -e '(.isDraft or .isPrerelease) | not' "$RUNNER_TEMP/release.json"
+          if ! jq -e --arg name "$file" '.assets | any(.name == $name)' "$RUNNER_TEMP/release.json"; then
+            gh release upload "$tag" "$file"
+          fi
+          test "$(gh release view "$tag" --json assets --jq ".assets[] | select(.name == \"$file\") | .digest")" = "sha256:$DIGEST"
+      - name: 更新主分支插件索引
+        run: |
+          node scripts/release-td-aidlc.mjs index
+          git diff --check
+          if ! git diff --quiet -- index.json; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "在插件索引收录 TD-DLC 工作流 $VERSION" -- index.json
+            git fetch origin main
+            git rebase origin/main
+            test "$(node -p "require('./td-aidlc/package.json').version")" = "$VERSION"
+            git push origin HEAD:main
+          fi

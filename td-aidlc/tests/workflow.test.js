@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtemp, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { installAnchor } from './host.js'
 import test from 'node:test'
 import { apply } from '../index.js'
 import { fixtureDocuments, fixtureImplementation, domainMap, mapPath, orderGlossary } from './fixtures.js'
@@ -36,7 +36,7 @@ async function harness(t, subagents = { getProvider: () => true, resolveMaxDepth
   const logs = []
   let exitCode = 0
   const context = {
-    profileContext: { dir: profileDir, installAnchor: fileURLToPath(new URL('../../../deepseek-harness/apps/cli/package.json', import.meta.url)) },
+    profileContext: { dir: profileDir, installAnchor },
     workingDirectory: { ensure: async () => workspace, get: () => workspace },
     fs: {
       resolve: async (path, options) => resolve(options.cwd ?? workspace, path),

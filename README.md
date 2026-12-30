@@ -48,6 +48,31 @@
 
 使用源码目录或发布包时，路径必须能被运行 DSH 的机器读取。安装完成后，点击 **立即启用**，或在 **已安装** 中打开插件开关。
 
+## TD-DLC 自动发布
+
+将 `td-aidlc/package.json` 的正式版本号提高并合入 `main` 即可触发[发布工作流](https://github.com/wiston1988/dsh-plugin/actions/workflows/release-td-aidlc.yml)。仅修改包配置且版本号不变时执行演练。其他插件沿用原有发布方式。
+
+1. 工作流运行发布脚本测试、插件测试、原生和 PTC 冒烟测试，再打包并加载入口。测试宿主依赖固定在 `scripts/td-aidlc-host`。升级 DSH 时一并更新该目录的依赖和锁文件。
+2. npm 信任本仓库的 `release-td-aidlc.yml` 和 `npm-td-aidlc` 环境。该环境只允许 `main` 分支。工作流通过 OIDC 获取短期发布凭据，无需保存 npm 令牌。
+3. npm 发布后最多轮询 20 分钟，校验通过才创建版本标签、GitHub Release 和同一份安装包附件。工作流核对附件摘要后，以机器人身份将新版本写入主分支的 `index.json`，保留历史版本。
+
+在 Actions 手动运行时默认只测试、打包和验证 OIDC 授权。也可在仓库根目录运行以下命令演练。
+
+```sh
+gh workflow run release-td-aidlc.yml --ref main -f publish=false
+```
+
+发布中断后，优先在原运行中重试失败的任务。若需从主分支重新发布尚未收录的版本，手动运行时勾选发布选项。已存在的 npm 版本必须与本次打包的 SHA-512 一致，已有标签必须指向本次提交。遇到冲突时先核查原始发布记录，工作流不会覆盖原包。
+
+独立运行云端同款测试时，在仓库根目录执行以下命令。本地未设置 `DSH_TEST_HOST` 时仍使用相邻的 DSH 源码目录。
+
+```sh
+npm ci --prefix scripts/td-aidlc-host --ignore-scripts --registry=https://registry.npmjs.org/
+DSH_TEST_HOST=npm npm test --prefix td-aidlc
+DSH_TEST_HOST=npm npm run test:native --prefix td-aidlc
+node --test scripts/*.test.mjs
+```
+
 ## 发布后验证
 
 在仓库根目录使用 Node.js 22 或更新版本和 pnpm。执行 `npm publish` 后先运行以下命令，只有退出码为 0 才继续发布 GitHub Release 和更新 `index.json`。

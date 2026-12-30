@@ -3,13 +3,15 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
+import { installAnchor, publishedHost } from './host.js'
 import * as plugin from '../index.js'
 import { fixtureDocuments, fixtureImplementation, mapPath, domainMap } from './fixtures.js'
 
 const harnessRoot = new URL('../../../deepseek-harness/', import.meta.url)
-const requireFromDsh = createRequire(new URL('apps/cli/package.json', harnessRoot))
+const requireFromDsh = createRequire(installAnchor)
 const localPackages = {
+  '@deepseek-ai/dsh-skill': 'packages/skill/skill/lib/index.js',
   '@deepseek-ai/dsh-tool-ask-user': 'packages/interaction/tool-ask-user/lib/index.js',
   '@deepseek-ai/dsh-user-questions': 'packages/interaction/user-questions/lib/index.js',
   '@deepseek-ai/dsh-ptc-runtime': 'packages/ptc-runtime/ptc-runtime/lib/index.js',
@@ -17,7 +19,7 @@ const localPackages = {
   '@deepseek-ai/dsh-sandbox-local': 'packages/sandbox/sandbox-local/lib/index.js',
   '@deepseek-ai/dsh-bash-sandbox': 'packages/shell/bash-sandbox/lib/index.js',
 }
-const load = name => Object.hasOwn(localPackages, name)
+const load = name => !publishedHost && Object.hasOwn(localPackages, name)
   ? import(new URL(localPackages[name], harnessRoot))
   : import(pathToFileURL(requireFromDsh.resolve(name)).href)
 const [cordis, tools, root, sessionData, projections, prompt, filesystem, questions] = await Promise.all([
@@ -61,7 +63,7 @@ try {
     await ctx.plugin(root)
   }
   const answers = ['为本项目保留', '确认并继续', '确认并继续', '继续任务', '暂停', '恢复', '确认并继续']
-  ctx.provide('profileContext', { dir: join(dir, 'profile'), installAnchor: fileURLToPath(new URL('apps/cli/package.json', harnessRoot)) })
+  ctx.provide('profileContext', { dir: join(dir, 'profile'), installAnchor })
   ctx.provide('workingDirectory', { ensure: async () => workspace, get: () => workspace })
   await ctx.plugin((await load('@deepseek-ai/dsh-subprocess-local')).default)
   ctx.provide('sandboxPolicy', { defaultMode: 'workspace-write', resolve: () => ({ mode: 'workspace-write', workspaceRoot: workspace }) })
@@ -82,7 +84,7 @@ try {
     return { answers: [{ id: question.id, ...(typeof reply === 'string' ? { selected: [reply] } : reply) }] }
   }, { global: true })
   await ctx.plugin(await load('@deepseek-ai/dsh-tool-fs'), { readImage: false })
-  const skills = await import(new URL('packages/skill/skill/lib/index.js', harnessRoot))
+  const skills = await load('@deepseek-ai/dsh-skill')
   await ctx.plugin(skills.default)
   await ctx.plugin(plugin)
   assert.match((await ctx.skills.get('td-aidlc')).content, /"action":"next"/)
