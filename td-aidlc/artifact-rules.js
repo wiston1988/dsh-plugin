@@ -66,7 +66,7 @@ const guidance = {
   'components.md': '给出 fenced yaml 或 json 的对象，键 components 是数组，每项含 id、responsibilities、depends_on、external_dependencies、entities 字段。随后附组件图、数据归属和关键理由。YAML 块可以使用 JSON 语法。',
   'decisions.md': '对涉及真实取舍且难以反转的决定记录背景、备选方案、选择理由、后果及涉及的需求编号。引用适用的已有决定。',
   'unit-of-work.md': '每个单元写明承接的 FR、所交付的行为、可观察的完成条件和验证方式。标明最早能打通的端到端单元。支撑单元写明其交付物及所支持的 FR。',
-  'unit-of-work-dependency.md': '在 fenced yaml 或 json 中写工作单元依赖图。对象键 units 为数组，每项包含 id、depends_on 数组和可选 kind。kind 可用 service、spec、ui、packaging、library。只把必须先完成的单元列入 depends_on，在正文说明相应的阻塞条件。顺序必须无环。',
+  'unit-of-work-dependency.md': '在 fenced yaml 或 json 中写工作单元依赖图。对象键 units 为数组，每项包含 id、depends_on 数组、requirements（承接的 FR/NFR 编号数组）、domains（已登记领域标识数组，无则 []）和可选 kind。kind 可用 service、spec、ui、packaging、library。只把必须先完成的单元列入 depends_on，在正文说明相应的阻塞条件。顺序必须无环。',
   'unit-of-work-story-map.md': '将上游 FR 映射到工作单元和相应完成条件，允许列适用的 NFR。每个工作单元要有覆盖项。',
   'contract-summary.md': '按跨单元边界或对外使用者列接口，写请求、响应、版本、错误、鉴权和幂等约定。协议适用时内联 OpenAPI、AsyncAPI 或共享 schema。',
   'entities.md': '用 fenced yaml 或 json 的 entities 数组记录实体，每项含 id、attributes 数组、relationships 数组。属性写类型、约束、引用和默认值。',
@@ -95,7 +95,7 @@ const structured = {
   'components.md': ['components', ['id', 'responsibilities', 'depends_on', 'external_dependencies', 'entities']],
   'entities.md': ['entities', ['id', 'attributes', 'relationships']],
   'rules.md': ['rules', ['id', 'condition', 'logic', 'onViolation', 'source']],
-  'unit-of-work-dependency.md': ['units', ['id', 'depends_on']],
+  'unit-of-work-dependency.md': ['units', ['id', 'depends_on', 'requirements', 'domains']],
 }
 
 export const requirementKinds = { FR: 'functional', NFR: 'non-functional' }
@@ -121,7 +121,7 @@ export function writingFor(stage, route) {
         { id: 'FR1.1', kind: requirementKinds.FR, of: 'FR1' },
         { id: 'NFR1', kind: requirementKinds.NFR },
       ] }
-      note = `逐项登记 requirements.md 中实际出现的 FR 和 NFR 编号。子项用 of 引用父需求。示例 ${JSON.stringify(example)}`
+      note = `逐项登记 requirements.md 中实际出现的 FR 和 NFR 编号。子项用 of 引用父需求。可用 domains、terms、adrs 数组补充领域标识、限定词条和有效决定。已关联至 FR/NFR 的访谈知识自动继承。示例 ${JSON.stringify(example)}`
     }
     return { ...file, headings: sections[name] ?? [], note }
   })

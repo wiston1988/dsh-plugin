@@ -82,7 +82,7 @@ function verifyDag(name, units) {
 
 export function workUnits(document, parseYaml) {
   return structureOf('unit-of-work-dependency.md', document, parseYaml)
-    .map(({ id, kind, depends_on }) => ({ id, kind, dependsOn: depends_on }))
+    .map(({ id, kind, depends_on, requirements, domains = [] }) => ({ id, ...(kind && { kind }), dependsOn: depends_on, requirements, domains }))
 }
 
 const demandIds = text => idsOf(text).filter(id => /^(FR|NFR)/.test(id))
@@ -263,7 +263,7 @@ export function submissionDocumentIssues({ stage, docs, rules, context, future, 
     }
     if (Object.hasOwn(structuredArtifacts, name)) check(() => structureOf(name, content, parseYaml))
     if (name.endsWith('-questions.md')) check(() => verifyAnswers(name, content))
-    if (name === interviewFile) check(() => verifyInterview(name, content, graph ?? decisionGraph(content, 2)))
+    if (name === interviewFile) check(() => verifyInterview(name, content, graph ?? decisionGraph(content)))
     if (name.endsWith('.json')) {
       check(() => {
         const value = jsonOf(name, content)
