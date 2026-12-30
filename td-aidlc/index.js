@@ -14,12 +14,12 @@ import { allowsWriteCommandPath, canDispatchUnits, isVerificationStage, routeLab
 import { submissionFiles, writingFor } from './artifact-rules.js'
 import { headings, requiredCoverage, submissionDocumentIssues, workUnits } from './artifact-checks.js'
 import { createReviewer, renderReview } from './reviewer.js'
-import { createRequirementsResearch, interviewFile, decisionGraph, documentReviews, questionDenial } from './requirements-interview.js'
+import { createRequirementsResearch, interviewFile, decisionGraph, questionDenial } from './requirements-interview.js'
 import { createUnitExecution, localFile, unitScopes } from './unit-execution.js'
 import { applicableChecks, describeChecks, evaluateChecks, qualityChecks, renderChecks } from './quality-checks.js'
 import { learningDraft, observationTopics, readLearnings, saveLearning, stageMemory, stageMemoryPath, topics } from './learnings.js'
-import { createDomainEdits } from './domain-edits.js'
-import { projectAdrDirectory, projectGlossary, readProjectKnowledge } from './domain-knowledge.js'
+import { createDomainEdits, managedKnowledge, readDomainKnowledge, resolveKnowledgeActions,
+  requirementBindings, taskKnowledge, validateUnitDomains } from './domain/index.js'
 import { createForegroundRunner, readonlyBashTool } from './foreground.js'
 import { approvalDigest, implementationPlan, isProjectPath, outcomeOf, resultsFor, sourceSnapshot, verificationSource } from './verification.js'
 import { renderRepairLog, reopenForRepair, repairCandidate } from './test-repair.js'
@@ -59,7 +59,7 @@ const parameters = spec({
   taskId: string,
   stage: { ...string, description: '跳过时传 skipCall 中的当前阶段编号；rewind 传目标阶段编号。' },
   revision: { type: 'integer', description: 'submit、run_verification、阶段观察、经验提议和工作单元使用当前任务的修订号。独立 remember 不传修订号。' },
-  path: string, decisionId: string,
+  key: string, decisionId: string,
   reason: { ...string, description: '跳过原因或 retain_requirement_doc 复核保留理由。' },
   fact: { ...string, description: 'research_requirements 要从工作区查证的具体事实。' },
   collaborators: { type: 'boolean', description: '逆向时是否在开发扫描后启动架构综合子代理。' },
@@ -452,7 +452,7 @@ export function apply(ctx) {
     }
   }
   const busy = new Set()
-  const domainEdits = createDomainEdits(ctx, { store, busy, event, ask, domainSnapshot, artifactTarget, regularFileInfo, readDecisionSource })
+  const domainEdits = createDomainEdits(ctx, { store, busy, event, ask, parseYaml, domainSnapshot, artifactTarget, regularFileInfo, readDecisionSource })
   // 拒绝按操作和目标计数。修订号、参数和中间查询均不改变目标。
   const refusals = refusalStore(ctx)
   function targetKey(task, outcome) {
@@ -665,11 +665,11 @@ export function apply(ctx) {
   }
 
   function domainSnapshot(workspace, exec) {
-    return readProjectKnowledge(ctx, path => {
-      if (path === projectAdrDirectory) approvedPath(workspace, path)
+    return readDomainKnowledge(ctx, (path, directory) => {
+      if (directory) approvedPath(workspace, path)
       else regularFileInfo(workspace, path)
       return artifactTarget(ctx, workspace, path, exec.signal)
-    }, exec.signal)
+    }, exec.signal, parseYaml)
   }
 
   async function status(workspace, state, session, exec) {
@@ -679,14 +679,20 @@ export function apply(ctx) {
     const current = state.tasks[task.id]
     task.learnings = (await readLearnings(ctx, artifactTarget, workspace, exec.signal)).slice(0, 30)
     const knowledge = await domainSnapshot(workspace, exec)
-    task.projectKnowledge = knowledge.index
+    let focus = current.request
+    const bindings = [...(current.domainBindings ?? [])]
     if (task.stage.id === '1.3' && task.artifactDirectory && !task.pending) {
       const path = join(task.artifactDirectory, interviewFile)
       const text = regularFileInfo(workspace, path) ? await readDecisionSource(workspace, current, interviewFile, exec) : ''
-      const graph = decisionGraph(text, current.interviewVersion)
-      task.interview = { ...graph.result, documentReviews: documentReviews(graph, current.history, knowledge.index) }
+      const graph = decisionGraph(text, current.request)
+      const { knowledgeActions, references } = resolveKnowledgeActions(graph, current.history, knowledge)
+      for (const ref of references) bindings.push(knowledge.terms.has(ref.key) ? { terms: [ref.key] } : { adrs: [ref.key] })
+      task.interview = { ...graph.result, knowledgeActions }
+      focus += '\n' + text
     }
-    if (knowledge.excerpts.length) task.domainEvidence = knowledge.excerpts
+    const selected = taskKnowledge(knowledge, current, undefined, { text: focus, bindings })
+    task.projectKnowledge = selected.index
+    if (selected.excerpts.length) task.domainEvidence = selected.excerpts
     task.qualityChecks = describeChecks(await qualityChecks(ctx, artifactTarget, workspace, task.stage, exec.signal, parseYaml))
     if (['2.6', '2.7', '3.1'].includes(task.stage.id) && !current.implementation) {
       task.upstreamIssue = '当前任务使用旧版编码计划，请回退到编码计划补充实施范围和验证目标。'
@@ -844,10 +850,13 @@ export function apply(ctx) {
     }
   }
 
-  async function reviewWithRecovery(state, task, stage, docs, exec, evidence) {
+  async function reviewWithRecovery(state, task, stage, docs, exec, evidence, selection = {}) {
     try {
       let snapshot
-      const projectKnowledge = await domainSnapshot(state.workspace, exec)
+      const knowledge = await domainSnapshot(state.workspace, exec)
+      if (selection.fingerprint && selection.fingerprint !== knowledge.fingerprint) throw new WorkflowError('领域资料已变化，请重新提交。')
+      const projectKnowledge = taskKnowledge(knowledge, task, evidence.unit, selection)
+      if (projectKnowledge.index.missing?.length) throw new WorkflowError('请恢复或复核缺失的领域引用：' + projectKnowledge.index.missing.join('、'))
       const review = await reviewer.review(stage, docs, exec, task, { ...evidence, projectKnowledge }, async content => {
         snapshot = await writeArtifacts(ctx, state.workspace, task, [
           { name: '评审输入-' + digest(content) + '.md', content },
@@ -1018,6 +1027,12 @@ export function apply(ctx) {
       const afterAnswer = await changedArtifacts(ctx, workspace, current, exec.signal)
       if (afterAnswer.length) return refreshApproval(afterAnswer)
       current.artifacts[stage.id] = pending.files
+      if (stage.id === '1.3') {
+        current.domainBindings = pending.domainBindings
+        for (const ref of pending.domainReferences ?? []) {
+          event(current, '核对需求知识引用', current.owner, { stage: stage.id, operation: 'reference', ...ref })
+        }
+      }
       if (['unverified', 'failed'].includes(pending.outcome)) {
         current.testRisk = { outcome: pending.outcome, summary: pending.summary, followUp: pending.followUp,
           checks: pending.evidence.filter(run => run.outcome !== 'passed').map(({ id, target, outcome, callId }) => ({ id, target, outcome, callId })) }
@@ -1265,7 +1280,7 @@ export function apply(ctx) {
       const label = Array.from(words).slice(0, 32).join('').replace(/-$/, '')
       const created = { id, title, request, route: args.route, index: 0, revision: 0,
         intentDirectory: `${date}-${label}`,
-        owner: session, status: 'active', docRulesVersion: 1, interviewVersion: 2, artifacts: {}, history: [] }
+        owner: session, status: 'active', docRulesVersion: 1, artifacts: {}, history: [] }
       if (commandMessageId) created.startMessageId = commandMessageId
       event(created, '启动任务', session, { source: commandMessageId ? '用户斜杠命令' : '对话确认' })
       state.tasks[id] = created
@@ -1364,7 +1379,7 @@ export function apply(ctx) {
       }
       if (research) {
         const knowledge = await domainSnapshot(workspace, exec)
-        return requirementsResearch.run(required(args.fact, '待查证事实', 6000) + '\n' + JSON.stringify({ projectKnowledge: knowledge }), exec)
+        return requirementsResearch.run(required(args.fact, '待查证事实', 6000) + '\n' + JSON.stringify({ projectKnowledge: taskKnowledge(knowledge, current, undefined, { text: args.fact }) }), exec)
       }
       return domainEdits.retain(workspace, state, current, args, exec)
     }
@@ -1425,6 +1440,7 @@ export function apply(ctx) {
         delete current.artifacts[id]
         if (current.stageLeads) delete current.stageLeads[id]
       }
+      if (reset.has('1.3')) delete current.domainBindings
       if (reset.has('1.6')) delete current.units
       if (reset.has('1.1')) {
         delete current.codebaseScan
@@ -1589,7 +1605,7 @@ export function apply(ctx) {
       }
       const collaborators = args.collaborators ?? (current.route === 'feature')
       const brief = JSON.stringify({ scope, request: current.request, artifacts: stage.files,
-        projectKnowledge: await domainSnapshot(workspace, exec),
+        projectKnowledge: taskKnowledge(await domainSnapshot(workspace, exec), current, undefined, { paths: scope?.paths }),
         writing: await writingRules(workspace, current, stage, exec.signal), upstream: current.artifacts })
       const { documents, ...report } = await requirementsResearch.lead(stage.id, brief, exec, collaborators)
       if (documents.length !== stage.files.length || !stage.files.every(name =>
@@ -1643,9 +1659,13 @@ export function apply(ctx) {
         store.commit(state, current)
       }
       const paths = Object.values(current.artifacts).flat().map(file => resolve(workspace, file.path))
-      const context = { paths, projectKnowledge: await domainSnapshot(workspace, exec),
+      const context = { paths, domainSnapshot: await domainSnapshot(workspace, exec),
         repair: current.repairInProgress ? current.repairs.at(-1) : undefined,
         feedback: current.codingFeedback, learnings: (await readLearnings(ctx, artifactTarget, workspace, exec.signal)).slice(0, 12) }
+      if (args.action.startsWith('dispatch_') || args.action === 'integrate_units') {
+        const { missing } = taskKnowledge(context.domainSnapshot, current).index
+        if (missing?.length) throw new WorkflowError('请恢复或复核缺失的领域引用：' + missing.join('、'))
+      }
       const run = async (slot, input = context) => {
         const item = await unitExecution.runWorker(current, workspace, slot, input, exec)
         if (item.outcome === 'completed') await unitExecution.collect(workspace, item, exec.signal)
@@ -1668,7 +1688,8 @@ export function apply(ctx) {
             current.unitWave.items[index].summary = result.reason.message
           }
         }
-        save('编码子代理返回', { units: current.unitWave.items.map(({ id, summary, outcome, errors, domainSuggestions }) => ({ id, summary, outcome, errors, ...(domainSuggestions && { domainSuggestions }) })) })
+        save('编码子代理返回', { units: current.unitWave.items.map(({ id, summary, outcome, errors, domainSuggestions, domainInput }) =>
+          ({ id, summary, outcome, errors: errors ?? [], ...(domainInput && { domainInput }), ...(domainSuggestions && { domainSuggestions }) })) })
         exec.signal.throwIfAborted()
         if (current.unitWave.items.every(item => item.outcome === 'completed')) {
           return { mode, notice: mode === 'serial' ? '已按串行方式调度，请调用 integrate_units 核对并验证。' : '请调用 integrate_units 评审合入。', ...taskView(current) }
@@ -1706,8 +1727,8 @@ export function apply(ctx) {
           item.outcome = 'skipped'
           item.summary = '用户跳过：' + (answer.comment || item.summary)
         } else if (answer.choice === '重试') {
-          const retry = item.outcome === 'conflict' ? { ...context, projectKnowledge: await domainSnapshot(workspace, exec),
-            feedback: { conflict: item.summary, clarification: answer.comment, review: context.feedback } } : context
+          const retry = { ...context, domainSnapshot: await domainSnapshot(workspace, exec) }
+          if (item.outcome === 'conflict') retry.feedback = { conflict: item.summary, clarification: answer.comment, review: context.feedback }
           wave.items[index] = await run(item, retry)
         } else {
           current.status = 'paused'
@@ -1722,7 +1743,7 @@ export function apply(ctx) {
       if (!wave.landed && current.units?.length > 1) {
         for (const item of active) {
           const files = item.tree ? item.changes : JSON.parse(manifest.content).files
-          const evidence = { unit: item.id, directory: item.tree?.cwd ?? workspace, files,
+          const evidence = { unit: item.id, directory: item.tree?.cwd ?? workspace, files, domainInput: item.domainInput,
             source: item.tree ? digest(JSON.stringify(files)) : snapshot.version }
           const result = await reviewWithRecovery(state, current, stage, [{ name: '单元实施说明', content: item.summary }], exec, evidence)
           const blockers = result.findings.filter(entry => entry.severity === 'blocking')
@@ -1829,19 +1850,36 @@ export function apply(ctx) {
       exec.report.files = submissionFiles(stage, current.route).map(file => file.name)
       exec.report.fingerprints = Object.fromEntries(docs.map(doc => [doc.name, digest(doc.content.trim())]))
     }
+    const selection = {}
+    let domainReferences
     if (current.docRulesVersion === 1 && stage.id !== '3.1') {
       const rules = await writingRules(workspace, current, stage, exec.signal)
       const context = await upstreamDocuments(workspace, current, exec.signal)
       let graph
-      if (stage.id === '1.3') {
-        graph = decisionGraph(docs.find(doc => doc.name === interviewFile)?.content ?? '', current.interviewVersion)
-        const knowledge = await domainSnapshot(workspace, exec)
-        for (const item of documentReviews(graph, current.history, knowledge.index)) {
-          issues.push(new WorkflowError(item.decisionId + ' 关联文档待复核：' + item.path + '。' + item.reason + '，请修订、替代或确认保留。'))
-        }
-      }
+      if (stage.id === '1.3') graph = decisionGraph(docs.find(doc => doc.name === interviewFile)?.content ?? '', current.request)
       issues.push(...submissionDocumentIssues({ stage: stage.id, docs, rules, context, graph,
         future: routes[current.route].slice(current.index + 1).map(step => step.id), parseYaml }))
+      if (!issues.length && (graph || stage.id === '1.6')) {
+        const knowledge = await domainSnapshot(workspace, exec)
+        selection.fingerprint = knowledge.fingerprint
+        try {
+          if (graph) {
+            const { knowledgeActions, references } = resolveKnowledgeActions(graph, current.history, knowledge)
+            for (const item of knowledgeActions) {
+              issues.push(new WorkflowError(item.decisionId + ' 关联文档待复核：' + item.key + '。' + item.reason + '，请按 knowledgeActions 处理。'))
+            }
+            const trace = JSON.parse(docs.find(doc => doc.name === 'traceability.json').content)
+            selection.bindings = requirementBindings(trace.ids, graph, references, knowledge)
+            domainReferences = references
+          } else {
+            selection.units = workUnits(docs.find(doc => doc.name === 'unit-of-work-dependency.md').content, parseYaml)
+            validateUnitDomains(selection.units, current.domainBindings, knowledge.index)
+          }
+        } catch (error) {
+          if (!(error instanceof WorkflowError)) throw error
+          issues.push(error)
+        }
+      }
     } else {
       for (const doc of docs.filter(doc => doc.name.endsWith('.json'))) {
         try {
@@ -1948,7 +1986,7 @@ export function apply(ctx) {
         const reviewEvidence = { source: snapshot?.version, files: manifest && JSON.parse(manifest.content).files,
           unit: stage.id === '2.6' && !(current.units?.length > 1) ? current.units?.[0]?.id ?? 'task' : undefined,
           verification: evidence ?? Object.values(current.verification ?? {}), risk: current.testRisk }
-        peerReview = await reviewWithRecovery(state, current, stage, docs, exec, reviewEvidence)
+        peerReview = await reviewWithRecovery(state, current, stage, docs, exec, reviewEvidence, selection)
         if (snapshot && !source) source = snapshot.version
         if (snapshot && snapshot.version !== await sourceVersionFor(workspace, versioned, exec.signal)) {
           throw new WorkflowError('评审期间源码发生变化，请重新核对后提交。')
@@ -2017,7 +2055,7 @@ export function apply(ctx) {
       docs.push(await phaseReport(workspace, current, stage.id === '1.7' ? 'inception' : 'construction', exec))
     }
     if (current.docRulesVersion === 1 && stage.id === '1.6') {
-      current.units = workUnits(docs.find(doc => doc.name === 'unit-of-work-dependency.md').content, parseYaml)
+      current.units = selection.units
     }
     let reusedFolder
     let sharedFiles = []
@@ -2074,7 +2112,7 @@ export function apply(ctx) {
       return reopenOrStay(workspace, state, current, repair, files, evidence, source, exec)
     }
     if (stage.gate) {
-      current.pending = { files, summary, inputs: { implementation: args.implementation, test: args.test }, ...(implementation === undefined ? {} : { scopes, implementation, source }),
+      current.pending = { files, summary, ...(domainReferences && { domainReferences, domainBindings: selection.bindings }), inputs: { implementation: args.implementation, test: args.test }, ...(implementation === undefined ? {} : { scopes, implementation, source }),
         ...(checksDigest === undefined ? {} : { checksDigest, checkNotices }),
         ...(peerReview ? { review: peerReview } : {}), ...(stage.id === '2.7' ? { outcome, evidence, source, plan: current.planDigest } : {}), ...(followUp ? { followUp } : {}) }
       event(current, '待确认', session, { stage: stage.id, files, checks: sensorResults })
@@ -2374,14 +2412,13 @@ export function apply(ctx) {
         if (!task || stageOf(task).id !== '1.3' || task.pending || !task.intentDirectory) return undefined
         const path = join(editableDirectory(task, stageOf(task)), interviewFile)
         const info = regularFileInfo(workspace, path)
-        if (!info && !task.interviewVersion) return undefined
         if (!info || info.size > 640_000) return '请先写入有效的需求澄清文件，再用 next 核对可答题。'
-        const graph = decisionGraph(readFileSync(join(workspace, path), 'utf8'), task.interviewVersion)
-        return graph.strict ? questionDenial(graph, execution.arguments.questions) : undefined
+        const graph = decisionGraph(readFileSync(join(workspace, path), 'utf8'), task.request)
+        return questionDenial(graph, execution.arguments.questions)
       }
       const targets = destinations(execution)
       const localPaths = targets.map(path => relative(workspace, resolve(workspace, path)))
-      if (localPaths.some(path => path === projectGlossary || path.startsWith(projectAdrDirectory + '/'))) {
+      if (localPaths.some(managedKnowledge)) {
         if (agent.session.header?.origin === 'subagent') return '共享领域资料只允许主对话维护。'
         if (task) {
           if (targets.length !== 1 || targets[0].split(/[\\/]/u).includes('..')) return '请单独使用 write 或 edit 维护领域资料。'

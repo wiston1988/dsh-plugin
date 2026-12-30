@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as plugin from '../index.js'
-import { fixtureDocuments, fixtureImplementation } from './fixtures.js'
+import { fixtureDocuments, fixtureImplementation, mapPath, domainMap } from './fixtures.js'
 
 const harnessRoot = new URL('../../../deepseek-harness/', import.meta.url)
 const requireFromDsh = createRequire(new URL('apps/cli/package.json', harnessRoot))
@@ -179,12 +179,13 @@ try {
     options: [{ label: '是，以服务端为准', description: '便于核对回归用例。' }] }] }, 'ask_user_question')
   assert.equal(first.answers[0].custom, '以服务端等待超时为准。')
   const nextQuestion = '是否沿用服务端现有超时阈值？'
-  const followup = draft.replace('状态：待确认', '状态：已确认').replace('[Answer]:', `关联词表：登录超时\n关联决策：aidlc/memory/adr/0001-login-timeout.md\n[Answer]: ${first.answers[0].custom}\n\n### Q2 ${nextQuestion}\n轮次：2\n依赖：Q1\n状态：待确认\n建议及理由：沿用现有配置，减少兼容风险。\n[Answer]:`)
+  const followup = draft.replace('状态：待确认', '状态：已确认').replace('[Answer]:', `关联需求：FR1\n关联词表：login::登录超时\n关联决策：login::ADR-0001\n[Answer]: ${first.answers[0].custom}\n\n### Q2 ${nextQuestion}\n轮次：2\n依赖：Q1\n状态：待确认\n建议及理由：沿用现有配置，减少兼容风险。\n[Answer]:`)
     .replace('未决事项：Q1', '未决事项：Q2')
   await run({ file_path, content: followup }, 'write')
   task = (await run({ action: 'status' })).active
   assert.equal(task.revision, interview.revision)
-  const glossary = 'aidlc/memory/GLOSSARY.md'
+  await run({ file_path: mapPath, content: domainMap('login') }, 'write')
+  const glossary = 'aidlc/memory/domains/login/GLOSSARY.md'
   await run({ file_path: glossary, content: '# 登录词表\n\n**登录超时**：已发出登录请求且在规定时间内未收到答复。' }, 'write')
   await run({ file_path: glossary, old_string: '规定时间', new_string: '服务端规定时间' }, 'edit')
   assert.match(await readFile(join(workspace, glossary), 'utf8'), /服务端规定时间/)
@@ -198,7 +199,7 @@ try {
   await run({ file_path, content: transcript }, 'write')
   task = (await run({ action: 'status' })).active
   answers.unshift('确认写入')
-  const adr = 'aidlc/memory/adr/0001-login-timeout.md'
+  const adr = 'aidlc/memory/domains/login/adr/0001-login-timeout.md'
   await run({ file_path: adr, content: '# 登录超时统一判定\n\n由登录服务记录超时结果。' }, 'write')
   task = (await run({ action: 'status' })).active
   for (const doc of fixtureDocuments(task.stage)) {
@@ -212,9 +213,10 @@ try {
   assert.match(await readFile(join(workspace, requirements), 'utf8'), /## 功能需求/)
   const planStep = await run({ action: 'next' })
   assert.ok(planStep.approvedRequirements.includes(requirements))
-  assert.deepEqual(planStep.projectKnowledge, { glossary, adrs: [adr] })
-  assert.match(planStep.domainEvidence[0].content, /发出登录请求/)
-  assert.match(planStep.domainEvidence[1].content, /登录超时统一判定/)
+  assert.equal(planStep.projectKnowledge.domains[0].glossary, glossary)
+  assert.equal(planStep.projectKnowledge.adrPaths['login::ADR-0001'], adr)
+  assert.match(planStep.domainEvidence.find(item => item.path === glossary).content, /发出登录请求/)
+  assert.match(planStep.domainEvidence.find(item => item.path === adr).content, /登录超时统一判定/)
   async function submit(stage, extra = {}) {
     for (const doc of fixtureDocuments(stage.stage)) {
       await run({ file_path: join(stage.artifactDirectory, doc.name), content: doc.content }, 'write')

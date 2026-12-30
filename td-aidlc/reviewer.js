@@ -1,4 +1,4 @@
-import { domainReviewRule, domainRule } from './domain-knowledge.js'
+import { domainReviewRule, domainRule } from './domain/rules.js'
 import { randomUUID } from 'node:crypto'
 import { editableDirectory } from './workflow.js'
 import { requirementFeedback } from './requirements-interview.js'

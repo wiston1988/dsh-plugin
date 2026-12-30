@@ -4,7 +4,7 @@ const structuredContent = {
   'components.md': { components: [{ id: 'orders', responsibilities: ['查询订单'], depends_on: [], external_dependencies: [], entities: [] }] },
   'entities.md': { entities: [{ id: 'order', attributes: [], relationships: [] }] },
   'rules.md': { rules: [{ id: 'BR1.1', condition: '订单存在', logic: '返回订单', onViolation: '拒绝', source: 'FR1' }] },
-  'unit-of-work-dependency.md': { units: [{ id: 'U1', depends_on: [], kind: 'service' }] },
+  'unit-of-work-dependency.md': { units: [{ id: 'U1', depends_on: [], kind: 'service', requirements: ['FR1'], domains: [] }] },
 }
 
 const mappings = {
@@ -56,4 +56,11 @@ export function fixtureImplementation(task) {
     { id: 'regression', target: 'FR1 回归验证', command: 'npm test' },
     ...units.map(unit => ({ id: unit.id, unitId: unit.id, target: `${unit.id} 验证`, command: `npm test -- ${unit.id}` })),
   ] }
+}
+
+export const mapPath = 'aidlc/memory/GLOSSARY-MAP.md'
+export const orderGlossary = 'aidlc/memory/domains/ordering/GLOSSARY.md'
+export function domainMap(...ids) {
+  const domains = ids.map(id => ({ id, name: ({ ordering: '订单', refund: '退款', login: '登录', marketing: '营销' })[id] ?? id, description: '管理对应业务' }))
+  return ['# 领域地图', '```json', JSON.stringify({ domains }), '```'].join('\n')
 }

@@ -89,7 +89,7 @@ function artifactTemplate(name, task) {
   } else if (name.endsWith('-questions.md')) sections.push('[Answer]: ')
   if (Object.hasOwn(structuredArtifacts, name)) {
     const [key, fields] = structuredArtifacts[name]
-    const arrays = ['depends_on', 'responsibilities', 'entities', 'attributes', 'relationships', 'external_dependencies']
+    const arrays = ['depends_on', 'responsibilities', 'entities', 'attributes', 'relationships', 'external_dependencies', 'requirements', 'domains']
     const row = Object.fromEntries(fields.map(field => [field, arrays.includes(field) ? [] : '']))
     sections.push('```json\n' + JSON.stringify({ [key]: [row] }) + '\n```')
   }

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { checkGlossaryChange } from '../domain-knowledge.js'
+import { glossaryTerms } from '../domain/glossary.js'
 import { decisionGraph, interviewIssues, questionDenial } from '../requirements-interview.js'
 
 function graph(...rows) {
-  return decisionGraph('## 澄清记录\n' + rows.join('\n'), 2)
+  return decisionGraph('## 澄清记录\n' + rows.join('\n'))
 }
 
 function question(id, round, parents, answer = '', basis = '') {
@@ -71,13 +71,12 @@ test('等待和跳过保留未决，不重复发问，同轮依赖禁止提问�
   }
 })
 
-test('词表按上下文区分同名词，同一上下文阻止规范名和别名冲突，允许修正历史冲突', () => {
-  const original = '## 订单上下文\n**订单状态**：订单的履约阶段。\n避免使用：状态、进度。\n'
-  assert.throws(() => checkGlossaryChange(original, original + '**订单状态**：另一含义。'), /同名词/)
-  const conflict = original + '**进度**：其他业务进度。'
-  assert.throws(() => checkGlossaryChange(original, conflict), /进度/)
-  assert.doesNotThrow(() => checkGlossaryChange(conflict, original))
-  assert.doesNotThrow(() => checkGlossaryChange(original, original + '## 项目上下文\n**进度**：已完成的工作量占比。'))
+test('同领域不同分节仍拒绝同名词及别名，跨领域可同名', () => {
+  const original = '## 订单\n**状态**：履约阶段。\n避免使用：进度。\n'
+  assert.throws(() => glossaryTerms('ordering', original + '## 其他\n**状态**：另一含义。'), /同名词/)
+  assert.throws(() => glossaryTerms('ordering', original + '**进度**：其他业务进度。'), /进度/)
+  assert.equal(glossaryTerms('ordering', original).get('ordering::状态').name, '状态')
+  assert.equal(glossaryTerms('refund', original).get('refund::状态').name, '状态')
 })
 
 test('条件分支先核对适用性再提问，前置改口后旧条件不再就绪', () => {

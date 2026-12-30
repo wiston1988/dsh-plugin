@@ -1,6 +1,6 @@
 {
   "name": "td-aidlc",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "在 DeepSeek Harness 对话中运行公司的研发流程",
   "type": "module",
   "exports": {
@@ -40,8 +40,7 @@
     "foreground.js",
     "verification.js",
     "learnings.js",
-    "domain-knowledge.js",
-    "domain-edits.js",
+    "domain/",
     "test-repair.js",
     "write-command.js"
   ],
