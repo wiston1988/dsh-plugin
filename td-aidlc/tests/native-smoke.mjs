@@ -166,38 +166,40 @@ try {
   assert.deepEqual((await continueStep()).messages, [])
   agent.session.surface.nodes = [2]
   assert.equal((await continueStep()).messages.length, 1)
-  answers.unshift({ selected: [], custom: '以服务端等待超时为准。' }, '是，接受建议', '确认写入')
+  answers.unshift({ selected: [], custom: '以服务端等待超时为准。' }, '是，接受建议')
   const interview = await run({ action: 'next' })
   assert.equal(interview.tools.td_aidlc_clarify_requirements, undefined)
   const file_path = interview.interviewFile
   const question = '登录超时是否以服务端等待超时为准？'
   const draft = fixtureDocuments(task.stage).find(doc => doc.name.endsWith('-questions.md')).content
-    .replace(/^\[Answer\]:.*$/m, `### Q1 ${question}\n建议及理由：以服务端为准，便于核对回归用例。\n[Answer]:`)
+    .replace(/^\[Answer\]:.*$/m, `### Q1 ${question}\n轮次：1\n依赖：无\n状态：待确认\n建议及理由：以服务端为准，便于核对回归用例。\n[Answer]:`)
     .replace('未决事项：无', '未决事项：Q1')
   await run({ file_path, content: draft }, 'write')
   const first = await run({ questions: [{ id: 'Q1', question,
     options: [{ label: '是，以服务端为准', description: '便于核对回归用例。' }] }] }, 'ask_user_question')
   assert.equal(first.answers[0].custom, '以服务端等待超时为准。')
   const nextQuestion = '是否沿用服务端现有超时阈值？'
-  const followup = draft.replace('[Answer]:', `[Answer]: ${first.answers[0].custom}\n\n### Q2 ${nextQuestion}\n建议及理由：沿用现有配置，减少兼容风险。\n[Answer]:`)
+  const followup = draft.replace('状态：待确认', '状态：已确认').replace('[Answer]:', `关联词表：登录超时\n关联决策：aidlc/memory/adr/0001-login-timeout.md\n[Answer]: ${first.answers[0].custom}\n\n### Q2 ${nextQuestion}\n轮次：2\n依赖：Q1\n状态：待确认\n建议及理由：沿用现有配置，减少兼容风险。\n[Answer]:`)
     .replace('未决事项：Q1', '未决事项：Q2')
   await run({ file_path, content: followup }, 'write')
+  task = (await run({ action: 'status' })).active
+  assert.equal(task.revision, interview.revision)
+  const glossary = 'aidlc/memory/GLOSSARY.md'
+  await run({ file_path: glossary, content: '# 登录词表\n\n**登录超时**：已发出登录请求且在规定时间内未收到答复。' }, 'write')
+  await run({ file_path: glossary, old_string: '规定时间', new_string: '服务端规定时间' }, 'edit')
+  assert.match(await readFile(join(workspace, glossary), 'utf8'), /服务端规定时间/)
+  const { interview: graph } = await run({ action: 'next' })
+  assert.deepEqual(graph.ready, ['Q2'])
   const second = await run({ questions: [{ id: 'Q2', question: nextQuestion,
     options: [{ label: '是，接受建议', description: '沿用现有配置，减少兼容风险。' }] }] }, 'ask_user_question')
-  const transcript = followup.replace('[Answer]:\n\n##', `[Answer]: ${second.answers[0].selected[0]}\n\n##`)
+  assert.equal(second.answers[0].selected[0], '是，接受建议')
+  const transcript = followup.replace('状态：待确认', '状态：已确认\n前置指纹：' + graph.basis.Q2).replace('[Answer]:\n\n##', `[Answer]: ${second.answers[0].selected[0]}\n\n##`)
     .replace('未决事项：Q2', '未决事项：无')
   await run({ file_path, content: transcript }, 'write')
   task = (await run({ action: 'status' })).active
-  assert.equal(task.revision, interview.revision)
-  const glossary = await run({ ...task.stageCalls.td_aidlc_record_requirement_doc,
-    path: 'aidlc/memory/GLOSSARY.md', decisionId: 'Q1', content: '# 登录词表\n\n**登录超时**：已发出登录请求且在规定时间内未收到答复。',
-  }, 'td_aidlc_record_requirement_doc')
-  assert.match(await readFile(join(workspace, glossary.path), 'utf8'), /登录超时/)
-  task = (await run({ action: 'status' })).active
   answers.unshift('确认写入')
-  const adr = await run({ ...task.stageCalls.td_aidlc_record_requirement_doc,
-    path: 'aidlc/memory/adr/0001-login-timeout.md', decisionId: 'Q1', content: '# 登录超时统一判定\n\n由登录服务记录超时结果。',
-  }, 'td_aidlc_record_requirement_doc')
+  const adr = 'aidlc/memory/adr/0001-login-timeout.md'
+  await run({ file_path: adr, content: '# 登录超时统一判定\n\n由登录服务记录超时结果。' }, 'write')
   task = (await run({ action: 'status' })).active
   for (const doc of fixtureDocuments(task.stage)) {
     if (doc.name.endsWith('-questions.md')) continue
@@ -210,7 +212,9 @@ try {
   assert.match(await readFile(join(workspace, requirements), 'utf8'), /## 功能需求/)
   const planStep = await run({ action: 'next' })
   assert.ok(planStep.approvedRequirements.includes(requirements))
-  assert.deepEqual(planStep.projectKnowledge, { glossary: glossary.path, adrs: [adr.path] })
+  assert.deepEqual(planStep.projectKnowledge, { glossary, adrs: [adr] })
+  assert.match(planStep.domainEvidence[0].content, /发出登录请求/)
+  assert.match(planStep.domainEvidence[1].content, /登录超时统一判定/)
   async function submit(stage, extra = {}) {
     for (const doc of fixtureDocuments(stage.stage)) {
       await run({ file_path: join(stage.artifactDirectory, doc.name), content: doc.content }, 'write')

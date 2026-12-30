@@ -140,7 +140,28 @@ async function harness(t, subagents = { getProvider: () => true, resolveMaxDepth
       if (denial) return denial
     }
   }
-  return { tools, run, full, send, guard, answers, questions, logs, first, agent, verify, workspace, profileDir, restart: () => apply(context) }
+  async function fileTool(name, args, failure) {
+    const exec = { name, arguments: args, token: Symbol(), agent: first, signal: new AbortController().signal }
+    const denial = guard(exec)
+    if (denial) return { error: denial }
+    const path = join(workspace, args.file_path)
+    const result = await hooks.get('tools/execute')(exec, async () => {
+      if (failure) return { isError: true, error: { message: failure } }
+      const intent = await hooks.get('fs/' + name + '-intent')(path, exec, () => undefined)
+      if (name === 'write') {
+        assert.equal(intent.kind, 'createIfAbsent')
+        await mkdir(dirname(path), { recursive: true })
+        await writeFile(path, args.content, { flag: 'wx' })
+      } else {
+        assert.equal(intent.version, (await stat(path)).mtimeMs)
+        const before = await readFile(path, 'utf8')
+        await writeFile(path, before.replace(args.old_string, () => args.new_string))
+      }
+      return { isError: false, value: { path: args.file_path } }
+    })
+    return result.isError ? { error: result.error.message } : result.value
+  }
+  return { tools, run, full, send, guard, fileTool, answers, questions, logs, first, agent, verify, workspace, profileDir, restart: () => apply(context) }
 }
 
 async function submit(h, task, extra = {}, owner) {
@@ -454,7 +475,7 @@ test('阶段调用骨架随阶段和修订更新，格式问题一次退回且�
   assert.deepEqual(rejected.artifacts, {})
 
   questions.content = fixtureDocuments(requirements.stage).find(doc => doc.name === questions.name).content
-    .replace(/^\[Answer\]:.*$/m, '### Q1 是否保留字段？\n[Answer]: 保留现有字段。')
+    .replace(/^\[Answer\]:.*$/m, '### Q1 是否保留字段？\n轮次：1\n依赖：无\n状态：已确认\n[Answer]: 保留现有字段。')
   trace.content = JSON.stringify({ ids: ids.map(row => row.id.startsWith('NFR') ? { ...row, kind: 'non-functional' } : row) })
   await h.run({ ...requirements.stageCalls.submit, summary: '已核对需求。', artifacts: documents })
   const pending = (await h.run({ action: 'status' })).active
@@ -1349,7 +1370,7 @@ test('验证失败不能被其他目标覆盖，代码变更会使待验收和�
   h.restart()
   task = await h.verify(task)
   h.answers.push('确认并继续')
-  task = await submit(h, task)
+  task = await h.full(await submit(h, task))
   assert.equal(task.stage.id, '3.1')
   const audit = join(h.workspace, 'aidlc', 'intents', task.intentDirectory, 'audit')
   const [shard] = await readdir(audit)
@@ -1690,10 +1711,10 @@ test('需求访谈直接写入文件，恢复后沿用原答并回退到已审�
   assert.equal(h.tools.has('td_aidlc_clarify_requirements'), false)
   assert.equal(h.guard({ name: 'ask_user_question' }), undefined)
   assert.equal(h.guard({ name: 'write', arguments: { file_path: step.interviewFile } }), undefined)
-  const record = args => h.run(args, h.first, 'td_aidlc_record_requirement_doc')
+  const record = ({ path, content }) => h.fileTool('write', { file_path: path, content })
   const documents = fixtureDocuments(original.stage)
   const questions = documents.find(doc => doc.name.endsWith('-questions.md'))
-  const waiting = questions.content.replace(/^\[Answer\]:.*$/m, '### Q1 支持部分取消吗？\n状态：待确认\n[Answer]:')
+  const waiting = questions.content.replace(/^\[Answer\]:.*$/m, '### Q1 支持部分取消吗？\n轮次：1\n依赖：无\n状态：待确认\n[Answer]:')
     .replace('未决事项：无', '未决事项：Q1')
   await projectFile(h, step.interviewFile, waiting)
   h.restart()
@@ -1701,29 +1722,29 @@ test('需求访谈直接写入文件，恢复后沿用原答并回退到已审�
   assert.equal(await readFile(join(h.workspace, step.interviewFile), 'utf8'), waiting)
   assert.equal(step.interviewHistoryCall, undefined)
   const report = () => h.run({ ...step.nextCall, summary: '取消范围和剩余履约已明确。', artifacts: documents })
-  const proposal = { ...step.tools.td_aidlc_record_requirement_doc,
-    path: 'aidlc/memory/GLOSSARY.md', decisionId: 'Q1', content: '部分取消。' }
+  const proposal = { path: 'aidlc/memory/GLOSSARY.md', content: '**部分取消**：取消部分商品。' }
   assert.match((await record(proposal)).error, /已回答/)
   questions.content = questions.content.replace(/^\[Answer\]:.*$/m, [
-    '### Q1 支持部分取消吗？', '建议及理由：允许，支持拆单。', '[Answer]: 可以，残余商品继续履约。',
-    '### Q2 其他商品怎么处理？', '[Answer]: 见 Q1 原答，残余商品继续履约。',
+    '### Q1 支持部分取消吗？', '轮次：1', '依赖：无', '状态：已确认', '建议及理由：允许，支持拆单。', '关联词表：部分取消', '[Answer]: 可以，残余商品继续履约。',
+    '### Q2 其他商品怎么处理？', '轮次：1', '依赖：无', '状态：已确认', '关联决策：aidlc/memory/adr/0001-partial-cancel.md', '[Answer]: 见 Q1 原答，残余商品继续履约。',
   ].join('\n'))
   await projectFile(h, step.interviewFile, questions.content)
-  const glossary = { ...step.tools.td_aidlc_record_requirement_doc,
-    path: 'aidlc/memory/GLOSSARY.md', decisionId: 'Q1', content: '# 订单词表\n\n**部分取消**：取消订单中的部分商品。' }
+  const glossary = { path: 'aidlc/memory/GLOSSARY.md', content: '# 订单词表\n\n**部分取消**：取消订单中的部分商品。' }
   const legacy = await record({ ...glossary, path: 'ordering/GLOSSARY.md' })
-  assert.match(legacy.error, /工作区共享词表/)
-  h.answers.push('暂不写入')
-  await record(glossary)
-  await assert.rejects(readFile(join(h.workspace, glossary.path)), { code: 'ENOENT' })
-  h.answers.push('确认写入')
+  assert.match(legacy.error, /未授权/)
+  const questionCount = h.questions.length
   assert.equal((await record(glossary)).path, glossary.path)
+  assert.equal(h.questions.length, questionCount)
+  const entry = (await h.run({ action: 'status' })).active.decisions.at(-1)
+  assert.equal(entry.summary, '自动更新词表')
+  assert.equal(entry.approval, undefined)
+  assert.equal(entry.sha256, digest(await readFile(join(h.workspace, glossary.path), 'utf8')))
   assert.match(await readFile(join(h.workspace, glossary.path), 'utf8'), /部分取消/)
 
   step = await next()
   h.answers.push('确认写入')
   const adr = { path: 'aidlc/memory/adr/0001-partial-cancel.md', decisionId: 'Q2', content: '# 取消按商品记录\n\n同一订单的商品可分别处理。' }
-  assert.equal((await record({ ...step.tools.td_aidlc_record_requirement_doc, ...adr })).path, adr.path)
+  assert.equal((await record(adr)).path, adr.path)
   step = await next()
   const projectKnowledge = { glossary: glossary.path, adrs: [adr.path] }
   assert.deepEqual(step.projectKnowledge, projectKnowledge)
@@ -2023,7 +2044,7 @@ test('文件门禁拒绝未决题、空白分析、无依据的免访谈和重�
   const file = docs.find(doc => doc.name.endsWith('-questions.md'))
   const original = file.content
   const write = content => submit(h, task, { artifacts: docs.map(doc => doc === file ? { ...doc, content } : doc) })
-  const question = '### Q1 允许部分取消吗？\n[Answer]: 需要再看看。\n状态：待确认'
+  const question = '### Q1 允许部分取消吗？\n轮次：1\n依赖：无\n[Answer]: 需要再看看。\n状态：待确认'
   const open = original.replace(/^\[Answer\]:.*$/m, question)
   for (const [text, issue] of [
     [open, /Q1 仍未解决/],
@@ -2038,11 +2059,15 @@ test('文件门禁拒绝未决题、空白分析、无依据的免访谈和重�
   }
   assert.equal(h.questions.length, 0)
   const resolved = original.replace(/^\[Answer\]:.*$/m, [
-    '### Q1 允许部分取消吗？', '[Answer]: 只允许整单取消。', '状态：已确认',
-    '### Q2 怎么分摊优惠？', '状态：已失效', '失效依据：Q1 明确只允许整单取消。',
+    '### Q1 允许部分取消吗？', '轮次：1', '依赖：无', '[Answer]: 只允许整单取消。', '状态：已确认',
+    '### Q2 怎么分摊优惠？', '轮次：2', '依赖：Q1', '状态：已失效', '失效依据：Q1 明确只允许整单取消。',
   ].join('\n'))
   h.answers.push('确认并继续')
-  assert.equal((await write(resolved)).stage.id, '2.5')
+  await projectFile(h, task.artifactDirectory + '/' + file.name, resolved)
+  const { interview } = await h.run({ action: 'next' })
+  assert.deepEqual(interview.recheck, ['Q2'])
+  assert.match((await write(resolved)).error, /前置指纹/)
+  assert.equal((await write(resolved.replace('依赖：Q1', '依赖：Q1\n前置指纹：' + interview.basis.Q2))).stage.id, '2.5')
 })
 
 test('审批退回后仍可直接改写澄清文件，重新确认前拒绝旧的未决结论', async t => {
@@ -2083,6 +2108,7 @@ test('旧访谈的真人原答在恢复后仍可读取，迁入文件后不再�
   const state = store.load(h.workspace)
   const active = state.tasks[task.id]
   active.revision++
+  delete active.interviewVersion
   active.history.push({ type: '需求澄清问答', stage: '1.3', at: new Date().toISOString(), session: active.owner,
     answers: [{ id: 'Q1', custom: '只允许整单取消。', settled: false }], deferred: [{ id: 'Q2', dependsOn: ['Q1'] }] })
   store.commit(state, active)
@@ -2144,7 +2170,9 @@ test('混合并行直接写入原工作区和独立工作树，保留暂存区�
         assert.deepEqual(input.files, [{ path: '.' }])
         await writeFile(join(cwd, 'code.txt'), large.replace('末行', '单元修改'))
       }
-      return fixtureAgent({ label })
+      assert.ok(h.guard({ agent: h.agent(childId), name: 'write', arguments: { file_path: join(h.workspace, 'aidlc/memory/GLOSSARY.md') } }))
+      return { result: Promise.resolve({ stopReason: 'completed', structured: {
+        outcome: 'completed', summary: '完成拆分', domainSuggestions: input.unit + ' 的领域建议' } }) }
     },
   }
   h = await harness(t, runtime)
@@ -2169,6 +2197,11 @@ test('混合并行直接写入原工作区和独立工作树，保留暂存区�
   assert.equal(task.error, undefined)
   task = await h.run((await h.run({ action: 'next' })).preferredCall)
   assert.equal(task.mode, 'parallel', JSON.stringify(h.logs))
+  assert.deepEqual(task.unitWave.results.map(item => item.domainSuggestions), ['U1 的领域建议', 'U2 的领域建议'])
+  const glossary = 'aidlc/memory/GLOSSARY.md'
+  assert.equal((await h.fileTool('write', { file_path: glossary, content: '**订单行**：单件商品的履约条目。' })).path, glossary)
+  task = (await h.full(await h.run({ action: 'status' }))).active
+  assert.equal(task.unitWave.results[1].domainSuggestions, 'U2 的领域建议')
   await writeFile(file, large.replace('第一行', '用户修改'))
   git(repo, 'add', 'code.txt')
   const staged = git(repo, 'write-tree')
@@ -2509,4 +2542,254 @@ test('发布计划缺少阶段和修订时保留内容并返回可直接重报�
   assert.equal((await h.run({ ...original, taskId: '其他任务' })).nextCall, undefined)
   assert.equal((await h.run(corrected.nextCall)).kind, 'done')
   assert.equal((await h.run(corrected.nextCall)).replayed, true)
+})
+
+test('全部阶段和子代理只消费共享词表与 ADR，重试和独立评审保留依据', async t => {
+  const prompts = []
+  let retry = true
+  const h = await harness(t, {
+    getProvider: () => true, resolveMaxDepth: () => 1,
+    startActivation(args) {
+      prompts.push([args.label, args.prompt[0].text])
+      if (retry && args.label.startsWith('编码')) {
+        retry = false
+        throw new Error('模拟首次调用失败')
+      }
+      if (args.label === '查证需求事实') return { result: Promise.resolve({ stopReason: 'completed', structured: { evidence: '已核对。' } }) }
+      return fixtureAgent(args)
+    },
+  })
+  await projectFile(h, 'docs/adr/0001-other.md', '不应带入的仓库约定')
+  await projectFile(h, 'GLOSSARY.md', '不应带入的仓库词表')
+  await projectFile(h, 'aidlc/memory/GLOSSARY.md', '**订单行**：一次购买中的单种商品。')
+  await projectFile(h, 'aidlc/memory/adr/0001-row.md', '# 订单行独立履约')
+  await h.send('/feature 查询订单')
+  let task = (await h.run({ action: 'status' })).active
+  for (const stage of routes.feature) {
+    assert.equal(task.stage.id, stage.id)
+    let step = await h.run({ action: 'next' })
+    if (step.kind === 'continue') {
+      let text = step.text
+      while (step.nextCall) {
+        step = await h.run(step.nextCall)
+        text += step.text
+      }
+      step = JSON.parse(text)
+    }
+    assert.match(step.playbook.domain, /原文路径/)
+    assert.deepEqual(step.projectKnowledge, { glossary: 'aidlc/memory/GLOSSARY.md', adrs: ['aidlc/memory/adr/0001-row.md'] })
+    assert.match(JSON.stringify(step.domainEvidence), /独立履约/)
+    assert.equal(h.tools.has('td_aidlc_record_requirement_doc'), false)
+    assert.match(step.playbook.domain, /主对话直接维护/)
+    const guard = (name, file_path) => h.guard({ name, arguments: { file_path }, token: Symbol() })
+    assert.equal(guard('edit', 'aidlc/memory/GLOSSARY.md'), undefined)
+    assert.equal(guard('write', 'aidlc/memory/adr/0002-new.md'), undefined)
+    if (stage.id === '1.3') await h.run({ ...step.tools.research_requirements, fact: '查证履约方式' })
+    if (stage.gate) h.answers.push('确认并继续')
+    if (stage.id === '2.6') {
+      task = await h.run(task.stageCalls.dispatch_units)
+      task = await h.run(task.stageCalls.integrate_units)
+    }
+    if (stage.id === '2.7') task = await h.verify(task)
+    task = await h.full(await submit(h, task, stage.id === '2.7' ? { test: { outcome: 'passed' } } : stage.id === '3.1' ? { artifacts: [] } : {}))
+    assert.equal(task.error, undefined)
+  }
+  assert.equal(task.status, 'completed')
+  assert.equal(prompts.filter(([label]) => label.startsWith('编码')).length, 2)
+  assert.ok(prompts.some(([label]) => label === '查证需求事实'))
+  assert.ok(prompts.some(([label]) => label.startsWith('评审 3.1')))
+  for (const [label, prompt] of prompts) {
+    assert.match(prompt, /单种商品/, label)
+    assert.match(prompt, /订单行独立履约/, label)
+    assert.doesNotMatch(prompt, /不应带入/, label)
+    if (label.startsWith('评审')) assert.match(prompt, /违反有效 ADR.*blocking/)
+    if (label.startsWith('编码')) assert.match(prompt, /code-generation-plan\.md/)
+  }
+})
+
+test('主对话直接创建 ADR 须批准，拒绝或审批中资料变化不落盘，替代关系重启可追溯', async t => {
+  const h = await harness(t)
+  const old = 'aidlc/memory/adr/0001-cache.md'
+  const path = 'aidlc/memory/adr/0002-live.md'
+  const source = await projectFile(h, old, '# 使用权限快照')
+  await h.send('/feature 修改鉴权策略')
+  const design = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.5')
+  const decisions = await projectFile(h, join(design.artifactDirectory, 'decisions.md'), '实时鉴权')
+  const record = (file_path = path, prior = old) => h.fileTool('write', {
+    file_path, content: '# 实时鉴权\n为立即响应撤权，接受额外开销。\n替代决定：' + prior })
+  assert.match((await record('docs/adr/0002-live.md')).error, /未授权/)
+  assert.match((await record(path, 'aidlc/memory/adr/0000-unknown.md')).error, /仍有效/)
+  assert.match((await record('aidlc/memory/adr/0001-duplicate.md')).error, /编号已使用/)
+  h.answers.push('暂不写入')
+  assert.match((await record()).error, /未写入/)
+  assert.match(h.questions.at(-1).detail, /使用权限快照/)
+  await assert.rejects(readFile(join(h.workspace, path)), { code: 'ENOENT' })
+  h.answers.push(({ id }) => { appendFileSync(source, '\n重新讨论。'); return { id, selected: ['确认写入'] } })
+  assert.match((await record()).error, /领域资料已变化/)
+  await assert.rejects(readFile(join(h.workspace, path)), { code: 'ENOENT' })
+  await writeFile(source, '# 使用权限快照')
+  h.answers.push(({ id }) => { appendFileSync(decisions, '\n仍待讨论。'); return { id, selected: ['确认写入'] } })
+  assert.match((await record()).error, /决定依据/)
+  await assert.rejects(readFile(join(h.workspace, path)), { code: 'ENOENT' })
+  await writeFile(decisions, '实时鉴权')
+  h.answers.push('确认写入')
+  assert.equal((await record()).path, path)
+  assert.equal(await readFile(source, 'utf8'), '# 使用权限快照')
+  assert.ok((await readFile(join(h.workspace, path), 'utf8')).includes('替代决定：' + old))
+  h.restart()
+  const current = await h.run({ action: 'next' })
+  assert.equal(current.projectKnowledge.supersededBy[old], path)
+  assert.match((await record('aidlc/memory/adr/0003-other.md')).error, /仍有效/)
+  assert.match((await record(old)).error, /只能新建/)
+  assert.match((await h.fileTool('edit', { file_path: path, old_string: '鉴权', new_string: '其他' })).error, /只能用 write/)
+})
+
+test('领域知识在审批时改变会撤销旧审批，评审证实的 ADR 冲突阻断推进', async t => {
+  let block = false
+  const h = await harness(t, { getProvider: () => true, resolveMaxDepth: () => 1,
+    startActivation(args) {
+      if (!block) return fixtureAgent(args)
+      return { result: Promise.resolve({ stopReason: 'completed', structured: { findings: [{
+        severity: 'blocking', artifact: 'requirements.md', finding: '违反 ADR-0001 禁止双写', remedy: '撤销双写或重议决定',
+      }] } }) }
+    } })
+  await h.send('/express 变更订单存储')
+  const task = await skip(h, (await h.run({ action: 'status' })).active)
+  const path = await projectFile(h, 'aidlc/memory/adr/0001-store.md', '# 存储策略')
+  h.answers.push(({ id }) => { appendFileSync(path, '\n禁止双写'); return { id, selected: ['确认并继续'] } })
+  const changed = await submit(h, task)
+  assert.match(changed.notice, /词表或 ADR 已变化/)
+  assert.equal(changed.stage.id, '1.3')
+  block = true
+  assert.match((await submit(h, changed)).error, /违反 ADR-0001/)
+  assert.equal(h.questions.length, 1)
+})
+
+test('编码冲突暂停恢复后仍须裁决，重试将旧冲突与真人意见交给开发代理', async t => {
+  const prompts = []
+  const h = await harness(t, { getProvider: () => true, resolveMaxDepth: () => 1,
+    startActivation(args) {
+      if (args.label.startsWith('编码')) {
+        prompts.push(args.prompt[0].text)
+        if (prompts.length === 1) return { result: Promise.resolve({ stopReason: 'completed', structured: {
+          outcome: 'conflict', summary: '实时查询违反 ADR-0001 的本地快照约定。',
+        } }) }
+      }
+      return fixtureAgent(args)
+    } })
+  await projectFile(h, 'aidlc/memory/adr/0001-cache.md', '# 保留本地快照')
+  await h.send('/express 优化权限查询')
+  const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.6')
+  h.answers.push('暂停')
+  const paused = await h.run(task.stageCalls.dispatch_units)
+  assert.equal(paused.status, 'paused')
+  assert.match(h.questions.at(-1).detail, /违反 ADR-0001/)
+  h.restart()
+  h.answers.push('恢复')
+  const resumed = await h.run({ action: 'resume', taskId: task.id })
+  assert.equal(resumed.unitWave.results[0].outcome, 'conflict')
+  h.answers.push({ choice: '重试', comment: '继续沿用本地快照' })
+  const retried = await h.run(resumed.stageCalls.integrate_units)
+  assert.equal(retried.error, undefined)
+  assert.deepEqual(h.questions.at(-1).options.map(option => option.label), ['暂停', '重试'])
+  assert.match(prompts[1], /违反 ADR-0001.*继续沿用本地快照/)
+})
+
+test('原生访谈一次问齐就绪题，拒绝提前追问、重复题号和缺少建议', async t => {
+  const h = await harness(t)
+  await h.send('/express 确认取消规则')
+  await skip(h, (await h.run({ action: 'status' })).active)
+  const step = await h.run({ action: 'next' })
+  const ask = (...ids) => h.guard({ name: 'ask_user_question', arguments: { questions: ids.map(id => ({ id })) } })
+  assert.match(ask('Q1'), /先写入/)
+  const draft = ['## 澄清记录', '### Q1 允许部分取消吗？', '轮次：1', '依赖：无', '状态：待确认', '建议及理由：支持拆单。',
+    '### Q2 允许退券吗？', '轮次：1', '依赖：无', '状态：待确认', '建议及理由：保护权益。',
+    '### Q3 分摊方式？', '轮次：2', '依赖：Q1、Q2', '状态：待确认'].join('\n')
+  await projectFile(h, step.interviewFile, draft)
+  assert.match(ask('Q1'), /一次问齐/)
+  assert.match(ask('Q1', 'Q2', 'Q3'), /一次问齐/)
+  assert.match(ask('Q1', 'Q1'), /一次问齐/)
+  assert.equal(ask('Q1', 'Q2'), undefined)
+  await projectFile(h, step.interviewFile, draft.replace('建议及理由：保护权益。', ''))
+  assert.match(ask('Q1', 'Q2'), /建议及理由/)
+})
+
+test('访谈中词表自动写入和复核，改口重启后拒绝保留 ADR 不解除阻断', async t => {
+  const h = await harness(t)
+  await h.send('/express 订单支持部分取消')
+  const task = await skip(h, (await h.run({ action: 'status' })).active)
+  const next = () => h.run({ action: 'next' })
+  let step = await next()
+  const docs = fixtureDocuments(task.stage)
+  const file = docs.find(doc => doc.name.endsWith('-questions.md'))
+  const draft = file.content.replace(/^\[Answer\]:.*$/m, [
+    '### Q1 允许部分取消吗？', '轮次：1', '依赖：无', '状态：已确认', '关联词表：部分取消', '关联决策：aidlc/memory/adr/0001-partial.md', '[Answer]: 允许部分取消。',
+    '### Q2 谁能操作？', '轮次：1', '依赖：无', '状态：待确认', '[Answer]:',
+  ].join('\n')).replace('未决事项：无', '未决事项：Q2')
+  await projectFile(h, step.interviewFile, draft)
+  const glossary = 'aidlc/memory/GLOSSARY.md'
+  const adr = 'aidlc/memory/adr/0001-partial.md'
+  const term = '## 订单上下文\n\n**部分取消**：仅取消订单中的部分商品。\n避免使用：部分作废。'
+  const record = async (path, content, extra = {}) => {
+    const result = extra.retain
+      ? await h.run({ ...step.tools.retain_requirement_doc, decisionId: 'Q1', path, reason: content })
+      : await h.fileTool('write', { file_path: path, content })
+    step = await next()
+    return result
+  }
+  const count = h.questions.length
+  assert.equal((await record(glossary, term)).path, glossary)
+  assert.equal(h.questions.length, count)
+  h.answers.push('确认写入')
+  assert.match((await h.fileTool('edit', { file_path: glossary, old_string: term, new_string: term + '\n**部分作废**：另一含义。' })).error, /订单上下文.*部分作废.*部分取消/)
+  assert.equal((await record(adr, '# 取消粒度\n\n按商品记录取消，支持部分履约。')).path, adr)
+  assert.deepEqual(step.interview.ready, ['Q2'])
+  assert.deepEqual(step.interview.documentReviews, [])
+  assert.ok(step.domainEvidence.some(item => item.content.includes('部分作废')))
+  file.content = draft.replace('待确认', '已确认').replace('[Answer]:\n', '[Answer]: 订单所有人。\n').replace('未决事项：Q2', '未决事项：无')
+  await projectFile(h, step.interviewFile, file.content)
+  assert.deepEqual((await next()).interview.documentReviews, [])
+  file.content = file.content.replace('允许部分取消。', '只允许整单取消。').replace('0001-partial.md', '0001-partial.md、aidlc/memory/adr/0002-whole.md')
+  await projectFile(h, step.interviewFile, file.content)
+  h.restart()
+  step = await next()
+  assert.deepEqual(step.interview.documentReviews.map(item => item.path), [glossary, adr])
+  const report = () => h.run({ ...step.nextCall, summary: '仅整单取消。', artifacts: docs })
+  assert.match((await report()).issues.join(), /关联文档待复核/)
+  assert.match((await record(glossary, '另一条定义')).error, /edit/)
+  h.answers.push('暂不保留')
+  assert.match((await record(adr, '其他渠道仍有部分取消。', { retain: true })).notice, /仍待复核/)
+  assert.equal(step.interview.documentReviews.length, 2)
+  const beforeRetain = h.questions.length
+  assert.equal((await record(glossary, '其他渠道仍有部分取消。', { retain: true })).retained, true)
+  assert.equal(h.questions.length, beforeRetain)
+  assert.equal(await readFile(join(h.workspace, glossary), 'utf8'), term)
+  assert.deepEqual(step.interview.documentReviews.map(item => item.path), [adr])
+  h.answers.push('确认写入')
+  const replacement = 'aidlc/memory/adr/0002-whole.md'
+  assert.equal((await record(replacement, '# 仅整单取消\n\n避免拆单账务不一致。\n替代决定：' + adr)).path, replacement)
+  assert.equal(step.projectKnowledge.supersededBy[adr], replacement)
+  assert.deepEqual(step.interview.documentReviews, [])
+  h.answers.push('确认并继续')
+  assert.equal((await report()).stage, '2.5')
+})
+
+test('编码计划阶段用原生文件工具维护词表，失败不审计，新增、修订和删除不额外审批', async t => {
+  const h = await harness(t)
+  await h.send('/express 明确订单状态含义')
+  const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
+  const file_path = 'aidlc/memory/GLOSSARY.md'
+  const count = h.questions.length
+  const content = '## 订单上下文\n\n**订单状态**：订单的履约阶段。'
+  const edit = (old_string, new_string) => h.fileTool('edit', { file_path, old_string, new_string })
+  assert.equal((await h.fileTool('write', { file_path, content }, '宿主拒绝')).error, '宿主拒绝')
+  assert.equal((await h.run({ action: 'next' })).revision, task.revision)
+  assert.equal((await h.fileTool('write', { file_path, content })).path, file_path)
+  assert.match((await edit('原文不存在', '内容')).error, /唯一匹配/)
+  const revised = content + '\n避免使用：状态。'
+  assert.equal((await edit(content, revised)).path, file_path)
+  assert.equal((await edit('\n避免使用：状态。', '')).path, file_path)
+  assert.equal(await readFile(join(h.workspace, file_path), 'utf8'), content)
+  assert.equal(h.questions.length, count)
+  assert.equal((await h.run({ action: 'next' })).revision, task.revision + 3)
 })

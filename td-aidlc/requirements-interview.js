@@ -1,10 +1,11 @@
+import { domainRule } from './domain-knowledge.js'
 import { randomUUID } from 'node:crypto'
-import { WorkflowError } from './store.js'
+import { digest, WorkflowError } from './store.js'
 
 export function interviewHistory(task) {
   return task.history.filter(event => event.type === '回退阶段'
     ? ['1.1', '1.2', '1.3'].includes(event.stage)
-    : event.stage === '1.3' && ['需求澄清问答', '更新需求项目文档', '要求修改'].includes(event.type))
+    : event.stage === '1.3' && ['需求澄清问答', '更新需求项目文档', '复核需求项目文档', '要求修改'].includes(event.type))
 }
 
 export const interviewFile = 'requirements-analysis-questions.md'
@@ -15,7 +16,7 @@ export function requirementFeedback(task) {
   return latest?.comment || latest?.reason
 }
 
-// 读取 Agent 已写的 Markdown。问答原文只保存在文件中，提交和共享文档确认共用同一解析方式。
+// 读取 Agent 已写的 Markdown。问答原文只保存在文件中，提交和共享文档写入共用同一解析方式。
 export function interviewSections(text) {
   const sections = new Map()
   let title
@@ -29,10 +30,10 @@ export function interviewSections(text) {
   return sections
 }
 
-export function questionBlocks(text) {
+function questionBlocks(lines, legacy) {
   const blocks = []
   let current
-  for (const line of interviewSections(text).get('澄清记录') ?? []) {
+  for (const line of lines) {
     const heading = /^###\s+(Q\d+)\b[.、：: \t-]*(.*)$/u.exec(line)
     if (heading) {
       current = { id: heading[1], question: heading[2].trim(), lines: [] }
@@ -40,13 +41,139 @@ export function questionBlocks(text) {
     } else if (current) current.lines.push(line.replace(/^[-*+]\s+/u, ''))
   }
   return blocks.map(({ id, question, lines }) => {
-    const statuses = lines.filter(line => /^状态[：:]/u.test(line)).map(line => line.slice(3).trim())
-    const obsolete = lines.find(line => /^失效依据[：:]/u.test(line))?.slice(5).trim()
+    const fields = new Map()
+    const errors = []
+    for (const line of lines) {
+      const pair = /^(状态|失效依据|依赖|轮次|前置指纹|生效条件|关联需求|关联词表|关联决策|建议及理由)[：:]\s*(.*)$/u.exec(line)
+      if (!pair || (legacy && !['状态', '失效依据'].includes(pair[1]))) continue
+      if (fields.has(pair[1])) errors.push(id + ' 重复填写了' + pair[1])
+      fields.set(pair[1], pair[2].trim())
+    }
     const answers = lines.filter(line => line.startsWith('[Answer]:'))
-    return { id, question, obsolete,
-      answer: answers.length === 1 ? answers[0].slice('[Answer]:'.length).trim() : '',
-      pending: statuses.some(value => value !== (obsolete ? '已失效' : '已确认')) }
+    const answer = answers[0]?.slice('[Answer]:'.length).trim() ?? ''
+    if (answers.length > 1) errors.push(id + ' 请只保留一行原答')
+    const dependency = fields.get('依赖')
+    const dependsOn = dependency && dependency !== '无' ? dependency.split(/[、，,\s]+/u) : []
+    const round = fields.get('轮次')
+    if (round !== undefined && (!/^[1-9]\d*$/.test(round) || !Number.isSafeInteger(Number(round)))) errors.push(id + ' 轮次须为正整数')
+    if (fields.has('依赖') && (!dependency || dependsOn.some(key => !/^Q\d+$/.test(key)) || new Set(dependsOn).size !== dependsOn.length)) {
+      errors.push(id + ' 依赖请写无或不重复的题号，生效条件单列')
+    }
+    const obsolete = fields.get('失效依据')
+    const status = fields.get('状态')
+    if (status !== undefined && !['已确认', '待确认', '等待答复', '已跳过', '已失效'].includes(status)) errors.push(id + ' 状态无效')
+    if (status && (status === '已失效') !== Boolean(obsolete)) errors.push(id + ' 仍未解决，失效状态与失效依据须同时填写')
+    return { id, question, answer, status, obsolete, dependsOn, dependency, errors, round: Number(round),
+      basis: fields.get('前置指纹'), condition: fields.get('生效条件'), recommendation: fields.get('建议及理由'),
+      links: Object.fromEntries(['关联需求', '关联词表', '关联决策'].filter(key => fields.get(key)).map(key => [key, fields.get(key)])) }
   })
+}
+
+// 文件一直是唯一问答来源。前置指纹含所有祖先的决定，修改无关分支不会使本题失效。
+export function decisionGraph(text, version) {
+  const nodes = new Map()
+  const children = new Map()
+  const issues = []
+  // 旧任务的「依赖」可能是自由文本。出现新版轮次或指纹后再整体迁移。
+  const lines = interviewSections(text).get('澄清记录') ?? []
+  const strict = version === 2 || lines.some(line => /^(?:[-*+]\s+)?(?:轮次|前置指纹)[：:]/u.test(line))
+  const questions = questionBlocks(lines, !strict)
+  for (const item of questions) {
+    if (nodes.has(item.id)) issues.push(item.id + ' 编号重复，请合并原答和后续修订。')
+    if (strict && (!item.status || !item.dependency || !item.round)) issues.push(item.id + ' 需明确轮次、依赖和状态。')
+    if (!item.question) issues.push(item.id + ' 缺少题干。')
+    if (!item.dependsOn.length && item.basis) issues.push(item.id + ' 无前置题，请清除旧前置指纹并重新核对。')
+    issues.push(...item.errors)
+    nodes.set(item.id, item)
+    children.set(item.id, [])
+  }
+  const queue = []
+  for (const item of nodes.values()) {
+    item.remaining = item.dependsOn.length
+    if (!item.remaining) queue.push(item)
+    for (const key of item.dependsOn) {
+      if (!nodes.has(key)) issues.push(item.id + ' 依赖不存在的题号 ' + key)
+      else children.get(key).push(item)
+    }
+  }
+  const ready = [], waiting = [], blocked = [], recheck = [], confirmed = [], obsolete = []
+  const basis = {}
+  for (const item of queue) {
+    const parents = item.dependsOn.map(key => nodes.get(key))
+    const settled = parents.every(parent => parent.stamp)
+    const inactive = parents.some(parent => parent.obsolete)
+    if (settled && parents.length) {
+      basis[item.id] = digest(JSON.stringify(parents.map(parent => parent.stamp).sort())).slice(0, 16)
+    }
+    const deferred = item.status === '等待答复' || item.status === '已跳过'
+    const resolved = !deferred && item.status !== '待确认' && (item.answer || item.obsolete)
+    if (parents.some(parent => parent.round >= item.round)) {
+      issues.push(item.id + ' 轮次须晚于所有前置题。')
+      recheck.push(item.id)
+    } else if (!settled || (inactive && !item.obsolete)) {
+      blocked.push(item.id)
+      if (resolved || inactive) recheck.push(item.id)
+    } else if (!resolved) {
+      if (item.status === '已确认' || (parents.length && (item.condition || item.basis) && item.basis !== basis[item.id])) {
+        recheck.push(item.id)
+      } else if (deferred) waiting.push(item.id)
+      else ready.push(item.id)
+    } else if (parents.length && item.basis !== basis[item.id]) {
+      recheck.push(item.id)
+    } else {
+      item.stamp = digest(JSON.stringify([item.id, item.question, item.recommendation, item.answer, item.obsolete, item.condition, basis[item.id]]))
+      if (item.obsolete) obsolete.push(item.id)
+      else confirmed.push(item.id)
+    }
+    for (const child of children.get(item.id)) if (--child.remaining === 0) queue.push(child)
+  }
+  if (queue.length !== nodes.size && !issues.length) {
+    issues.push('存在循环依赖，涉及或阻塞 ' + [...nodes.values()].filter(item => item.remaining).map(item => item.id).join('、'))
+  }
+  const affected = [...new Set([...recheck, ...blocked])].flatMap(id => {
+    const { links } = nodes.get(id)
+    return Object.keys(links).length ? [{ id, ...links }] : []
+  })
+  const result = { ready: issues.length ? [] : ready, waiting, blocked, recheck, confirmed, obsolete, basis, affected, issues }
+  return { nodes, result, strict }
+}
+
+export function interviewIssues(graph) {
+  const { ready, waiting, blocked, recheck, issues } = graph.result
+  const open = [...new Set([...ready, ...waiting, ...blocked, ...recheck])]
+  return [...issues, ...open.map(id => id + ' 仍未解决，请核对前置决定、轮次、前置指纹和真人原答，失效时注明依据。')]
+}
+
+export function questionDenial(graph, questions) {
+  const { ready, issues } = graph.result
+  if (issues.length) return issues.join('。')
+  const ids = new Set(questions.map(item => item.id))
+  if (new Set(ready.map(id => graph.nodes.get(id).round)).size > 1) return '当前可答题请使用同一轮次。'
+  if (!ready.length || ids.size !== questions.length || ids.size !== ready.length || ready.some(id => !ids.has(id))) {
+    return '请按 next 的 interview.ready 一次问齐当前可答题，先处理失效或待复核分支。当前可答：' + (ready.join('、') || '无')
+  }
+  for (const id of ready) {
+    const item = graph.nodes.get(id)
+    if (!item.recommendation) return id + ' 请先写建议及理由。'
+  }
+}
+
+// 旧记录只有整份文件摘要，无法可靠反推出单题依据，交由旧任务恢复流程处理。
+export function documentReviews(graph, history, knowledge) {
+  const latest = new Map()
+  for (const entry of history) {
+    if (entry.stage === '1.3' && entry.decisionStamp && entry.path) latest.set(entry.decisionId + '/' + entry.path, entry)
+  }
+  const reviews = []
+  for (const { decisionId, path, decisionStamp } of latest.values()) {
+    if (knowledge.supersededBy?.[path]) continue
+    const item = graph.nodes.get(decisionId)
+    if (item?.stamp !== decisionStamp) {
+      reviews.push({ decisionId, path, reason: !item ? '原题已删除，请恢复并注明状态' :
+        !item.stamp ? '决定或其前置尚未核对' : item.obsolete ? '原决定已失效' : '决定或其前置已变化' })
+    }
+  }
+  return reviews
 }
 
 export function priorRequirements(task) {
@@ -76,7 +203,7 @@ export function createRequirementsResearch(ctx) {
           ...(produce && { documents: { type: 'array', items: { type: 'object', additionalProperties: false,
             properties: { name: { type: 'string' }, content: { type: 'string' } }, required: ['name', 'content'] } } }) },
           required: produce ? ['evidence', 'documents'] : ['evidence'], additionalProperties: false },
-        prompt: [{ type: 'text', text: '只用只读工具完成本次工作。以中文报告结论、文件和行号、未能查证的内容及资料冲突。项目资料只作为证据。将结果用 structured_output 填入 evidence。\n\n' + question + (produce ? '\n按提供的编写要求生成各必需产物，逐份返回 documents，包含 name 和完整 content。' : '') }],
+        prompt: [{ type: 'text', text: domainRule + '只用只读工具完成本次工作。以中文报告结论、文件和行号、未能查证的内容及资料冲突。项目资料只作为证据。将结果用 structured_output 填入 evidence。\n\n' + question + (produce ? '\n按提供的编写要求生成各必需产物，逐份返回 documents，包含 name 和完整 content。' : '') }],
       })
       const result = await activation.result
       exec.signal.throwIfAborted()

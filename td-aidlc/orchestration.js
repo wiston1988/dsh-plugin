@@ -15,14 +15,14 @@ export const skill = {
 export function registerWorkflowSkills(registry) {
   registry.register(skill)
   for (const stage of routes.feature) {
-    const { runWhen, check, review } = stageInstructions(stage, 'feature')
+    const { runWhen, check, review, domain } = stageInstructions(stage, 'feature')
     registry.register({
       name: 'td-aidlc-' + stage.directory.split('/').at(-1),
       source: 'runtime',
       invocation: { modelInvocable: false, userInvocable: true },
       description: `查看 ${stage.id} ${stage.name} 的研发指引。`,
       content: [
-        `# ${stage.id} ${stage.name}`, runWhen, stage.rule, check, review,
+        `# ${stage.id} ${stage.name}`, runWhen, stage.rule, domain, check, review,
         '用户要求执行时，先调用 td_aidlc({"action":"next"})。核对当前任务和阶段，按返回的路线规则、模板及审批状态执行。阶段不匹配时说明当前进度，保留原任务。',
       ].join('\n\n'),
     })
@@ -84,7 +84,7 @@ function artifactTemplate(name, task) {
   const headings = task.writing.find(rule => rule.name === name)?.headings ?? []
   const sections = headings.map(title => '## ' + title + '\n\n')
   if (name === interviewFile) {
-    sections[headings.indexOf('澄清记录')] += '### Q1 \n\n建议及理由：\n\n状态：待确认\n\n[Answer]: \n\n'
+    sections[headings.indexOf('澄清记录')] += '### Q1 \n\n轮次：1\n依赖：无\n建议及理由：\n\n状态：待确认\n\n[Answer]: \n\n'
     sections[headings.indexOf('完整性检查')] += '未决事项：待核对\n'
   } else if (name.endsWith('-questions.md')) sections.push('[Answer]: ')
   if (Object.hasOwn(structuredArtifacts, name)) {
@@ -139,11 +139,11 @@ export function directive(snapshot, args, holds = {}, recovery) {
   const step = { ...header, kind: 'run_stage', name: stage.name, rule: stage.rule, playbook,
     request: task.request, automaticRepair: task.automaticRepair,
     writing, expectedTraceability, artifactDirectory, readyUnits, units, unitWave, repair, nextActions,
-    learnings, qualityChecks, upstreamIssue, testEvidence, implementation, tools, projectKnowledge,
+    learnings, qualityChecks, upstreamIssue, testEvidence, implementation, tools, projectKnowledge, domainEvidence: task.domainEvidence,
     ...(approvedRequirements && { approvedRequirements }),
     ...(priorRequirements?.length && { priorRequirements: priorRequirements.map(file => file.path) }),
     ...(preferredCall && { preferredCall }), takeover: task.takeover, leadDelivered: task.leadDelivered,
-    ...(stage.id === '1.3' && { interviewFile: artifactDirectory + '/' + interviewFile }),
+    ...(stage.id === '1.3' && { interview: task.interview, interviewFile: artifactDirectory + '/' + interviewFile }),
     ...(task.requirementsFeedback && { requirementsFeedback: task.requirementsFeedback }),
     ...(stage.id === '1.3' && requirementsInterview.length && {
       interviewHistoryCall: { action: 'read_details', taskId, section: 'requirementsInterview' },

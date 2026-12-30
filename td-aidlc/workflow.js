@@ -105,8 +105,8 @@ function stageCallsFor(task, stage) {
   const stageRevision = { stage: stage.id, revision: task.revision }
   if (stage.id === '1.3') {
     const interview = { taskId: task.id, revision: task.revision }
+    calls.retain_requirement_doc = { ...interview, action: 'retain_requirement_doc', path: '', decisionId: '', reason: '' }
     calls.research_requirements = { ...interview, action: 'research_requirements', fact: '' }
-    calls.td_aidlc_record_requirement_doc = { ...interview, path: '', decisionId: '', content: '' }
   } else if (task.artifacts['1.3'] && routes[task.route].indexOf(stage) > routes[task.route].findIndex(step => step.id === '1.3')) {
     calls.rewind_requirements = { taskId: task.id, action: 'rewind', stage: '1.3', reason: '' }
   }
@@ -168,7 +168,7 @@ export function taskView(task) {
     unitScopes: task.unitScopes ?? [],
     takeover: task.takeover ?? null,
     unitWave: task.unitWave ? { units: task.unitWave.units, mode: task.unitWave.mode, landed: Boolean(task.unitWave.landed),
-      results: task.unitWave.items?.map(({ id, summary, outcome, tree }) => ({ id, summary, outcome, cwd: tree?.cwd ?? null })) } : null,
+      results: task.unitWave.items?.map(({ id, summary, outcome, tree, domainSuggestions }) => ({ id, summary, outcome, ...(domainSuggestions && { domainSuggestions }), cwd: tree?.cwd ?? null })) } : null,
     learningCandidate: task.learningCandidate ?? null,
     learningProposals: task.learningProposals ?? [],
     memoryPath: stage && task.intentDirectory ? stageMemoryPath(task, stage) : null,
