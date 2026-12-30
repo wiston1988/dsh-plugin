@@ -1,3 +1,4 @@
+import { testingPlan } from './testing.js'
 import { createHash } from 'node:crypto'
 import { isUtf8 } from 'node:buffer'
 import { lstat, readdir, readFile, readlink, realpath } from 'node:fs/promises'
@@ -127,7 +128,7 @@ export function implementationPlan(input, task, scopes, issues) {
       }
       if (command.length > 4000 || (check?.command !== undefined && check.command !== '' && !command)) {
         problem(key + '.command', field + '.command 需要有效的命令。')
-      } else if (unitId !== undefined && !command) {
+      } else if (unitId !== undefined && !command && !(task.testingVersion && check?.acceptance?.length && !input.tdd)) {
         problem(key + '.command', '验证目标 ' + id + ' 属于单元 ' + unitId + '，请填写 implementation.checks 中该目标的 command。')
       }
       ids.add(id)
@@ -173,9 +174,18 @@ export function implementationPlan(input, task, scopes, issues) {
     !checks.some(check => check.id === reproductionCheckId && check.command))) {
     problem('reproductionCheckId', '仅缺陷修复可指定 reproductionCheckId，且须引用有可执行命令的验证目标。')
   }
+  const testing = errors.length ? {} : testingPlan(input, task, checks, problem, isProjectPath)
+  if (testing.tdd) {
+    for (const { id, testPath, unitId } of checks.filter(check => isProjectPath(check.testPath))) {
+      const files = unitPaths.find(unit => unit.id === unitId)?.paths
+      if (excluded(testPath) || (files?.length && !files.some(path => covers(path, testPath)))) {
+        problem('checks.' + id + '.testPath', id + ' 测试文件须位于本单元写入范围内，且不能作为生成物排除。')
+      }
+    }
+  }
   if (issues) issues.push(...errors)
   else if (errors.length) throw new WorkflowError(errors.map(error => error.message).join('\n'), { cause: new AggregateError(errors) })
-  return { paths, ...(scope && { scope }), ...(newPaths === undefined ? {} : { newPaths }), unitPaths, testRepairPaths, generatedPaths,
+  return { ...testing, paths, ...(scope && { scope }), ...(newPaths === undefined ? {} : { newPaths }), unitPaths, testRepairPaths, generatedPaths,
     ...(sourceRoots === undefined ? {} : { sourceRoots }), ...(writeCommands === undefined ? {} : { writeCommands }),
     ...(diagnosis && { diagnosis }), ...(reproductionCheckId === undefined ? {} : { reproductionCheckId }), checks }
 }

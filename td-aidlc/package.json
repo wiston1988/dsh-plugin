@@ -1,6 +1,6 @@
 {
   "name": "td-aidlc",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "在 DeepSeek Harness 对话中运行公司的研发流程",
   "type": "module",
   "repository": {
@@ -34,6 +34,9 @@
     "locale/*.json",
     "icon.svg",
     "artifact-rules.js",
+    "engineering.js",
+    "testing.js",
+    "red-green.js",
     "artifact-checks.js",
     "stage-playbooks.js",
     "reviewer.js",

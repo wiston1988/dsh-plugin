@@ -2,6 +2,7 @@ import { needsTriage, reverseFile, reverseStages, triageTemplate, triageRule } f
 import { diagnosisPhase, diagnosisTemplate, measurementTemplate, reproductionIds } from './bug-diagnosis.js'
 import { stageInstructions } from './stage-playbooks.js'
 import { writingFor } from './artifact-rules.js'
+import { acceptanceFor } from './testing.js'
 import { readyUnits, skippedDependency } from './unit-execution.js'
 import { stageMemoryPath } from './learnings.js'
 import { releaseFields } from './release-plan.js'
@@ -158,6 +159,7 @@ function stageCallsFor(task, stage, reproduction, dependencyBlock) {
       ...(stage.id !== '1.1' && { fact: '' }) }
   }
   if (stage.id === '1.2' && !task.stageLeads?.['1.2']) calls.discover_practices = { action: 'discover_practices', revision, collaborators: task.route === 'feature' }
+  if (stage.id === '1.5') calls.explore_interfaces = { action: 'explore_interfaces', taskId: task.id, revision, fact: '' }
   const stageRevision = { stage: stage.id, revision: task.revision }
   if (stage.id === '1.3') {
     const interview = { taskId: task.id, revision: task.revision }
@@ -174,10 +176,13 @@ function stageCallsFor(task, stage, reproduction, dependencyBlock) {
     submit.release = Object.fromEntries(Object.keys(releaseFields).map(field => [field, []]))
   }
   if (stage.id === '2.5') {
+    if (task.units?.length) calls.rewind_units = { taskId: task.id, action: 'rewind', stage: '1.6', reason: '' }
     const unitIds = (task.units ?? []).filter(unit => !unit.completion).map(unit => unit.id)
     submit.implementation = {
       scope: '',
-      checks: unitIds.length ? unitIds.map(unitId => ({ id: '', target: '', unitId, command: '' })) : [{ id: '', target: '' }],
+      checks: unitIds.length ? unitIds.map(unitId => ({ id: '', target: '', unitId, command: '',
+        ...(task.testingVersion && { acceptance: task.units.find(unit => unit.id === unitId).acceptance }) }))
+        : [{ id: '', target: '', ...(task.testingVersion && { acceptance: acceptanceFor(task) }) }],
       ...(task.repairInProgress && task.repairs?.at(-1)?.sourceRoots?.length
         ? { sourceRoots: task.repairs.at(-1).sourceRoots } : {}),
 
@@ -242,7 +247,7 @@ export function taskView(task, source) {
     implementation: task.implementation ?? null,
     automaticRepair: task.automaticRepair !== false,
     repair: task.repairInProgress ? task.repairs?.at(-1) : null,
-    writing: task.status === 'completed' ? [] : writingFor(stage, task.route),
+    writing: task.status === 'completed' ? [] : writingFor(stage, task.route, task.engineeringVersion),
     pending: task.pending ? { files: task.pending.files.map(file => file.path), summary: task.pending.summary, outcome: task.pending.outcome ?? null } : null,
     testRisk: task.testRisk ?? null,
     artifacts: task.artifacts,

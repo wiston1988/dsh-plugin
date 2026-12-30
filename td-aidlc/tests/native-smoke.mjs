@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { installAnchor, publishedHost } from './host.js'
 import * as plugin from '../index.js'
-import { fixtureDocuments, fixtureImplementation, mapPath, domainMap } from './fixtures.js'
+import { testGaps, observable, fixtureDocuments, fixtureImplementation, mapPath, domainMap } from './fixtures.js'
 
 const harnessRoot = new URL('../../../deepseek-harness/', import.meta.url)
 const requireFromDsh = createRequire(installAnchor)
@@ -399,9 +399,9 @@ try {
   assert.equal(correction.error, undefined)
   assert.equal(correction.nextCall.reportId, step.nextCall.reportId)
   step = await report()
-  const checks = [{ id: 'migrate', target: '验证迁移后的模块', cwd: 'td-oper-mcp',
+  const checks = [{ id: 'migrate', acceptance: observable, target: '验证迁移后的模块', cwd: 'td-oper-mcp',
     command: "node -e \"require('node:assert').equal(require('./internal/handler'), 42)\"" }]
-  step = await report({ implementation: { scope: '新建 td-oper-mcp 并迁移旧服务处理器。', checks } })
+  step = await report({ implementation: { ...testGaps, scope: '新建 td-oper-mcp 并迁移旧服务处理器。', checks } })
   assert.equal(step.stage, '2.6')
   const takeover = await run(step.preferredCall)
   assert.equal(takeover.takeover.id, 'task')
@@ -435,9 +435,9 @@ try {
   step = await lightTriage('已定位订单服务。')
   step = await report()
   const replay = events => "node -e \"require('node:assert').equal(require('./refund')(" + events + "), 1)\""
-  step = await report({ implementation: { scope: '订单返券', diagnosis: { kind: 'functional', originalCheckId: 'both' },
+  step = await report({ implementation: { ...testGaps, scope: '订单返券', diagnosis: { kind: 'functional', originalCheckId: 'both' },
     reproductionCheckId: 'twice', checks: [
-      { id: 'twice', target: '最小重放', command: replay('[1,1]') },
+      { id: 'twice', acceptance: observable, target: '最小重放', command: replay('[1,1]') },
       { id: 'both', target: '双端重复投递', command: replay('[1,1,1]') },
     ] } })
   for (const checkId of ['both', 'twice']) {
@@ -470,7 +470,46 @@ try {
   step = await report({ test: { diagnosis: { cleanup: '未使用探针', regression: '两项重放修复前失败、修复后通过', prevention: '保留重复事件断言' } } })
   assert.equal(step.stage, '3.1')
   assert.equal(answers.length, 0)
-  console.log(`DSH ${useProgram ? 'PTC' : '原生'} 工具管线、阶段目录直写、问答、经验读取、阶段检查与发布计划落盘通过`)
+  await run({ ...step.nextCall, summary: '返券验收完成。', release: last.release })
+  // 模拟开发者写入文件，红绿判断、命令和输出捕获均走真实宿主。
+  const phases = []
+  ctx.provide('subagents', { getProvider: () => true, resolveMaxDepth: () => 1,
+    async startActivation({ label, prompt, cwd }) {
+      const done = structured => ({ result: Promise.resolve({ stopReason: 'completed', structured }) })
+      if (label.startsWith('评审')) return done({ findings: [] })
+      const { cycle } = JSON.parse(prompt[0].text.split('\n').at(-1))
+      phases.push(cycle.phase + cycle.check.id)
+      const i = Number(cycle.check.id.at(-1))
+      if (cycle.phase === 'red') {
+        await writeFile(join(cwd, cycle.check.testPath),
+          `require('node:assert').equal(require('./query')(${i}), ${i}, 'order-${i}')`)
+      } else await writeFile(join(cwd, 'query.js'), `module.exports = id => id <= ${i} ? id : -1`)
+      return done({ outcome: 'completed', summary: '完成当前订单断言或实现。' })
+    } })
+  await writeFile(join(workspace, 'query.js'), 'module.exports = () => -1')
+  answers.push('开始', '确认并继续', '确认并继续', '确认并继续')
+  await run({ action: 'start', route: 'express', title: '查询订单', request: '用 TDD 逐项实现查询。' })
+  step = await lightTriage('已核对订单查询入口。')
+  step = await report()
+  step = await report({ implementation: { tdd: true, scope: '订单查询', checks: [
+    ...observable.map((item, i) => ({ id: 'case' + i, target: item, acceptance: [item], seam: '订单查询接口',
+      expected: '需求样例 ' + i, mockSource: '真实模块', testPath: 'case' + i + '.js', redSignal: 'order-' + i,
+      command: 'node case' + i + '.js' })),
+    { id: 'suite', kind: 'suite', target: '运行全部订单用例', command: 'node case0.js && node case1.js' },
+  ], typecheckGap: '纯 JavaScript 工程未配置类型检查' } })
+  const wave = await run(step.preferredCall)
+  assert.deepEqual(phases, ['redcase0', 'greencase0', 'redcase1', 'greencase1'], JSON.stringify(wave.unitWave))
+  await run(wave.stageCalls.integrate_units)
+  step = await run({ action: 'next' })
+  step = await report()
+  assert.equal(step.stage, '2.7')
+  const runs = await run(step.tools.run_verification)
+  assert.deepEqual(runs.verification.map(item => item.outcome), ['passed', 'passed', 'passed'])
+  step = await run({ action: 'next' })
+  step = await report({ test: { outcome: 'passed' } })
+  assert.equal(step.stage, '3.1')
+  assert.equal(answers.length, 0)
+  console.log(`DSH ${useProgram ? 'PTC' : '原生'} 工具管线、阶段目录直写、问答、经验读取、阶段检查、发布计划落盘与 TDD 逐项红绿验证通过`)
 } finally {
   await ctx.fiber.dispose()
   await rm(dir, { recursive: true, force: true })
