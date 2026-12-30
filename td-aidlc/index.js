@@ -1,4 +1,5 @@
 import { newTask, prepareQueue, queueDetail, queueView, startNext } from './task-queue.js'
+import { expressGraph, recordDecisions, requireDecisions } from './express-decisions.js'
 import { isLightweight, directCoding, needsFixEvidence, prepareLightweight, requirementsDocument, changeDocument } from './lightweight.js'
 import { architectureParameters, createArchitecture } from './architecture.js'
 import { runCycles } from './red-green.js'
@@ -15,7 +16,7 @@ import { createIntentStore } from './intent-store.js'
 import { focusedReport, needsTriage, reverseFile, reverseModes, reverseStages, triageTemplate, triageResult, triageRule, triageStates } from './triage.js'
 import { createCodeKb, identifyCodebase, scanScope } from './codekb.js'
 import { configurationIssues, releaseFields, renderReleasePlan } from './release-plan.js'
-import { allowsWriteCommandPath, canDispatchUnits, isVerificationStage, routeLabels, routes, editableDirectory, verificationRecovery,
+import { allowsWriteCommandPath, canDispatchUnits, canUpgradeRoute, isVerificationStage, routeLabels, routes, editableDirectory, verificationRecovery,
   reproductionBlock, reproductionFor, reverseStage, stageOf, taskView } from './workflow.js'
 import { submissionFiles, writingFor } from './artifact-rules.js'
 import { headings, requiredCoverage, submissionDocumentIssues, workUnits } from './artifact-checks.js'
@@ -45,10 +46,10 @@ const templateDirectory = join('aidlc', 'memory', 'templates')
 const testLabels = { passed: '通过', failed: '失败', unverified: '未验证' }
 const ordinaryTools = new Set(['read', 'read_image', 'glob', 'grep', 'run_code', 'ask_user_question', 'update_plan', 'todo_write', 'readonly_bash',
   'structured_output', 'job_kill', 'job_list', 'job_output', toolName])
-const actions = ['next', 'report', 'status', 'start', 'triage', 'block_task', 'architecture', 'rank_architecture', 'pause', 'resume', 'rewind', 'submit', 'review', 'complete_unit',
+const actions = ['next', 'report', 'status', 'start', 'triage', 'block_task', 'architecture', 'rank_architecture', 'pause', 'resume', 'rewind', 'upgrade_route', 'submit', 'review', 'complete_unit',
   'dispatch_unit', 'dispatch_units', 'integrate_units', 'discard_unit_wave', 'discover_practices', 'note_memory', 'propose_learning', 'remember', 'check_codekb', 'analyze_reverse', 'run_verification',
   'read_verification_output', 'read_details', 'begin_fix', 'record_diagnosis', 'amend_plan', 'run_write_command', 'recover_verification', 'set_repair_mode',
-  'research_requirements', 'retain_requirement_doc', 'explore_interfaces']
+  'record_decisions', 'research_requirements', 'retain_requirement_doc', 'explore_interfaces']
 const description = '公司研发流程使用 td-aidlc 技能。/architecture 只做架构体检，先调用 td_aidlc({"action":"architecture"})，可用 request 指定方向。实施、修复、继续研发任务时先加载该技能，首次调用 td_aidlc({"action":"next"})，按引擎返回的指令工作。普通问答和只读分析直接回答。'
 
 const string = { type: 'string' }
@@ -80,6 +81,9 @@ const parameters = spec({
   stage: { ...string, description: '跳过时传 skipCall 中的当前阶段编号；rewind 传目标阶段编号。' },
   revision: { type: 'integer', description: 'submit、run_verification、阶段观察、经验提议和工作单元使用当前任务的修订号。独立 remember 不传修订号。' },
   key: string, decisionId: string,
+  decisions: { type: 'array', description: '快速路线 2.5 增量登记问题或原答，按题号更新。',
+    items: spec({ id: string, question: string, recommendation: string, dependsOn: { type: 'array', items: string },
+      condition: string, domainConflict: string, answer: string, obsolete: string, waiting: { type: 'boolean' } }, ['id']) },
   reason: { ...string, description: '跳过原因或 retain_requirement_doc 复核保留理由。' },
   fact: { ...string, description: '需求查证、专项逆向的具体问题，或接口探索的调用方、约束、依赖和源码位置。' },
   collaborators: { type: 'boolean', description: '逆向时是否在开发扫描后启动架构综合子代理。' },
@@ -91,7 +95,8 @@ const parameters = spec({
   observation: spec({ text: string, topic: { type: 'string', enum: observationTopics } }, ['text', 'topic']),
   implementation: spec({
     risk: { ...string, description: '轻量任务涉及资金、权限、安全或表结构时填写风险和复核重点。' },
-    tdd: { type: 'boolean', description: '选择 TDD 时按检查顺序逐行为执行先红后绿。' },
+    tdd: { type: 'boolean', description: '快速路线默认开启 TDD，按检查顺序逐行为执行先红后绿。' },
+    nonBehaviorReason: { ...string, description: '仅 express 非行为变更关闭 TDD 时，说明为何不改变可观察行为。' },
     typecheckGap: string, suiteGap: string,
     scope: { ...string, description: '实施范围，写明目标及主要项目、模块或目录。' },
     paths: { type: 'array', items: string, description: '可选的文件提示或并行交付范围。子仓库内的文件须带上子仓库目录前缀，与文件工具使用的路径一致。' },
@@ -1603,6 +1608,16 @@ export function apply(ctx) {
       }
       return blockTask(state, current, required(args.reason, '阻塞原因', 1600), exec)
     }
+    if (args.action === 'record_decisions') {
+      if (current.route !== 'express' || stageOf(current).id !== '2.5' || current.pending ||
+        args.taskId !== current.id || args.revision !== current.revision) {
+        throw new WorkflowError('请用快速路线 2.5 当前修订的 record_decisions 调用。')
+      }
+      current.expressDecisions = recordDecisions(current.expressDecisions, args.decisions, required)
+      event(current, '更新快速路线业务决定', session, { stage: '2.5', questions: args.decisions.map(item => item.id) })
+      store.commit(state, current)
+      return taskView(current)
+    }
     if (args.action === 'explore_interfaces') {
       if (stageOf(current).id !== '1.5' || current.pending || args.taskId !== current.id || args.revision !== current.revision) {
         throw new WorkflowError('请使用 next 返回的当前 1.5 接口探索参数。')
@@ -1627,6 +1642,33 @@ export function apply(ctx) {
     if (args.action === 'review' && args.taskId !== undefined
       && (args.taskId !== current.id || args.revision !== undefined && args.revision !== current.revision)) {
       throw new WorkflowError('待确认任务已变化，请重新查询 next。')
+    }
+    if (args.action === 'upgrade_route') {
+      if (!canUpgradeRoute(current) || args.taskId !== current.id || args.revision !== current.revision) {
+        throw new WorkflowError('请使用已分流的 express 任务当前修订的 upgrade_route 调用。正在执行的工作单元须先结束。')
+      }
+      const reason = required(args.reason, '升级原因', 1600)
+      const stage = stageOf(current).id
+      const index = routes.feature.findIndex(item => item.id === (current.triage.mode === 'light' ? '1.2' : '1.1'))
+      const target = routes.feature[index].id
+      const question = `将「${current.title}」从 express 升级为 feature？`
+      const detail = `${reason}\n\n从 ${stage} 转到 ${target}。保留任务、文档和已有代码，按完整路线重新确认需求、计划和验证结果。`
+      const answer = await ask(exec, question, [['升级', '在当前任务继续完整流程。'], ['保留快速路线', '保持原阶段和进度。']],
+        detail, { intent: { kind: 'approval', approve: '升级', reject: '保留快速路线', display: { question: { en: question }, detail: { en: detail } } } })
+      if (answer.choice !== '升级') return { ...taskView(current), notice: '未升级，保留当前快速路线和进度。' }
+
+      // 只沿用任务身份、分流和历史，防止同编号阶段复用轻量计划、写入权限或验证证据。
+      const { id, title, request, intentDirectory, owner, startMessageId, revision, history, triage,
+        expressDecisions, automaticRepair, learningProposals, learningCandidate } = current
+      const upgraded = { id, title, request, intentDirectory, owner, startMessageId, revision, history, triage,
+        queueId: current.queueId, queuePlan: current.queuePlan, queueRequest: current.queueRequest,
+        expressDecisions, automaticRepair, learningProposals, learningCandidate,
+        status: 'active', route: 'feature', index, artifacts: {},
+        routeUpgrade: { historyIndex: history.length, reason, preparation: current.preparation,
+          files: Object.values(current.artifacts).flat().map(file => file.path) } }
+      event(upgraded, '路线升级', session, { stage, reason, approval: answer.choice, summary: `express → feature，进入 ${target}` })
+      store.commit(state, upgraded)
+      return taskView(upgraded)
     }
     if (args.action === 'pause') {
       if (args.taskId !== undefined && args.taskId !== current.id) throw new WorkflowError('要暂停的任务与当前对话的任务不一致。')
@@ -1688,6 +1730,7 @@ export function apply(ctx) {
       }
       if (reset.has('1.6')) delete current.units
       if (reset.has('1.1')) {
+        delete current.expressDecisions
         delete current.triage
         delete current.codebaseScan
         delete current.scanRepoPath
@@ -2198,6 +2241,7 @@ export function apply(ctx) {
     }
     if (args.action !== 'submit') throw new WorkflowError('未识别的研发流程操作。')
     assertSubmissionState(current, args)
+    if (current.route === 'express' && stage.id === '2.5') requireDecisions(current.expressDecisions)
     if (stage.id === '2.6') {
       await verifyPlan(workspace, current, exec.signal)
       if (needsFixEvidence(current)) throw new WorkflowError('请先按 next 完成缺陷复现和根因登记。')
@@ -2904,6 +2948,9 @@ export function apply(ctx) {
       const tasks = Object.values(store.load(workspace).tasks)
       const task = tasks.find(task => task.status === 'active' && task.owner === String(agent.session.id))
       if (asking) {
+        if (task?.route === 'express' && stageOf(task).id === '2.5' && !task.pending) {
+          return questionDenial(expressGraph(task.expressDecisions), execution.arguments.questions)
+        }
         if (!task || stageOf(task).id !== '1.3' || task.pending || !task.intentDirectory) return undefined
         const path = join(editableDirectory(task, stageOf(task)), interviewFile)
         const info = regularFileInfo(workspace, path)

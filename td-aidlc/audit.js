@@ -1,4 +1,4 @@
-import { routes } from './workflow.js'
+import { historyStageName } from './workflow.js'
 
 const labels = {
   approval: '审批决定', reason: '原因', comment: '意见', source: '来源或代码版本',
@@ -22,12 +22,11 @@ function field(name, value, depth = 0) {
 }
 
 export function renderAudit(task, include = () => true) {
-  const stages = routes[task.route]
   return ['# 研发任务审计', '', ...task.history.flatMap((event, index) => {
     if (!include(event)) return []
     // 渲染实际写入任务状态的字段，确保重启后补写出的分片一致。
     const { type, at, session, stage, auditShard, ...details } = JSON.parse(JSON.stringify(event))
-    const stageName = stages.find(step => step.id === stage)?.name
+    const stageName = historyStageName(task, index, stage)
     return [`## ${index + 1}. ${text(type)}`, '', `- 时间 ${text(at)}`,
       ...(stage ? [`- 阶段 ${text(stageName ? `${stage} ${stageName}` : stage)}`] : []),
       ...(session ? [`- 会话 ${text(session)}`] : []),

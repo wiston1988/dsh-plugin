@@ -74,15 +74,36 @@ function questionBlocks(lines) {
 
 // 文件一直是唯一问答来源。前置指纹含所有祖先的决定，修改无关分支不会使本题失效。
 export function decisionGraph(text, originalRequest) {
+  const sections = interviewSections(text)
+  const lines = sections.get('澄清记录') ?? []
+  const { nodes, result } = evaluateDecisions(questionBlocks(lines))
+  const { issues } = result
+  const sources = new Map(nodes)
+  // 明确的原始请求可独立沉淀知识。后来增加问题时仍可核对原关联，不伪造新题。
+  if (originalRequest && (nodes.size || lines.some(line => /^\[Answer\]:\s*无待澄清问题[，。；：, ]+\S+/u.test(line)))) {
+    const request = { id: 'request', question: '原始请求', answer: originalRequest, stamp: digest(originalRequest), links: {}, errors: [] }
+    for (const line of sections.get('需求分析') ?? []) {
+      const pair = /^(?:[-*+]\s+)?([^：:]+)[：:]\s*(.*)$/u.exec(line)
+      if (!pair || !linkFields.includes(pair[1])) continue
+      if (request.links[pair[1]]) request.errors.push('原始请求重复填写了' + pair[1])
+      request.links[pair[1]] = pair[2].trim()
+    }
+    parseLinks(request)
+    issues.push(...request.errors)
+    if (issues.length) result.ready = []
+    sources.set(request.id, request)
+  }
+  return { nodes, result, sources }
+}
+
+// 完整访谈由文件指定轮次，快速路线按依赖自动解锁，不要求填写轮次或指纹。
+export function evaluateDecisions(questions, automatic = false) {
   const nodes = new Map()
   const children = new Map()
   const issues = []
-  const sections = interviewSections(text)
-  const lines = sections.get('澄清记录') ?? []
-  const questions = questionBlocks(lines)
   for (const item of questions) {
     if (nodes.has(item.id)) issues.push(item.id + ' 编号重复，请合并原答和后续修订。')
-    if (!item.status || !item.dependency || !item.round) issues.push(item.id + ' 需明确轮次、依赖和状态。')
+    if (!automatic && (!item.status || !item.dependency || !item.round)) issues.push(item.id + ' 需明确轮次、依赖和状态。')
     if (!item.question) issues.push(item.id + ' 缺少题干。')
     if (!item.dependsOn.length && item.basis) issues.push(item.id + ' 无前置题，请清除旧前置指纹并重新核对。')
     parseLinks(item)
@@ -110,14 +131,14 @@ export function decisionGraph(text, originalRequest) {
     }
     const deferred = item.status === '等待答复' || item.status === '已跳过'
     const resolved = !deferred && item.status !== '待确认' && (item.answer || item.obsolete)
-    if (parents.some(parent => parent.round >= item.round)) {
+    if (!automatic && parents.some(parent => parent.round >= item.round)) {
       issues.push(item.id + ' 轮次须晚于所有前置题。')
       recheck.push(item.id)
     } else if (!settled || (inactive && !item.obsolete)) {
       blocked.push(item.id)
       if (resolved || inactive) recheck.push(item.id)
     } else if (!resolved) {
-      if (item.status === '已确认' || (parents.length && (item.condition || item.basis) && item.basis !== basis[item.id])) {
+      if (item.status === '已确认' || (parents.length && ((!automatic && item.condition) || item.basis) && item.basis !== basis[item.id])) {
         recheck.push(item.id)
       } else if (deferred) waiting.push(item.id)
       else ready.push(item.id)
@@ -137,22 +158,8 @@ export function decisionGraph(text, originalRequest) {
     const { links } = nodes.get(id)
     return Object.keys(links).length ? [{ id, ...links }] : []
   })
-  const sources = new Map(nodes)
-  // 明确的原始请求可独立沉淀知识。后来增加问题时仍可核对原关联，不伪造新题。
-  if (originalRequest && (nodes.size || lines.some(line => /^\[Answer\]:\s*无待澄清问题[，。；：, ]+\S+/u.test(line)))) {
-    const request = { id: 'request', question: '原始请求', answer: originalRequest, stamp: digest(originalRequest), links: {}, errors: [] }
-    for (const line of sections.get('需求分析') ?? []) {
-      const pair = /^(?:[-*+]\s+)?([^：:]+)[：:]\s*(.*)$/u.exec(line)
-      if (!pair || !linkFields.includes(pair[1])) continue
-      if (request.links[pair[1]]) request.errors.push('原始请求重复填写了' + pair[1])
-      request.links[pair[1]] = pair[2].trim()
-    }
-    parseLinks(request)
-    issues.push(...request.errors)
-    sources.set(request.id, request)
-  }
   const result = { ready: issues.length ? [] : ready, waiting, blocked, recheck, confirmed, obsolete, basis, affected, issues }
-  return { nodes, result, sources }
+  return { nodes, result }
 }
 
 export function interviewIssues(graph) {

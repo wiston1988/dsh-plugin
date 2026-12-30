@@ -26,14 +26,20 @@ description: 启动、继续或管理公司研发任务，包括功能开发、�
 
 ## 轻量任务
 
-当 next 或 report 返回 lightweight=true 时，优先遵循本节和当前 playbook。只读分流后自动进入 2.5、2.6、2.7，无需完整访谈、模板、逐阶段审批或 3.1。查证已有规范、词表和 ADR，缺资料无需建档。根据信息缺口询问业务决定，避免重复确认需求、方案或文档。
+当 next 或 report 返回 lightweight=true 时，优先遵循本节和当前 playbook。只读分流后自动进入 2.5、2.6、2.7，无需完整访谈、模板、逐阶段审批或 3.1。查证已有规范、词表和 ADR，不预建空文档。根据信息缺口询问业务决定，避免重复确认需求、方案或文档。
 
-- 2.5 在对话里简述目标、范围和方案。用 nextCall 提交 summary 与 implementation，scope 写方案，paths 写本次改动文件或目录，checks 写 id、target、适用的 command 和 cwd。缺省 acceptance 时以 target 为验收条件。高风险改动在 implementation.risk 写明评审重点。需要系统盘点、跨系统契约或较大架构改造时先提出升级 feature，沿用已查证结论。express 自动生成 requirements.md，bugfix 不生成。
-- 2.6 主对话用文件工具在登记范围内实施，禁止手工写流程产物。若有 preferredCall 先执行，运行复现后核对真实症状。疑难缺陷按 playbook.diagnosis 和 record_diagnosis 查证，begin_fix.reason 登记具体根因和复现证据，无法复现且无独立现场依据时停下补查。显式 TDD 遵循引擎的红绿循环及合入指引。按 codingFeedback 修复评审阻断。完成后 report 的 summary 写变更、自检及风险。
+- express 在分流后发现需要系统盘点、跨系统契约或较大架构改造，或用户要求升级时，复制 tools.upgrade_route，reason 写具体依据和影响。直接使用插件的一次确认，不另行询问、暂停或新建任务。正在执行的工作单元先安全结束。获批后重新 next，按完整路线继续。用户拒绝或取消时保留原进度，不重复申请。
+- express 在 2.5 先自行查证事实，对照 playbook.domain、projectKnowledge 和 domainEvidence，用反例检验术语、业务边界和验收条件。可由代码、测试或原请求确定的事项不问。存在业务选择时用 tools.record_decisions 增量提交 decisions，每题写 id（Q1 等）、question、recommendation（推荐答案和理由），可选 dependsOn（题号数组）和 condition（生效条件）。关键术语或 ADR 冲突必须登记 domainConflict，列明原文、路径和影响，请用户裁决。无歧义且无未决题时直接提交计划。
+- 每次记录后重新 next。核对 interview.questions 中的原答和条件，失效分支先传 {id,obsolete} 说明依据。用原生 ask_user_question 一次问齐 interview.ready，题号一致，每题让「是」代表接受建议。blocked 等前置，不抢问。收到答复后逐题传 {id,answer} 保留原答，暂未回答传 {id,waiting:true}，等待补充，不代答或重复问。改口更新原题，重新检查依赖分支和已沉淀的术语。新问题另起题号。按 playbook.domain 当轮维护词表和 ADR，写入后重新 next。全部解决再 report，不另建访谈文件或要求整体验收。
+- express 功能改动默认使用 TDD。先明确公开测试入口和覆盖边界，入口有业务分歧时纳入同轮决策。每条行为单独填写 acceptance 数组、seam、testPath、expected、redSignal、mockSource 和单例命令，另列 kind=typecheck、suite 或具体 typecheckGap、suiteGap。仅纯文档、样式、配置调整等确实不改变可观察行为时可填 tdd=false 和 nonBehaviorReason，原请求明确要求 TDD 不可豁免。bugfix 仍按明确要求开启 TDD。
+- 2.5 在对话里简述目标、范围和方案。用 nextCall 提交 summary 与 implementation，scope 写方案，paths 写本次改动文件或目录，checks 写 id、target、适用的 command 和 cwd。缺省 acceptance 时以 target 为验收条件。高风险改动在 implementation.risk 写明评审重点。express 自动生成 requirements.md，bugfix 不生成。
+- 2.6 有 preferredCall 先执行。TDD 按引擎派发、逐行为先红后绿并合入，禁止跳过或接管。仅非 TDD 时由主对话用文件工具在登记范围内实施，禁止手工写流程产物。缺陷运行复现后核对真实症状。疑难缺陷按 playbook.diagnosis 和 record_diagnosis 查证，begin_fix.reason 登记具体根因和复现证据，无法复现且无独立现场依据时停下补查。按 codingFeedback 修复评审阻断。完成后 report 的 summary 写变更、自检及风险。
 - 2.7 run_verification 复测当前源码。失败先读输出，环境问题用 recover_verification 记录处理措施，业务或测试问题用 test.failure 提交 category、diagnosis、callId、fix、impact 以便定向修复，不能把失败降为未验证。无法验证写 test.followUp 和剩余风险。report 一并提交 summary、适用的 test 和 release。按应用核实配置入口、SQL、环境变量、SCM、发布顺序、观察和回滚，填写 applications、configReview 及适用明细。done 后列出返回的独立产物和真实结论，停止在发布计划，禁止实际发布。
 - 保留 reportId。continue 按 nextCall 取齐 text 后拼接解析。correct 依照 issues 和 recovery 修正，禁止原样重试。waiting、parked、occupied、error 停止推进。暂停用 pause，恢复用 resume，调整文件范围和命令用 amend_plan。命令输出和样本先脱敏，操作权限由 DSH 管理。未经用户要求不得提交或推送 Git。
 
 ## 完整路线
+
+- 升级后沿用 triage 和 expressContext 中的查证依据、原答与已有文件。1.3 将仍有效的原答写入访谈，核实未决问题，不重复询问。已有代码按新计划重新核对和验证。
 
 - continue 按 nextCall 依次取齐规则，拼接 text 后解析。run_stage 按 playbook、writing、expectedTraceability 和已批准产物工作。按模板保留二级标题、结构化数据块和字段。按 coverageRules 填写追溯状态和目标，Deferred 只填列出的后续阶段编号。按 templates 和 writing 用文件工具将产物直接写入 artifactDirectory，已有文件先用 read 读取最新内容，再用 edit 或 apply_patch 修改。同一文件内的补丁块按原文行号升序排列，使用唯一上下文并避免重叠。若仍无法匹配，重新读取受影响文件，核对已写入的部分，按最新内容重建剩余补丁。批量改写可在当前目录对明确列出的模板文件使用单条 perl -pi -e 或 sed -i 替换。提交时复制 nextCall 或 stageCalls.report 并保留 reportId，填写 summary 和阶段参数。不要改用旧版 submit。缺少阶段或修订时核对纠正回执中的 nextCall，保留原业务内容重报。跳过可选阶段时复制 skipCall，只填写 reason 说明当前阶段为何不适用。其他操作后重新 next。
 - review 在用户要求继续时使用返回的原生审批入口。waiting、parked、occupied、done 和 error 停止推进，分流待补问题按前述规则提问。correct 先读 issues，有 details 时读完整回执，一次修正全部问题。按 nextCall 重新取指令或就地修正文件并带齐阶段参数重报。不得原样重试。已提交的操作勿重复执行。遇到用户要求暂停时使用 pause，恢复用 resume，回退用 rewind。用户明确要求记住约定时直接 remember，阶段内观察用 note_memory，可复用建议用 propose_learning。

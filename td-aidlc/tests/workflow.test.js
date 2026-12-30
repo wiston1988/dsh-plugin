@@ -261,7 +261,8 @@ test('路线仅包含公司约定的阶段', () => {
 })
 
 test('快速路线支持确认启动和斜杠启动，并按小型功能的验收条件验证', async t => {
-  const h = await harness(t)
+  const events = []
+  const h = await redGreenHarness(t, events)
   const request = '给订单列表增加状态筛选'
   const payload = { action: 'start', route: 'express', title: request, request }
   assert.equal((await h.run(payload)).active, null)
@@ -287,7 +288,8 @@ test('快速路线支持确认启动和斜杠启动，并按小型功能的验�
   assert.equal(task.stage.gate, null)
   assert.match(h.guard({ name: 'write', arguments: { file_path: 'orders.js' } }), /当前阶段/)
 
-  task = await advanceTo(h, task, '2.7')
+  task = await advanceTo(h, task, '2.7', { '2.5': { implementation: expressPlan() } })
+  assert.deepEqual(events.filter(item => item.includes('case')), ['redcase0', 'greencase0', 'redcase1', 'greencase1'])
   assert.match(task.playbook.testing, /按验收条件验证本次改动/)
   task = await h.verify(task)
   const prompts = h.questions.length
@@ -3602,8 +3604,7 @@ test('计划要求 TDD 时，遗漏验收、混用入口或缺失独立预期均
   await reject(plan => { plan.checks[1].command = plan.checks[0].command }, /定向/)
 })
 
-test('TDD 逐项先红后绿，保持测试不变，按项检查类型，最终单独跑全量回归', async t => {
-  const events = []
+async function redGreenHarness(t, events = []) {
   const h = await harness(t, { getProvider: () => true, resolveMaxDepth: () => 1,
     async startActivation(args) {
       if (!args.label.startsWith('编码')) return fixtureAgent(args)
@@ -3632,6 +3633,12 @@ test('TDD 逐项先红后绿，保持测试不变，按项检查类型，最终�
     return { results: [{ result: { value: { kind: 'foreground', cwd: workdir, exitCode: result.status, stderr: { text: result.stderr } } } }] }
   })
   await projectFile(h, 'orders.js', 'module.exports = () => false')
+  return h
+}
+
+test('TDD 逐项先红后绿，保持测试不变，按项检查类型，最终单独跑全量回归', async t => {
+  const events = []
+  const h = await redGreenHarness(t, events)
   await h.send('/feature 按 TDD 实现订单查询')
   let task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   h.answers.push('确认并继续')
@@ -4051,7 +4058,7 @@ const lightweightRelease = {
 }
 async function prepareChange(h, route, override = {}) {
   await projectFile(h, 'orders.js', '旧实现')
-  const decision = await h.send('/' + route + ' 订单状态筛选')
+  const decision = await h.send(route === 'express' ? '/express 整理订单状态筛选实现，保持行为不变' : '/bugfix 订单状态筛选')
   const instructions = decision.messages.at(-1).content[0].text
   assert.match(instructions, /主对话用文件工具/)
   assert.doesNotMatch(instructions, /其余情况禁止主代理直接编码/)
@@ -4064,6 +4071,7 @@ async function prepareChange(h, route, override = {}) {
   assert.ok(step.tools.check_codekb)
   assert.equal(step.tools.analyze_reverse, undefined)
   const coding = await h.run({ ...step.nextCall, summary: '仅在有筛选条件时限制结果。', implementation: {
+    ...(route === 'express' && { tdd: false, nonBehaviorReason: '仅整理现有筛选实现，查询结果保持不变。' }),
     scope: '复用订单查询入口', paths: ['orders.js'], checks: [{ id: 'filter', target: '只返回匹配的订单', command: 'npm test' }],
     ...override,
   } })
@@ -4072,7 +4080,7 @@ async function prepareChange(h, route, override = {}) {
   return coding
 }
 
-for (const route of ['express', 'bugfix']) test('轻量交付无需审批和子代理，独立生成文档并核对验证依据 ' + route, async t => {
+for (const route of ['express', 'bugfix']) test('非 TDD 轻量交付无需审批和子代理，独立生成文档并核对验证依据 ' + route, async t => {
   const h = await harness(t, null)
   const write = file_path => h.guard({ name: 'write', arguments: { file_path } })
   let coding = await prepareChange(h, route)
@@ -4246,6 +4254,273 @@ test('轻量各阶段的质量检查互不覆盖，交付检查能读取独立�
   assert.equal(done.kind, 'done', JSON.stringify(done))
   assert.equal(new Set(done.artifacts.filter(file => file.path.endsWith('阶段质量检查.md')).map(file => file.path)).size, 3)
   assert.equal(h.questions.length, 0)
+})
+
+async function expressPlanning(h, request = '订单导出') {
+  await h.send('/express ' + request)
+  await triage(h)
+  return h.run({ action: 'next' })
+}
+
+function expressPlan() {
+  const plan = behaviorPlan()
+  delete plan.tdd
+  for (const check of plan.checks) delete check.unitId
+  return plan
+}
+
+const exportQuestions = [
+  { id: 'Q1', question: '导出全部结果吗？', recommendation: '是，沿用已有筛选条件。' },
+  { id: 'Q2', question: '手机号脱敏吗？', recommendation: '是，与列表一致。', domainConflict: '订单词表要求脱敏，示例保留原文。' },
+  { id: 'Q3', question: '大批量异步导出吗？', recommendation: '是，避免超时。', dependsOn: ['Q1'], condition: '导出全部结果' },
+]
+const recordDecisions = async (h, step, ...decisions) => {
+  const result = await h.run({ ...step.tools.record_decisions, decisions })
+  assert.equal(result.error, undefined)
+  return h.run({ action: 'next' })
+}
+
+test('快速路线按依赖一次问齐，重启保留原答，改口仅重开相关分支，需求自动归档', async t => {
+  const h = await harness(t)
+  const start = await expressPlanning(h)
+  assert.deepEqual(start.interview.ready, [])
+  const ask = (...ids) => h.guard({ name: 'ask_user_question', arguments: { questions: ids.map(id => ({ id })) } })
+  let step = await recordDecisions(h, start, ...exportQuestions)
+  assert.deepEqual(step.interview.ready, ['Q1', 'Q2'])
+  assert.deepEqual(step.interview.blocked, ['Q3'])
+  assert.match(ask('Q1'), /一次问齐/)
+  assert.match(ask('Q1', 'Q2', 'Q3'), /一次问齐/)
+  assert.equal(ask('Q1', 'Q2'), undefined)
+  const reply = (call, id, answer) => h.run({ ...call, decisions: [{ id, answer }] })
+  assert.match((await reply(start.tools.record_decisions, 'Q1', '全部')).error, /修订/)
+  assert.match((await reply(step.tools.record_decisions, 'Q3', '异步')).error, /前置/)
+  step = await recordDecisions(h, step, { id: 'Q1', answer: '全部' })
+  const plan = expressPlan()
+  const submitPlan = () => h.run({ ...step.nextCall, summary: '导出订单', implementation: plan })
+  const refused = await submitPlan()
+  assert.equal(refused.committed, false)
+  assert.match(JSON.stringify(refused.issues), /Q2/)
+  assert.match(JSON.stringify(refused.issues), /Q3/)
+  h.restart()
+  step = await h.run({ action: 'next' })
+  assert.equal(step.interview.questions[0].answer, '全部')
+  assert.deepEqual(step.interview.ready, ['Q2', 'Q3'])
+  step = await recordDecisions(h, step, { id: 'Q2', answer: '保持脱敏' }, { id: 'Q3', answer: '异步' })
+  assert.deepEqual(step.interview.ready, [])
+  step = await recordDecisions(h, step, { id: 'Q1', answer: '改为当前页' })
+  assert.deepEqual(step.interview.confirmed, ['Q1', 'Q2'])
+  assert.deepEqual(step.interview.ready, ['Q3'])
+  step = await recordDecisions(h, step, { id: 'Q3', obsolete: '当前页不触发大批量导出' })
+  const coding = await submitPlan()
+  assert.equal(coding.stage, '2.6', JSON.stringify(coding.issues))
+  assert.equal(coding.tools.record_decisions, undefined)
+  const file = coding.upstream.flatMap(item => item.files).find(path => path.endsWith('requirements.md'))
+  const doc = await readFile(join(h.workspace, file), 'utf8')
+  assert.match(doc, /改为当前页/)
+  assert.match(doc, /保持脱敏/)
+  assert.match(doc, /当前页不触发大批量导出/)
+  assert.doesNotMatch(doc, /原答：异步/)
+  assert.equal(h.questions.length, 0)
+})
+
+test('快速路线无歧义时直接提交，未指定 TDD 仍逐项派发，禁止无理由关闭和绕过派发', async t => {
+  const h = await harness(t)
+  const step = await expressPlanning(h, '增加订单查询')
+  const plan = expressPlan()
+  const report = implementation => h.run({ ...step.nextCall, summary: '核对查询结果。', implementation })
+  const disabled = await report({ ...plan, paths: ['orders.js'], tdd: false })
+  assert.equal(disabled.committed, false)
+  assert.match(JSON.stringify(disabled.issues), /非行为/)
+  const coding = await report(plan)
+  assert.equal(coding.stage, '2.6', JSON.stringify(coding.issues))
+  assert.equal(coding.implementation.tdd, true)
+  assert.equal(coding.preferredCall.action, 'dispatch_units')
+  assert.ok(h.guard({ name: 'write', arguments: { file_path: 'orders.js' } }))
+  const skipped = await h.run({ action: 'submit', stage: '2.6', revision: coding.revision, summary: '没有执行测试' })
+  assert.match(skipped.error, /派发/)
+  assert.equal(h.questions.length, 0)
+})
+
+test('快速路线仅有明确非行为理由才可豁免，不能覆盖原始 TDD 要求', async t => {
+  for (const explicit of [true, false]) {
+    const h = await harness(t, null)
+    const step = await expressPlanning(h, (explicit ? '使用 TDD ' : '') + '修订订单说明')
+    const plan = { scope: '仅补充说明', paths: ['README.md'], tdd: false, nonBehaviorReason: '只修改文档，不改变运行行为',
+      checks: [{ id: 'docs', target: '检查链接', command: 'npm test' }] }
+    const result = await h.run({ ...step.nextCall, summary: '补充示例', implementation: plan })
+    if (explicit) {
+      assert.equal(result.committed, false)
+      assert.match(JSON.stringify(result.issues), /TDD/)
+    } else {
+      assert.equal(result.stage, '2.6')
+      assert.equal(result.implementation.nonBehaviorReason, plan.nonBehaviorReason)
+      assert.equal(result.tools.dispatch_units, undefined)
+      assert.equal(h.guard({ name: 'write', arguments: { file_path: 'README.md' } }), undefined)
+      const path = result.upstream.flatMap(row => row.files).find(file => file.endsWith('requirements.md'))
+      assert.match(await readFile(join(h.workspace, path), 'utf8'), /只修改文档/)
+    }
+  }
+})
+
+test('快速路线拒绝循环、缺建议和跳过领域冲突，补答后按新增术语查证词表', async t => {
+  const h = await harness(t)
+  await projectFile(h, mapPath, domainMap('ordering', 'refund'))
+  await projectFile(h, orderGlossary, '**履约进度**：订单从确认到交付的业务阶段。')
+  const start = await expressPlanning(h, '新增导出')
+  const update = (...decisions) => h.run({ ...start.tools.record_decisions, decisions })
+  assert.match((await update({ ...exportQuestions[0], dependsOn: ['Q3'] }, exportQuestions[2])).error, /循环/)
+  assert.match((await update({ ...exportQuestions[0], recommendation: '' })).error, /建议/)
+  assert.match((await update({ ...exportQuestions[0], dependsOn: ['Q9'] })).error, /不存在/)
+  const step = await recordDecisions(h, start, { ...exportQuestions[1], question: '是否使用业务定义？', domainConflict: '原字段和词表定义不同。' })
+  assert.match((await h.run({ ...step.tools.record_decisions, decisions: [{ id: 'Q2', obsolete: '不再询问' }] })).error, /用户裁决/)
+  const next = await recordDecisions(h, step, { id: 'Q2', answer: '按履约进度导出' })
+  assert.match(JSON.stringify(next.domainEvidence ?? []), /订单从确认到交付/)
+})
+
+test('快速路线未答题等待补充，重启不重复提问，依赖变更后不能沿用旧答', async t => {
+  const h = await harness(t)
+  let step = await recordDecisions(h, await expressPlanning(h), ...exportQuestions)
+  step = await recordDecisions(h, step, { id: 'Q1', answer: '全部' }, { id: 'Q2', waiting: true })
+  h.restart()
+  step = await h.run({ action: 'next' })
+  assert.deepEqual(step.interview.waiting, ['Q2'])
+  assert.deepEqual(step.interview.ready, ['Q3'])
+  assert.equal((await h.run({ ...step.tools.record_decisions, decisions: [
+    { id: 'Q1', answer: '当前页' }, { id: 'Q3', answer: '仍然异步' },
+  ] })).committed, false)
+  step = await recordDecisions(h, step, { id: 'Q2', answer: '保持脱敏' }, { id: 'Q3', answer: '异步' })
+  assert.deepEqual(step.interview.confirmed, ['Q1', 'Q2', 'Q3'])
+})
+
+test('快速路线按条件关闭不适用的领域分支，改口后恢复多层依赖', async t => {
+  const h = await harness(t)
+  const [scope, , batch] = exportQuestions
+  const storage = { id: 'Q4', question: '结果存放一天吗？', dependsOn: ['Q3'], recommendation: '是，限制保留期限。' }
+  let step = await recordDecisions(h, await expressPlanning(h), scope, { ...batch, domainConflict: '批量定义存在差异。' }, storage)
+  step = await recordDecisions(h, step, { id: 'Q1', answer: '只要当前页' })
+  step = await recordDecisions(h, step, { id: 'Q3', obsolete: '用户选择当前页，批量规则不生效。' })
+  assert.deepEqual(step.interview.ready, [])
+  assert.deepEqual(step.interview.recheck, ['Q4'])
+  step = await recordDecisions(h, step, { id: 'Q4', obsolete: '没有异步结果' })
+  assert.deepEqual(step.interview.obsolete, ['Q3', 'Q4'])
+  step = await recordDecisions(h, step, { id: 'Q1', answer: '改为全部' })
+  assert.deepEqual(step.interview.ready, ['Q3'])
+  assert.deepEqual(step.interview.blocked, ['Q4'])
+  assert.deepEqual(step.interview.obsolete, [])
+  step = await recordDecisions(h, step, { id: 'Q3', answer: '需要异步导出' })
+  assert.deepEqual(step.interview.ready, ['Q4'])
+})
+
+test('原地升级只确认一次，保留分流和原答，拒绝、过期及重复调用不改变进度', async t => {
+  const h = await harness(t)
+  const start = await expressPlanning(h)
+  const reason = '订单导出需要新增跨系统契约'
+  const pending = await recordDecisions(h, start, exportQuestions[0])
+  const step = await recordDecisions(h, pending, { id: 'Q1', answer: '导出全部结果' })
+  const call = { ...step.tools.upgrade_route, reason }
+  assert.match((await h.run({ ...start.tools.upgrade_route, reason })).error, /修订/)
+  assert.match((await h.run({ ...call, taskId: '其他任务' })).error, /修订/)
+  assert.match((await h.run(step.tools.upgrade_route)).error, /升级原因/)
+  assert.equal(h.questions.length, 0)
+  h.answers.push('保留快速路线')
+  const declined = await h.run(call)
+  assert.equal(declined.route, 'express')
+  assert.equal(declined.revision, step.revision)
+  assert.equal(declined.committed, false)
+  h.answers.push('升级')
+  const result = await h.full(await h.run(call))
+  assert.equal(result.id, step.taskId)
+  assert.equal(result.intentDirectory, declined.intentDirectory)
+  assert.equal(result.route, 'feature')
+  assert.equal(result.stage.id, '1.2')
+  assert.equal(h.questions.length, 2)
+  assert.ok(h.questions.at(-1).detail.includes(reason))
+  assert.match((await h.run(call)).error, /express/)
+  assert.equal(h.questions.length, 2)
+  h.restart()
+  const next = await h.run({ action: 'next' })
+  assert.equal(next.stage, '1.2')
+  assert.deepEqual(next.triage, step.triage)
+  assert.equal(next.expressContext.questions[0].answer, '导出全部结果')
+  assert.equal(next.tools.upgrade_route, undefined)
+  assert.ok(next.tools.discover_practices)
+  const status = await h.full(await h.run({ action: 'status' }))
+  assert.equal(status.tasks.length, 1)
+  assert.equal(status.active.decisions.at(-1).reason, reason)
+  assert.equal(status.active.decisions.at(-1).stageName, '准备变更')
+  const requirements = await submit(h, status.active)
+  assert.equal(requirements.stage.id, '1.3')
+  assert.equal(requirements.expressContext.questions[0].answer, '导出全部结果')
+})
+
+for (const stage of ['2.6', '2.7']) test('从 ' + stage + ' 升级保留代码、文档和审计，清除旧授权并进入专项逆向', async t => {
+  const h = await harness(t)
+  const coding = await prepareChange(h, 'express')
+  await projectFile(h, 'orders.js', '保留改动')
+  if (stage === '2.7') {
+    const verify = await h.run({ ...coding.nextCall, summary: '完成筛选改动' })
+    await h.verify(verify)
+  }
+  const before = (await h.full(await h.run({ action: 'status' }))).active
+  const files = Object.values(before.artifacts).flat().map(file => file.path)
+  assert.ok(files.some(path => path.endsWith('/requirements.md')))
+  const read = path => readFile(join(h.workspace, path), 'utf8')
+  const originals = await Promise.all(files.map(read))
+  const audit = join('aidlc/intents', before.intentDirectory, 'audit')
+  const shard = join(audit, (await readdir(join(h.workspace, audit)))[0])
+  const prefix = await read(shard)
+  h.answers.push('升级')
+  const result = await h.full(await h.run({ ...before.stageCalls.upgrade_route, reason: '跨模块契约需要专项分析' }))
+  assert.equal(result.stage.id, '1.1')
+  assert.equal(result.stage.name, '专项逆向分析')
+  assert.equal(result.id, before.id)
+  assert.equal(result.intentDirectory, before.intentDirectory)
+  assert.equal(h.questions.length, 1)
+  assert.equal(await read('orders.js'), '保留改动')
+  assert.deepEqual(await Promise.all(files.map(read)), originals)
+  assert.ok((await read(shard)).startsWith(prefix))
+  assert.match((await read(shard)).slice(prefix.length), /路线升级[\s\S]*跨模块契约需要专项分析/)
+  h.restart()
+  const next = await h.run({ action: 'next' })
+  assert.deepEqual(next.expressContext.files, files)
+  assert.deepEqual(next.upstream, [])
+  assert.ok(!next.implementation)
+  assert.ok(!next.testEvidence)
+  assert.ok(h.guard({ name: 'write', arguments: { file_path: 'orders.js' } }))
+  assert.ok(next.tools.analyze_reverse)
+})
+
+test('未分流和缺陷任务不能升级', async t => {
+  const h = await harness(t)
+  await h.send('/bugfix 修复订单')
+  const call = { action: 'upgrade_route', reason: '需要扩大范围' }
+  for (const task of [(await h.run({ action: 'status' })).active, await triage(h)]) {
+    assert.equal(task.stageCalls.upgrade_route, undefined)
+    assert.match((await h.run({ ...call, taskId: task.id, revision: task.revision })).error, /express/)
+  }
+  assert.equal(h.questions.length, 0)
+})
+
+test('完整盘点升级取消时不提交，确认后进入完整逆向', async t => {
+  const h = await harness(t)
+  await h.send('/express 核对订单导出')
+  const intake = await h.run({ action: 'next' })
+  const reason = '接手陌生系统，需要完整盘点'
+  const premature = await h.run({ action: 'upgrade_route', taskId: intake.taskId, revision: intake.revision, reason })
+  assert.match(premature.error, /已分流/)
+  assert.equal(h.questions.length, 0)
+  const task = await triage(h, 'full')
+  const call = { ...task.stageCalls.upgrade_route, reason }
+  const cancelled = await h.run(call)
+  assert.equal(cancelled.committed, false)
+  assert.equal(cancelled.revision, task.revision)
+  assert.equal(cancelled.route, 'express')
+  h.answers.push('升级')
+  const result = await h.full(await h.run(call))
+  assert.equal(result.stage.id, '1.1')
+  assert.equal(result.stage.name, '逆向理解存量系统')
+  assert.deepEqual(result.stage.files, routes.feature[0].files)
+  assert.equal(result.triage.mode, 'full')
 })
 
 const mixedRequest = '修复筛选异常，新增依赖筛选的导出功能，调整样式'
@@ -4441,4 +4716,19 @@ test('混合需求同一队列从完整路线衔接轻量路线，保留内部�
   assert.ok(done.queue.items.every(item => item.status === 'completed'))
   assert.equal(h.questions.length, before)
   assert.equal((await h.run({ action: 'next' })).queues, undefined)
+})
+
+test('混合需求快速路线升级后仍保留队列关系，审批中不能主动切换', async t => {
+  const h = await harness(t)
+  const first = await startMixed(h, [mixedQueue[2], mixedQueue[0]])
+  await triage(h)
+  const step = await h.run({ action: 'next' })
+  h.answers.push('升级')
+  const updated = await h.run({ ...step.tools.upgrade_route, reason: '需要重新设计跨系统接口' })
+  assert.equal(updated.queueId, first.id)
+  const requirements = await advanceTo(h, updated, '1.3')
+  const pending = await submit(h, requirements)
+  assert.ok(pending.pending)
+  assert.match((await h.run({ action: 'block_task', taskId: first.id, revision: pending.revision, reason: '等待审批' })).error, /审批/)
+  assert.equal((await h.run({ action: 'status' })).queues[0].items[0].route, 'feature')
 })

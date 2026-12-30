@@ -23,6 +23,7 @@
     "client.js",
     "workflow.js",
     "lightweight.js",
+    "express-decisions.js",
     "triage.js",
     "task-queue.js",
     "architecture.js",

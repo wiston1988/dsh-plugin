@@ -176,7 +176,7 @@ export function directive(snapshot, args, holds = {}, recovery) {
     item.type === '回退阶段' || (item.stage === stage.id && ['要求修改', '阶段完成'].includes(item.type)))
   const revisionFeedback = feedback?.stage === stage.id && (feedback.comment || feedback.reason)
   const step = { ...header, kind: 'run_stage', triage: task.triage, reverseReport: task.reverseReport,
-    name: stage.name, rule: stage.rule, playbook,
+    name: stage.name, rule: stage.rule, playbook, expressContext: task.expressContext,
     ...(stage.lightweight && { preparation: task.preparation, fixEvidence: task.fixEvidence, risk: task.risk, codingFeedback: task.codingFeedback }),
     request: task.request, automaticRepair: task.automaticRepair,
     writing, expectedTraceability, artifactDirectory, readyUnits, units, unitWave, repair, nextActions, reproduction, diagnosis: task.diagnosis,
@@ -185,6 +185,7 @@ export function directive(snapshot, args, holds = {}, recovery) {
     ...(revisionFeedback && { revisionFeedback }),
     ...(priorRequirements?.length && { priorRequirements: priorRequirements.map(file => file.path) }),
     ...(preferredCall && { preferredCall }), takeover: task.takeover, leadDelivered: task.leadDelivered,
+    ...(task.route === 'express' && stage.id === '2.5' && { interview: task.interview }),
     ...(stage.id === '1.3' && { interview: task.interview, interviewFile: artifactDirectory + '/' + interviewFile }),
     ...(task.requirementsFeedback && { requirementsFeedback: task.requirementsFeedback }),
     ...(stage.id === '1.3' && requirementsInterview.length && {

@@ -1,3 +1,4 @@
+import { decisionSummary } from './express-decisions.js'
 import { WorkflowError } from './store.js'
 import { diagnosisSummary } from './bug-diagnosis.js'
 
@@ -12,6 +13,10 @@ export function isLightweight(task) {
   return task?.route === 'express' || task?.route === 'bugfix'
 }
 
+export function usesTdd(task, input) {
+  return input.tdd === true || (task.route === 'express' && input.tdd === undefined)
+}
+
 export function directCoding(task) {
   return isLightweight(task) && !task.implementation?.tdd
 }
@@ -23,16 +28,19 @@ export function needsFixEvidence(task) {
 export function lightweightPlaybook(task, stage, standard) {
   const bug = task.route === 'bugfix'
   const checks = {
-    '2.5': '沿用分流结论和既有词表、ADR，按需查 CodeKB。只补问业务歧义。简述方案后直接 report，summary 写清目标和边界，implementation.scope 写方案，paths 列要修改的相对路径，checks 逐项列验收目标及命令，无法执行时省略 command。涉及资金、权限、安全或表结构时填写 risk，触发独立代码评审。跨系统契约或大范围重构先建议升级 feature。'
-      + (bug ? '登记能复现原症状的最窄检查。疑难、偶发、性能缺陷增加 diagnosis。' : '插件据此生成独立需求文档。')
-      + '明确要求 TDD 时设置 tdd=true，逐项填 acceptance、seam、testPath、expected、redSignal、mockSource 和单例命令，另列类型检查和全量回归或不适用依据。',
+    '2.5': '沿用分流结论和既有词表、ADR，按需查 CodeKB。'
+      + (bug ? '只补问业务歧义。登记能复现原症状的最窄检查。疑难、偶发、性能缺陷增加 diagnosis。明确要求 TDD 时设置 tdd=true。'
+        : '先查源码和测试，用反例核对术语及边界。仅有未决业务选择或领域冲突时用 tools.record_decisions 登记依赖树，按 interview.ready 分轮问齐并给建议，记录真人原答，每轮重查条件和词表。无歧义零提问。全部解决后自动生成需求说明。默认 TDD，仅不改变行为时可设置 tdd=false 并填写 nonBehaviorReason。')
+      + '简述方案后 report，summary 写清目标和边界，implementation.scope 写方案，paths 列改动路径，checks 逐项列验收和命令。涉及资金、权限、安全或表结构时填写 risk，触发独立代码评审。'
+      + 'TDD 每项填一个 acceptance、公开入口 seam、testPath、独立预期 expected、redSignal、mockSource 和单例命令，另列类型检查和全量回归或不适用依据。非 TDD 无法执行时省略 command。',
     '2.6': (directCoding(task) ? '主对话用文件工具直接修改登记的项目路径，无需派发或接管。'
       : '按 preferredCall 执行逐项 TDD 红绿循环、集成和验证。')
       + (bug ? '先运行复现检查。需要 begin_fix 时核实症状，reason 填根因和证据，未复现且没有其他可靠证据时停止。' : '')
       + '核对实际改动及风险后 report，summary 写明实现、自检和遗留风险。修复后重新验证。',
     '2.7': '用 run_verification 执行登记的检查，按当前版本的真实结果填写 summary。失败先诊断、修复并重跑，无法验证填写 test.followUp。交付时同时填写 release.applications、configReview、适用的 SQL、环境变量、SCM、发布、监控及回滚安排。插件自动生成测试报告和发布计划。禁止实际发布。',
   }
-  return { mode: directCoding(task) ? 'inline' : standard.mode, check: checks[stage.id],
+  return { mode: directCoding(task) ? 'inline' : standard.mode, check: (bug ? '' :
+    '需要系统盘点、跨系统契约或大范围重构时，先用 tools.upgrade_route 填 reason 申请一次确认，获批后重新 next。') + checks[stage.id],
     testing: standard.testing, domain: standard.domain, ...(bug && { diagnosis: standard.diagnosis }) }
 }
 
@@ -44,7 +52,7 @@ export function prepareLightweight(task, input) {
   const acceptance = [...new Set(checks.flatMap(check => check.acceptance ?? []))]
   const seams = [...new Set(checks.map(check => check.seam).filter(Boolean))]
   if (!input.scope?.trim() || !acceptance.length || acceptance.some(item => !item?.trim())) throw new WorkflowError('请填写实施范围和至少一项行为验收目标。')
-  if (!input.tdd && !input.paths?.length) throw new WorkflowError('请在 paths 登记本次修改的文件或目录。')
+  if (!usesTdd(task, input) && !input.paths?.length) throw new WorkflowError('请在 paths 登记本次修改的文件或目录。')
   if (input.writeCommands?.length) throw new WorkflowError('轻量任务请使用文件工具修改项目，验证命令填入 checks。')
   task.testDecisions = { 可观察结果: acceptance, 测试入口: seams }
   return { ...input, checks }
@@ -53,8 +61,9 @@ export function prepareLightweight(task, input) {
 export function requirementsDocument(task, summary, plan) {
   return { name: 'requirements.md', content: [
     '# 需求说明', '## 原始请求', task.request, '## 现状和边界', task.triage.existing,
-    task.triage.precedent, summary, '## 实施范围', plan.scope, '## 验收条件',
+    task.triage.precedent, summary, ...decisionSummary(task.expressDecisions), '## 实施范围', plan.scope, '## 验收条件',
     task.testDecisions.可观察结果.map(item => '- ' + item).join('\n'),
+    '## 验证方式', plan.tdd ? '逐行为执行 TDD，先红后绿。' : '非行为变更，免用 TDD。理由：' + plan.nonBehaviorReason,
   ].join('\n\n') + '\n' }
 }
 

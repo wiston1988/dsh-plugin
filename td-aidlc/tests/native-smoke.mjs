@@ -437,7 +437,7 @@ try {
   assert.equal(step.stage, '2.5')
   const checks = [{ id: 'migrate', acceptance: observable, target: '验证迁移后的模块', cwd: 'td-oper-mcp',
     command: "node -e \"require('node:assert').equal(require('./internal/handler'), 42)\"" }]
-  step = await report({ implementation: { ...testGaps, scope: '新建 td-oper-mcp 并迁移旧服务处理器。', paths: ['old-service/handler.js', 'td-oper-mcp/internal/handler.js'], checks } })
+  step = await report({ implementation: { ...testGaps, tdd: false, nonBehaviorReason: '原样迁移处理器，输入输出不变。', scope: '新建 td-oper-mcp 并迁移旧服务处理器。', paths: ['old-service/handler.js', 'td-oper-mcp/internal/handler.js'], checks } })
   assert.equal(step.stage, '2.6')
   await run({ file_path: 'td-oper-mcp/internal/handler.js', content: await readFile(join(workspace, 'old-service/handler.js'), 'utf8') }, 'write')
   await run({ input: '*** Begin Patch\n*** Delete File: old-service/handler.js\n*** End Patch' }, 'apply_patch')
@@ -512,9 +512,20 @@ try {
   }
   await writeFile(join(workspace, 'query.js'), 'module.exports = () => -1')
   answers.push('开始')
-  await run({ action: 'start', route: 'express', title: '查询订单', request: '用 TDD 逐项实现查询。' })
+  await run({ action: 'start', route: 'express', title: '查询订单', request: '逐项实现查询。' })
   step = await lightTriage('已核对订单查询入口。')
-  step = await report({ implementation: { tdd: true, scope: '订单查询', checks: [
+  const queryQuestion = { id: 'Q1', question: '无权访问时拒绝查询吗？', recommendation: '是，遵守订单权限约束。' }
+  await run({ ...step.tools.record_decisions, decisions: [queryQuestion] })
+  step = await run({ action: 'next' })
+  assert.deepEqual(step.interview.ready, ['Q1'])
+  answers.push('是，拒绝查询')
+  const reply = await run({ questions: [{ id: 'Q1', question: queryQuestion.question,
+    options: [{ label: '是，拒绝查询', description: queryQuestion.recommendation }] }] }, 'ask_user_question')
+  await run({ ...step.tools.record_decisions, decisions: [{ id: 'Q1', answer: reply.answers[0].selected[0] }] })
+  step = await run({ action: 'next' })
+  assert.deepEqual(step.interview.confirmed, ['Q1'])
+  assert.equal(step.nextCall.implementation.tdd, true)
+  step = await report({ implementation: { scope: '订单查询', checks: [
     ...observable.map((item, i) => ({ id: 'case' + i, target: item, acceptance: [item], seam: '订单查询接口',
       expected: '需求样例 ' + i, mockSource: '真实模块', testPath: 'case' + i + '.js', redSignal: 'order-' + i,
       command: 'node case' + i + '.js' })),
@@ -533,6 +544,18 @@ try {
   assert.equal(step.kind, 'done', JSON.stringify(step))
   assert.equal(step.artifacts.length, 4)
   assert.equal(answers.length, 0)
+  answers.push('开始', '升级')
+  const quick = await run({ action: 'start', route: 'express', title: '订单导出', request: '增加订单导出。' })
+  step = await lightTriage('已核对导出入口。')
+  const upgraded = await run({ ...step.tools.upgrade_route, reason: '需新增跨系统契约' })
+  assert.equal(upgraded.route, 'feature')
+  assert.equal(upgraded.id, quick.id)
+  assert.equal(upgraded.intentDirectory, quick.intentDirectory)
+  assert.equal((await run({ action: 'next' })).stage, '1.2')
+  assert.equal(answers.length, 0)
+  const pause = { ...request, id: 'pause-before-queue', content: [{ type: 'text', text: '/pause' }] }
+  await ctx.waterfall(agent, 'agent/pre-step', { agent, signal, messages: [pause] },
+    async () => ({ kind: 'enter', messages: [pause] }))
   const mixed = await run({ action: 'next', request: '修复登录异常并调整订单样式' })
   answers.push('确认队列')
   const firstQueued = await run({ ...mixed.queueCall, queue: [

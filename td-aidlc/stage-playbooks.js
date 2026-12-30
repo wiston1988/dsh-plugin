@@ -144,7 +144,7 @@ export const playbooks = {
 
 const testingStrategies = {
   bugfix: '最简策略：按需求覆盖已知缺陷并验证回归。',
-  express: '最简策略：按验收条件验证本次改动，并检查受影响的既有行为。',
+  express: '按验收条件验证本次改动，并检查受影响的既有行为。行为变更默认逐项 TDD，纯文档、样式等不改变行为的改动可注明理由豁免。',
   feature: '标准策略：执行单测与关键组件边界的集成测试。',
 }
 

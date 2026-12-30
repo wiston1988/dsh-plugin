@@ -1,3 +1,4 @@
+import { expressInterview } from './express-decisions.js'
 import { isLightweight, directCoding, lightweightStages, lightweightPlaybook, needsFixEvidence } from './lightweight.js'
 import { needsTriage, reverseFile, reverseStages, triageTemplate, triageRule } from './triage.js'
 import { diagnosisPhase, diagnosisTemplate, measurementTemplate, reproductionIds } from './bug-diagnosis.js'
@@ -50,6 +51,17 @@ export const routes = {
   express: lightweightStages,
 }
 export const routeLabels = { bugfix: '缺陷修复', feature: '功能开发', express: '快速路线' }
+
+// 升级前的阶段编号和完整路线重叠，历史名称必须沿用当时的路线。
+export function historyStageName(task, index, stage) {
+  const route = task.routeUpgrade && index <= task.routeUpgrade.historyIndex ? 'express' : task.route
+  return routes[route].find(step => step.id === stage)?.name
+}
+
+export function canUpgradeRoute(task) {
+  return task.route === 'express' && task.status === 'active' && task.triage?.state === 'ready-for-agent'
+    && !task.pending && !task.unitWave && !task.takeover
+}
 
 export function stageOf(task) {
   const stage = routes[task.route][task.index]
@@ -119,6 +131,7 @@ function stageCallsFor(task, stage, reproduction, dependencyBlock) {
   const revision = task.revision
   if (stage.intake) return { triage: { action: 'triage', taskId: task.id, revision, triage: triageTemplate(task.route) } }
   const calls = {}
+  if (canUpgradeRoute(task)) calls.upgrade_route = { action: 'upgrade_route', taskId: task.id, revision, reason: '' }
   if (isVerificationStage(stage.id) && task.implementation?.checks.some(check => check.command)) {
     calls.run_verification = { action: 'run_verification', revision }
   }
@@ -179,10 +192,11 @@ function stageCallsFor(task, stage, reproduction, dependencyBlock) {
     submit.release = Object.fromEntries(Object.keys(releaseFields).map(field => [field, []]))
   }
   if (stage.id === '2.5') {
+    if (task.route === 'express') calls.record_decisions = { action: 'record_decisions', taskId: task.id, revision, decisions: [] }
     if (task.units?.length) calls.rewind_units = { taskId: task.id, action: 'rewind', stage: '1.6', reason: '' }
     const unitIds = (task.units ?? []).filter(unit => !unit.completion).map(unit => unit.id)
     submit.implementation = {
-      scope: '', ...(stage.lightweight && { paths: [] }),
+      scope: '', ...(stage.lightweight && { paths: [] }), ...(task.route === 'express' && { tdd: true }),
       checks: unitIds.length ? unitIds.map(unitId => ({ id: '', target: '', unitId, command: '',
         acceptance: task.units.find(unit => unit.id === unitId).acceptance }))
         : [{ id: '', target: '', ...(!stage.lightweight && { acceptance: acceptanceFor(task) }) }],
@@ -229,6 +243,7 @@ export function taskView(task, source) {
       note: !stage.optional && stage.id === '2.7' && task.route === 'feature'
         ? '适用时也可提交 integration-test-instructions.md。' : '',
     },
+    ...(task.route === 'express' && stage?.id === '2.5' && { interview: expressInterview(task.expressDecisions) }),
     ...(task.triage && (stage?.lightweight || ['1.1', '1.2', '1.3'].includes(stage?.id)) && { triage: task.triage }),
     ...(task.reverseReports?.[stage?.id] && { reverseReport: task.reverseReports[stage.id] }),
     leadDelivered: Boolean(task.stageLeads?.[stage?.id]),
@@ -261,10 +276,13 @@ export function taskView(task, source) {
     artifacts: task.artifacts,
     requirementsInterview: interviewHistory(task),
     ...(stage?.id === '1.3' && { priorRequirements: priorRequirements(task) ?? [], requirementsFeedback: requirementFeedback(task) ?? null }),
-    decisions: task.history.map(event => {
+    ...(task.routeUpgrade && ['1.1', '1.2', '1.3'].includes(stage?.id) && { expressContext: {
+      reason: task.routeUpgrade.reason, ...(task.routeUpgrade.preparation && { preparation: task.routeUpgrade.preparation }),
+      files: task.routeUpgrade.files, questions: expressInterview(task.expressDecisions).questions,
+    } }),
+    decisions: task.history.map((event, index) => {
       if (!event.stage) return event
-      const decisionStage = routes[task.route].find(item => item.id === event.stage)
-      return { ...event, stageName: decisionStage?.name }
+      return { ...event, stageName: historyStageName(task, index, event.stage) }
     }),
   }
 }

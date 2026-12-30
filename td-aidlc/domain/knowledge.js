@@ -133,5 +133,9 @@ export function taskKnowledge(snapshot, task, unitId, options = {}) {
     ...(task.implementation?.unitPaths ?? []).filter(row => !unit || row.id === unit.id).flatMap(row => row.paths)]
   const bindings = [...(options.bindings ?? task.domainBindings ?? [])]
   if (!unit) bindings.push({ domains: units.flatMap(row => row.domains ?? []) })
-  return selectDomainKnowledge(snapshot, { unit, bindings, paths, text: options.text ?? task.request })
+  const focus = options.text ?? task.request
+  const text = task.expressDecisions?.length
+    ? [focus, ...task.expressDecisions.filter(item => !item.obsolete).flatMap(item => [item.question, item.domainConflict, item.answer])].join('\n')
+    : focus
+  return selectDomainKnowledge(snapshot, { unit, bindings, paths, text })
 }

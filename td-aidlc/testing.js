@@ -1,4 +1,4 @@
-import { isLightweight } from './lightweight.js'
+import { isLightweight, usesTdd } from './lightweight.js'
 import { WorkflowError } from './store.js'
 
 const lines = value => Array.isArray(value) ? value : (value ?? '').split(/[；;\n]/u).map(item => item.trim()).filter(Boolean)
@@ -16,10 +16,16 @@ export function requiresTdd(text) {
 
 // 只引用已审批的原文。普通检查可以覆盖多项，红绿循环必须逐项执行。
 export function testingPlan(input, task, checks, problem, validPath) {
-  const tdd = input.tdd === true
+  const tdd = usesTdd(task, input)
   if (input.tdd !== undefined && typeof input.tdd !== 'boolean') problem('tdd', 'tdd 必须是布尔值。')
   if ((task.tddRequired || requiresTdd(task.request ?? '')) && !tdd) problem('tdd', '已要求 TDD，请设置 implementation.tdd=true 并逐项安排红绿循环。')
   const options = { tdd }
+  if (task.route === 'express' && !tdd) {
+    if (!filled(input.nonBehaviorReason)) problem('nonBehaviorReason', '快速路线默认 TDD，仅非行为变更可设置 tdd=false 并填写具体理由 nonBehaviorReason。')
+    else options.nonBehaviorReason = input.nonBehaviorReason.trim()
+  } else if (input.nonBehaviorReason !== undefined) {
+    problem('nonBehaviorReason', '只有快速路线的非行为变更可在 tdd=false 时填写 nonBehaviorReason。')
+  }
   const seams = lines(task.testDecisions?.测试入口)
   const targets = task.units?.length ? task.units : [undefined]
   const commands = new Set()
