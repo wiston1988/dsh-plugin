@@ -88,4 +88,10 @@ test('编码计划中的命令块能用 DSH Markdown 契约渲染', async () => 
     query: 'bugfix', position: 'leading', signal: new AbortController().signal,
   })
   assert.equal(candidates[0].description, 'Fix a known defect and verify the fix')
+  active = 'zh'
+  const [candidate] = await triggers.candidates({ sessionId: 'session' }, {
+    query: 'triage', position: 'leading', signal: new AbortController().signal,
+  })
+  assert.match(candidate.description, /只读查证/)
+  assert.equal(triggers.onPick({ candidate, position: 'leading' }).text, '/triage ')
 })

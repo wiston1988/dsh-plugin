@@ -148,7 +148,13 @@ try {
   assert.notEqual(denied.exitCode, 0)
   await assert.rejects(readFile(join(workspace, 'readonly-denied.txt')), { code: 'ENOENT' })
   assert.equal(task.learnings[0].scope, 'project')
-  await run({ ...task.stageCalls.skip, reason: '没有存量代码。' })
+  async function lightTriage(existing) {
+    const step = await run({ action: 'next' })
+    assert.equal(step.kind, 'triage')
+    await run({ ...step.nextCall, triage: { ...step.nextCall.triage, existing, precedent: '未发现相关否决。', summary: '已定位改动范围。' } })
+    return run({ action: 'next' })
+  }
+  await lightTriage('没有存量代码。')
   task = (await run({ action: 'status' })).active
   assert.equal(task.stageCalls.submit.stage, '1.3')
   history.push({ type: 'user/message', data: { source: { kind: 'compact-checkpoint', compactionId: 'first' } } })
@@ -308,13 +314,17 @@ try {
   assert.deepEqual(task.changedPaths, ['generated.txt'])
   assert.equal(await readFile(join(workspace, 'generated.txt'), 'utf8'), 'approved')
   await assert.rejects(readFile(join(workspace, 'discarded.txt')), { code: 'ENOENT' })
+  const reproduce = await run({ action: 'next' })
+  assert.equal(reproduce.preferredCall.action, 'run_verification')
+  assert.equal(reproduce.preferredCall.checkId, 'regression')
+  task = await run(reproduce.preferredCall)
   task = await run(task.stageCalls.dispatch_units)
   assert.equal(task.takeover.id, 'task')
   task = await run({ ...task.stageCalls.complete_unit, summary: '完成生成文件。' })
   task = await run(task.stageCalls.integrate_units)
   task = await submit(task)
   assert.equal(task.stage.id, '2.7')
-  assert.deepEqual(commands.map(call => call.command), ['npm run check'])
+  assert.deepEqual(commands.map(call => call.command), ['npm test', 'npm run check'])
   assert.equal((await run({ action: 'status' })).active.testEvidence.length, 0)
   const quality = task.artifacts['2.6'].find(file => file.path.endsWith('/阶段质量检查.md'))
   assert.match(await readFile(join(workspace, quality.path), 'utf8'), /code-check · 通过/)
@@ -375,8 +385,7 @@ try {
   await writeFile(join(workspace, 'old-service', 'handler.js'), 'module.exports = 42\n')
   answers.push('开始', '确认并继续', '确认并继续', '确认并继续')
   await run({ action: 'start', route: 'express', title: '迁移服务', request: '迁移处理器到新服务。' })
-  let step = await run({ action: 'next' })
-  step = await run({ ...step.skipCall, reason: '已掌握旧服务结构。' })
+  let step = await lightTriage('已掌握旧服务结构。')
   async function report(extra = {}) {
     for (const doc of fixtureDocuments({ id: step.stage, files: step.templates.map(item => item.name) })) {
       await run({ file_path: join(step.artifactDirectory, doc.name), content: doc.content }, 'write')
@@ -416,6 +425,48 @@ try {
   assert.deepEqual(retry.nextCall, last)
   assert.equal((await run(retry.nextCall)).kind, 'done')
   assert.equal((await run(last)).replayed, true)
+  assert.equal(answers.length, 0)
+  // 在真实宿主中重放重复事件，确认原场景和最小用例均从失败变为通过。
+  await writeFile(join(workspace, 'refund.js'), 'module.exports = events => events.length\n')
+  answers.push('开始', '确认并继续', '确认并继续', '确认并继续')
+  await run({ action: 'start', route: 'bugfix', title: '重复返券', request: '双端取消订单只应返券一次。' })
+  step = await lightTriage('已定位订单服务。')
+  step = await report()
+  const replay = events => "node -e \"require('node:assert').equal(require('./refund')(" + events + "), 1)\""
+  step = await report({ implementation: { scope: '订单返券', diagnosis: { kind: 'functional', originalCheckId: 'both' },
+    reproductionCheckId: 'twice', checks: [
+      { id: 'twice', target: '最小重放', command: replay('[1,1]') },
+      { id: 'both', target: '双端重复投递', command: replay('[1,1,1]') },
+    ] } })
+  for (const checkId of ['both', 'twice']) {
+    assert.equal(step.preferredCall.checkId, checkId)
+    const red = await run(step.preferredCall)
+    assert.equal(red.verification[0].outcome, 'failed')
+    assert.match(red.verification[0].output.stderr.text, /AssertionError/)
+    step = await run({ action: 'next' })
+  }
+  const ranked = await run({ ...step.preferredCall, diagnosis: { phase: 'hypotheses', symptomMatched: true,
+    original: '双端共投递三次', minimal: '重复投递两次', expected: '只返一次', observed: '两次重放触发两次返券',
+    hypotheses: [{ cause: '按事件条数计算', prediction: '重复两次返回二' },
+      { cause: '仅三次以上触发', prediction: '重复两次返回一' }, { cause: '固定返回二', prediction: '重复三次也返回二' }] } })
+  const diagnosed = await run({ ...ranked.stageCalls.record_diagnosis, diagnosis: { phase: 'observations',
+    observations: [{ probe: '读取计数逻辑', result: '直接返回数组长度', verdict: 'confirmed' },
+      { probe: '重复两次', result: '实际为二', verdict: 'excluded' },
+      { probe: '重复三次', result: '实际为三', verdict: 'excluded' }], rootCause: '计数前缺少去重' } })
+  const fix = await run(diagnosed.stageCalls.dispatch_units)
+  await run({ command: "printf 'module.exports = events => new Set(events).size' > refund.js", description: '按事件编号去重' }, 'bash')
+  const fixed = await run({ ...fix.stageCalls.complete_unit, summary: '改用去重后的事件数。' })
+  await run(fixed.stageCalls.integrate_units)
+  step = await run({ action: 'next' })
+  step = await report()
+  for (const checkId of ['twice', 'both']) {
+    assert.equal(step.preferredCall.checkId, checkId)
+    const green = await run(step.preferredCall)
+    assert.equal(green.verification[0].outcome, 'passed')
+    step = await run({ action: 'next' })
+  }
+  step = await report({ test: { diagnosis: { cleanup: '未使用探针', regression: '两项重放修复前失败、修复后通过', prevention: '保留重复事件断言' } } })
+  assert.equal(step.stage, '3.1')
   assert.equal(answers.length, 0)
   console.log(`DSH ${useProgram ? 'PTC' : '原生'} 工具管线、阶段目录直写、问答、经验读取、阶段检查与发布计划落盘通过`)
 } finally {

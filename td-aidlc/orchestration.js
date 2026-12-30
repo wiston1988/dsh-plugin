@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { interviewFile } from './requirements-interview.js'
 import { structuredArtifacts } from './artifact-rules.js'
 import { stageInstructions } from './stage-playbooks.js'
-import { routes, stageOf } from './workflow.js'
+import { reproductionBlock, routes, stageOf } from './workflow.js'
 import { digest, WorkflowError } from './store.js'
 
 const markdown = readFileSync(new URL('./skills/td-aidlc/SKILL.md', import.meta.url), 'utf8')
@@ -118,27 +118,43 @@ export function submissionCorrection(task, args) {
 }
 
 export function directive(snapshot, args, holds = {}, recovery) {
+  if (snapshot.preview) return pageDirective(snapshot.preview, args, {})
   const task = snapshot.active
   if (!task) {
     const occupied = snapshot.tasks.find(item => item.status === 'active')
     if (occupied) return { kind: 'occupied', task: occupied }
-    return { kind: 'start', tasks: snapshot.tasks.slice(-10),
+    return { kind: 'start', triageCall: { action: 'next', request: '' }, tasks: snapshot.tasks.slice(-10),
       nextCall: { action: 'start', route: '', title: '', request: '' } }
   }
   const { id: taskId, title, revision, stage, stageCalls, writing, playbook, expectedTraceability,
     artifactDirectory, readyUnits, repair, implementation, nextActions, learnings, qualityChecks,
     upstreamIssue, testEvidence, units, unitWave, artifacts, priorRequirements, requirementsInterview, projectKnowledge } = task
   const header = { taskId, title, stage: stage.id, revision }
+  if (stage.intake) return pageDirective({ ...header, kind: 'triage', request: task.request, route: task.route,
+    playbook, projectKnowledge, domainEvidence: task.domainEvidence, learnings, previous: task.triage,
+    nextCall: stageCalls.triage }, args, header)
   if (task.pending) return { ...header, kind: 'review', nextCall: { action: 'review', taskId, revision } }
+  if (task.dependencyBlock) return { ...header, kind: 'waiting', reason: 'skipped_dependency', notice: task.dependencyBlock,
+    rewindCall: { action: 'rewind', taskId, stage: '2.6', reason: task.dependencyBlock } }
   const { report, submit, skip, ...tools } = stageCalls
   const approvedRequirements = artifacts['1.3']?.map(file => file.path)
-  const preferredCall = unitWave?.landed && nextActions?.length ? nextActions[0].read
-    : tools.complete_unit ?? tools.integrate_units ?? tools.dispatch_units ?? tools.discover_practices
+  const reproduction = task.reproduction
+  if (reproduction?.phase === 'not_reproduced') return { ...header, kind: 'waiting', reason: 'symptom_not_reproduced',
+    notice: reproductionBlock(reproduction), reproduction, tools }
+  if (reproduction?.outcome === 'unverified' && !reproduction.callId) {
+    return { ...header, kind: 'waiting', reason: 'reproduction_unavailable', reproduction,
+      notice: reproduction.detail + '请核对目录或修订计划后重新运行复现检查。', tools }
+  }
+  const preferredCall = tools.record_diagnosis ?? task.retestCall ?? (reproduction?.outcome === 'unverified' ? nextActions?.[0]?.read
+    : reproduction?.outcome === 'pending' ? tools.run_verification
+    : unitWave?.landed && nextActions?.length ? nextActions[0].read
+    : tools.complete_unit ?? tools.integrate_units ?? tools.dispatch_units ?? tools.discover_practices)
   const nextCall = !holds.submit && report
   if (holds.submit && (!skip || holds.skip)) return { ...header, ...holds.submit }
-  const step = { ...header, kind: 'run_stage', name: stage.name, rule: stage.rule, playbook,
+  const step = { ...header, kind: 'run_stage', triage: task.triage, reverseReport: task.reverseReport,
+    name: stage.name, rule: stage.rule, playbook,
     request: task.request, automaticRepair: task.automaticRepair,
-    writing, expectedTraceability, artifactDirectory, readyUnits, units, unitWave, repair, nextActions,
+    writing, expectedTraceability, artifactDirectory, readyUnits, units, unitWave, repair, nextActions, reproduction, diagnosis: task.diagnosis,
     learnings, qualityChecks, upstreamIssue, testEvidence, implementation, tools, projectKnowledge, domainEvidence: task.domainEvidence,
     ...(approvedRequirements && { approvedRequirements }),
     ...(priorRequirements?.length && { priorRequirements: priorRequirements.map(file => file.path) }),
@@ -158,18 +174,23 @@ export function directive(snapshot, args, holds = {}, recovery) {
     ...(recovery && { recovery }),
     ...(skip && !holds.skip && { skipCall: skip }),
     ...(nextCall && { nextCall }) }
+  return pageDirective(step, args, header)
+}
+
+function pageDirective(step, args, header) {
   const body = JSON.stringify(step)
   if (!args.offset && Buffer.byteLength(body) <= 22000) return JSON.parse(body)
+  const read = step.preview ? { action: 'next', request: step.request } : { action: 'next' }
   const token = digest(body)
   const offset = args.offset ?? 0
   if (!Number.isSafeInteger(offset) || offset < 0 || offset >= body.length || offset % 3500 !== 0
     || (offset && args.callId !== token)) {
     return { ...header, kind: 'correct', issues: ['阶段指令已变化或续读位置无效，请从第一页重新读取。'],
-      nextCall: { action: 'next' } }
+      nextCall: read }
   }
   const text = body.slice(offset, offset + 3500)
   const end = offset + text.length
   return { ...header, kind: 'continue', offset, text,
-    nextCall: end < body.length ? { action: 'next', callId: token, offset: end } : null,
+    nextCall: end < body.length ? { ...read, callId: token, offset: end } : null,
     instruction: end < body.length ? '按 nextCall 继续读取。' : '已读完，拼接各页 text 并解析 JSON，按其中指令执行。' }
 }

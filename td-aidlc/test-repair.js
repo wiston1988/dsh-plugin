@@ -56,6 +56,7 @@ export function reopenForRepair(task, route, candidate, files, automatic = task.
   const reopened = new Set(candidate.units)
   for (const unit of task.units ?? []) if (reopened.has(unit.id)) {
     delete unit.completion
+    delete unit.skipped
     delete unit.verification
   }
   delete task.verification
