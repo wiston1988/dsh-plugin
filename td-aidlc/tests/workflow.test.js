@@ -3906,6 +3906,7 @@ test('架构体检按收益和成本排序，选中后只带入对应证据并�
     architectureItem(),
   ] })
   assert.deepEqual(report.candidates.map(row => row.title), ['集中订单定价', '替换适配器', '整理别名', '缺少测试依据'])
+  assert.deepEqual(report.candidates.map(row => row.route), ['feature', 'feature', 'express', undefined])
   assert.equal(report.recommendation, 'A1')
   assert.equal(report.candidates[3].startCall, undefined)
   const call = report.candidates[0].startCall
@@ -3922,7 +3923,35 @@ test('架构体检按收益和成本排序，选中后只带入对应证据并�
   assert.match(task.request, /优惠金额/)
   assert.doesNotMatch(task.request, /整理别名|错误描述/)
   assert.equal((await h.run({ action: 'next' })).kind, 'triage')
+  assert.equal((await triage(h)).stage.id, '1.2')
   assert.equal(h.questions.length, 2)
+})
+
+test('架构体检按最新实施范围分流，高收益的低成本局部重构确认后进入快速路线', async t => {
+  const h = await harness(t, null)
+  await projectFile(h, '订单 查询.js', 'price()')
+  await h.send('/architecture 定价')
+  const preview = await h.run({ action: 'architecture', request: '定价' })
+  const initial = await h.run({ ...preview.nextCall, candidates: [architectureItem({ cost: 'high' })] })
+  assert.equal(initial.candidates[0].route, 'feature')
+  await h.send('只提取模块内部的重复计算，保持接口不变，实施 A1')
+  const report = await h.run({ ...preview.nextCall, candidates: [
+    architectureItem({ cost: 'low', change: '只提取模块内部的重复计算', risk: '保持接口不变' }),
+  ] })
+  const [item] = (await h.run(report.refreshCall)).candidates
+  assert.equal(item.route, 'express')
+  assert.equal(item.strength, '强烈推荐')
+  h.answers.push('开始')
+  const task = await h.run({ ...item.startCall, route: 'feature', cost: 'high' })
+  assert.match(h.questions[0].question, /快速路线/)
+  assert.equal(task.route, 'express')
+  assert.match(task.request, /只提取模块内部的重复计算/)
+  assert.equal((await h.run({ action: 'next' })).kind, 'triage')
+  const plan = await triage(h)
+  assert.equal(plan.stage.id, '2.5')
+  assert.equal(plan.stage.lightweight, true)
+  assert.equal(plan.stageCalls.upgrade_route.action, 'upgrade_route')
+  assert.equal(h.questions.length, 1)
 })
 
 test('架构体检校验领域及全局有效 ADR，冲突降级且仅允许显式重议', async t => {
@@ -3937,7 +3966,7 @@ test('架构体检校验领域及全局有效 ADR，冲突降级且仅允许显�
   await projectFile(h, local, '定价属于订单')
   const preview = await h.run({ action: 'architecture', request: '订单' })
   assert.deepEqual(preview.applicableAdrs, [current, local])
-  const rank = adrs => h.run({ ...preview.nextCall, candidates: [architectureItem({ adrs })] })
+  const rank = adrs => h.run({ ...preview.nextCall, candidates: [architectureItem({ adrs, cost: 'low' })] })
   const conflict = { path: current, conflict: true, reason: '新渠道已出现互斥规则，需重议拆分' }
   const related = { path: local, conflict: false, reason: '仍归属订单' }
   assert.match((await rank([{ ...conflict, path: old }])).error, /仍有效/)
@@ -3950,6 +3979,7 @@ test('架构体检校验领域及全局有效 ADR，冲突降级且仅允许显�
   assert.match((await h.run(report.candidates[0].startCall)).notice, /尚未启动/)
   assert.match(h.questions[0].detail, /互斥规则/)
   const task = await h.run(report.candidates[0].startCall)
+  assert.equal(task.route, 'feature')
   assert.match(task.request, /原决定仍有效/)
   assert.equal(await readFile(join(h.workspace, current), 'utf8'), '替代决定：' + old + '\n禁止拆分')
 })

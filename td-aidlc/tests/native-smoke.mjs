@@ -130,6 +130,7 @@ try {
     change: '减少中间转发', benefit: '集中登录校验', risk: '需保留原入口', verification: '核实登录超时',
     evidence: [{ path: 'login.js', line: 1 }], adrs: [], impact: 'high', cost: 'low' }] })
   assert.equal(reportPreview.recommendation, 'A1')
+  assert.equal(reportPreview.candidates[0].route, 'express')
   assert.equal((await run({ action: 'status' })).active, null)
   const chat = { ...inspect, id: 'normal-chat', content: [{ type: 'text', text: '实施 A1' }] }
   await ctx.waterfall(agent, 'agent/pre-step', { agent, signal: new AbortController().signal, messages: [chat] },
