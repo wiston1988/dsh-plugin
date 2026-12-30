@@ -48,8 +48,19 @@ export async function unitScopes(doc, units, logger, issues) {
 }
 
 export function readyUnits(task) {
-  const completed = new Set((task.units ?? []).filter(unit => unit.completion).map(unit => unit.id))
-  return (task.units ?? []).filter(unit => !completed.has(unit.id) && unit.dependsOn.every(id => completed.has(id)))
+  const completed = new Set((task.units ?? []).filter(unit => unit.completion && !unit.skipped).map(unit => unit.id))
+  return (task.units ?? []).filter(unit => !unit.completion && unit.dependsOn.every(id => completed.has(id)))
+}
+
+// 跳过只结束该单元的调度，不能代替交付。先让无关分支继续，耗尽后再提示恢复。
+export function skippedDependency(task) {
+  if (!task.units?.some(unit => unit.skipped) || task.unitWave || readyUnits(task).length) return
+  const skipped = new Set(task.units.filter(unit => unit.skipped).map(unit => unit.id))
+  for (const unit of task.units) {
+    if (unit.completion) continue
+    const dependency = unit.dependsOn.find(id => skipped.has(id))
+    if (dependency) return '已跳过的前置单元 ' + dependency + ' 尚未交付，不能派发 ' + unit.id + '。可回退到 2.6 保留文件并重开全部单元，或回退到 1.6 修订依赖。'
+  }
 }
 
 export function approvedUnitScopes(task) {
@@ -152,6 +163,8 @@ export function createUnitExecution(ctx, targetFor, destinations) {
           domainRule + '修改前从 context.paths 读取已批需求、澄清、设计及编码计划。按领域术语命名接口与测试，summary 说明实际适用的术语和 ADR。新术语、重要取舍及否决理由在 domainSuggestions 中附来源交主对话。禁止直接修改共享词表和 ADR。若冲突，停止并返回 conflict 和依据，不修改共享资料。',
           'files 相对 cwd，reads 和项目资料以原工作区 workspace 为基准。只读范围不能写入，目录范围内保留原有文件权限。',
           '核对已有改动再继续，避免重复操作。用 structured_output 返回 outcome 和中文 summary，说明变更、测试和未完成事项，禁止返回文件全文。无法完成填 failed，业务意图冲突填 conflict。',
+          context.diagnosis ? '核对 context.diagnosis 的根因、预测和观察，先在真实调用边界确认回归用例失败再修复。缺少合适测试边界时说明原因和建议。临时日志只用其中的 probeTag，结束前清理标记及临时脚本，重跑最小回归和原场景，回执附脱敏前后证据。'
+            : context.reproduction ? '按 context.reproduction 核对修复前检查。失败时确认症状与报告一致，通过时先补最小复现用例。若仍无法复现，说明证据和缺口。修复后重跑同一检查，在回执中说明前后差异。' : '',
           conflicts ? '只处理列出的冲突文件，读取原工作区当前内容，保留双方意图，在独立工作树合并。意图不兼容时停止。' : '',
           JSON.stringify({ task: task.request, unit: scope.id, assignment: scope.assignment, cwd, workspace, reads: scope.reads, conflicts,
             files: (tree?.files ?? scope.paths).map(path => ({ path })), checks: task.implementation.checks.filter(c => !c.unitId || c.unitId === scope.id),

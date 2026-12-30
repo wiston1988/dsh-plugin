@@ -3,6 +3,7 @@ import { isUtf8 } from 'node:buffer'
 import { lstat, readdir, readFile, readlink, realpath } from 'node:fs/promises'
 import { isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:path'
 import { digest, WorkflowError } from './store.js'
+import { diagnosisPlan } from './bug-diagnosis.js'
 
 const managed = /^(?:aidlc\/(?:intents|memory|codekb|sensors|stages)(?:\/|$)|\.dsh(?:\/|$))/i
 const infrastructure = new Set(['.git', 'node_modules'])
@@ -166,10 +167,17 @@ export function implementationPlan(input, task, scopes, issues) {
       })
     }
   }
+  const diagnosis = diagnosisPlan(input.diagnosis, task.route, checks, problem)
+  const reproductionCheckId = input.reproductionCheckId
+  if (reproductionCheckId !== undefined && (task.route !== 'bugfix' ||
+    !checks.some(check => check.id === reproductionCheckId && check.command))) {
+    problem('reproductionCheckId', '仅缺陷修复可指定 reproductionCheckId，且须引用有可执行命令的验证目标。')
+  }
   if (issues) issues.push(...errors)
   else if (errors.length) throw new WorkflowError(errors.map(error => error.message).join('\n'), { cause: new AggregateError(errors) })
   return { paths, ...(scope && { scope }), ...(newPaths === undefined ? {} : { newPaths }), unitPaths, testRepairPaths, generatedPaths,
-    ...(sourceRoots === undefined ? {} : { sourceRoots }), ...(writeCommands === undefined ? {} : { writeCommands }), checks }
+    ...(sourceRoots === undefined ? {} : { sourceRoots }), ...(writeCommands === undefined ? {} : { writeCommands }),
+    ...(diagnosis && { diagnosis }), ...(reproductionCheckId === undefined ? {} : { reproductionCheckId }), checks }
 }
 
 export function approvalDigest(approval, files) {
@@ -217,7 +225,7 @@ function sourceText(bytes) {
   return Buffer.from(bytes.toString('utf8').replace(/\r\n/g, '\n'))
 }
 
-export async function sourceSnapshot(workspace, generatedPaths, signal, { roots = [], requiredPaths = [] } = {}) {
+export async function sourceSnapshot(workspace, generatedPaths, signal, { roots = [], requiredPaths = [], probeTag } = {}) {
   workspace = await realpath(workspace)
   const selected = new Map()
   const exclusions = new Set(generatedPaths)
@@ -233,6 +241,7 @@ export async function sourceSnapshot(workspace, generatedPaths, signal, { roots 
   async function fileIdentity(full, info, path) {
     count(path, info.size)
     const content = await readFile(full, { signal })
+    if (probeTag && content.includes(probeTag)) throw new WorkflowError('请清理遗留的诊断探针 ' + probeTag + '，涉及 ' + path + '。')
     const after = await lstat(full)
     if (info.ino !== after.ino || info.dev !== after.dev || info.size !== after.size || info.mtimeMs !== after.mtimeMs
       || info.ctimeMs !== after.ctimeMs) throw new WorkflowError(`计算源码指纹时文件发生变化：${path}。`)

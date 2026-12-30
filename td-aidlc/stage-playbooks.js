@@ -5,8 +5,8 @@ const sharedReview = '提交前对照本阶段产物、上游编号和实际证�
 export const playbooks = {
   '1.1': {
     roles: ['开发', '架构'],
-    runWhen: '工作区存在本次任务涉及的代码、配置或历史接口。',
-    check: '先判断新建还是存量项目。比对代码、术语与历史决定，给出行为差异的证据。存量项目先定位受影响的仓库和代码路径，用 check_codekb 提交当前修订、仓库相对路径和扫描范围。命中时插件直接复用并推进。其余情况按该范围扫描目录、构建入口、依赖、边界接口和测试，记录扫描时间与提交后提交产物。多个仓库合并分析时直接提交本任务产物。新项目说明判断依据后跳过。',
+    runWhen: '入口分流选择专项或完整逆向，或恢复旧任务。',
+    check: '按本次范围先 check_codekb。完整分析命中后自动推进，否则用 analyze_reverse 盘点构建入口、调用链、依赖、边界接口和测试。专项分析只写一份 reverse-engineering.md，引用可用的知识库证据。核对负责人产物后提交。',
     questions: ['哪些已有模块、接口或调用链与改动直接相关？', '哪些结论有源码、配置或测试证据？'],
   },
   '1.2': {
@@ -19,7 +19,7 @@ export const playbooks = {
     roles: ['产品', '需求评审'],
     runWhen: '三条路线均对本次任务完整执行需求访谈。',
     check: [
-      '主对话主持访谈。首次进入、恢复或收到修改要求时，先读 interviewFile 和现有 requirements.md，核对原始请求、requirementsFeedback、priorRequirements 和项目词表及相关 ADR。若有 interviewHistoryCall，用 read_details 分页读取退回和文档操作记录，原答以澄清文件为准，不重复问已明确的问题。',
+      '主对话主持访谈。首次进入、恢复或收到修改要求时，先读 interviewFile 和现有 requirements.md，沿用 triage 已查证事实、历史决定和专项报告，核对原始请求、requirementsFeedback、priorRequirements 和项目词表及相关 ADR。若有 interviewHistoryCall，用 read_details 分页读取退回和文档操作记录，原答以澄清文件为准，不重复问已明确的问题。',
       '直接维护澄清文件和需求文件。先在需求分析中区分已查证事实、用户决定、假设和依赖分支。用 research_requirements 派独立只读子代理查证环境事实，无可用子代理时自己查证。记录文件、行号和结论，不向用户询问可查事实。代码与意图冲突时说明证据并请用户裁决预期行为。',
       '每次改动后调用 next，按 interview.issues 修正结构。每题独立行写轮次（从 1 开始）、依赖（无或 Q1、Q2）、状态。生效条件单列，用原答判断是否适用。可写关联需求、关联词表、关联决策。按 interview.ready 发问，blocked 等前置，等待答复或已跳过标记对应状态，waiting 不重问。',
       '有依赖的题必须晚于前置题。有生效条件的题在发问前先判断适用性。依赖题确认或失效前逐项复核，写「前置指纹：」加 interview.basis 中对应值。recheck 中的旧答不可照抄或直接换指纹，沿依赖先后重审，未明确先改待确认。核对 affected 和 knowledgeActions。当轮处理领域登记、新增、修订、复核或撤回，未处理完不能提交。保留原文用 retain_requirement_doc 填 decisionId、key 和 reason，仅 ADR 须批准。',
@@ -93,7 +93,7 @@ export const playbooks = {
     check: [
       '把适用 ADR 的关键约束写入单元职责和验证目标。用 implementation.scope 概述交付目标与涉及的项目、目录或模块。按依赖从最小可运行单元开始，每个单元至少绑定一条可执行验证命令。新项目可直接填写将创建的执行目录。',
       '多单元用 unit-execution-plan.json 给出每个单元的 assignment、项目或目录写入范围 paths、跨单元读取范围 reads，避免遗漏。共享读写依赖不明时单独派发。',
-      '缺陷修复记录能触发实际症状的最小输入、前置条件、预期与实际结果，将最窄的复现或回归检查纳入待批准命令。性能回归写明基线、负载和比较指标。缺少环境或数据时，记录已有证据、复现尝试与缺口。',
+      '缺陷修复记录能触发实际症状的最小输入、前置条件、预期与实际结果，用 implementation.reproductionCheckId 指定最窄的复现或回归检查，省略时取首个可执行检查。性能回归写明基线、负载和比较指标。缺少环境或数据时，记录已有证据、复现尝试与缺口。',
       '测试约定写明执行顺序、覆盖和前置条件。定向回退后以状态中的诊断、前次产物和受影响单元为输入，按原计划修复。',
     ].join(' '),
     questions: ['改动哪些业务文件，是否包含配置、迁移或外部契约？', '要实际执行哪些构建和验证命令？'],
@@ -102,10 +102,10 @@ export const playbooks = {
     roles: ['开发', '代码评审'],
     runWhen: '编码计划已被用户确认。',
     check: [
-      '核对单元回执中的术语和决策依据，沿用确认过的计划和项目规范，按适用测试约定实施。缺陷修复优先用 run_verification 运行已获批的最窄检查，核对失败是否对应用户报告的症状。难查缺陷优先缩小复现范围，按证据排序提出少量假设，逐个记录能证伪的观察和结果。',
+      '核对单元回执中的术语和决策依据，沿用确认过的计划和项目规范，按适用测试约定实施。缺陷修复有可执行检查时，首次派发前按 preferredCall 运行复现检查。核对失败与报告的症状是否一致，通过时记录未复现，环境阻塞按 nextActions 处理。系统诊断按 diagnosis 指引逐步记录证据，未证实根因前停止修复。',
       '修复后重跑同一获批检查，记录修复前后调用和症状差异。记录无法复现的依据及待补验证，移除本次临时诊断代码。',
       '开发子代理按宿主权限使用 Bash 和文件工具创建项目、复制迁移、准备依赖和构建。必要的关联改动记录原因，插件自动生成实际变更清单。原计划内的失败修复复用审批。',
-      '必须按 preferredCall 派发开发子代理、核对合入和验证。仅在用户授权接管后调用 complete_unit。单元评审需核查实际源码，多单元合入后还需集成评审。记录文件与计划映射、偏差和证据。已确认需求发生实质变更时发起回退。',
+      '按 preferredCall 依次执行检查、派发、合入和验证。跳过单元不会解锁依赖它的单元。仅在用户授权接管后调用 complete_unit。单元评审需核查实际源码，多单元合入后还需集成评审。记录文件与计划映射、偏差和证据。已确认需求发生实质变更时发起回退。',
     ].join(' '),
     questions: ['计划、接口契约或测试边界是否变化到需要重审？'],
   },
@@ -137,7 +137,14 @@ const testingStrategies = {
   feature: '标准策略：执行单测与关键组件边界的集成测试。',
 }
 
+const diagnosisGuidance = {
+  '2.5': '疑难、偶发或性能缺陷在 implementation.diagnosis 填 kind（functional、intermittent 或 performance）和 originalCheckId。用 reproductionCheckId 指向最小回归，若同一检查已足够可共用编号。性能另填 workload 和含单位的 metric。优先选择能断言用户具体症状的快速测试，也可使用请求回放、固定输入脚本、浏览器或新旧版本对比。偶发问题固定随机种子，重复触发并统计次数。性能检查用同一负载和阈值判定失败。缺复现条件时列明尝试，索取脱敏样本或环境，禁止凭猜测修复。',
+  '2.6': '先重放原场景，再逐项缩减输入、步骤或配置，每次只减一项并复跑。用 read_verification_output 核对两项失败都对应报告的症状，输出和样本先脱敏。按 record_diagnosis 模板填实际证据，确认匹配才设 symptomMatched。先向用户展示按可能性排序的 3 至 5 个假设及各自可证伪的预测，无需额外审批。随后每次只改变一个变量，优先只读调试、对照或性能剖析。按原顺序填探查、结果及 confirmed、excluded 或 inconclusive。证据不足继续查证，全部排除就重列假设。源码变动后重新复现，临时日志统一使用 diagnosis.probeTag。',
+  '2.7': '按 preferredCall 先重跑最小回归，再重放原场景。test.diagnosis 写入 regression、cleanup 和 prevention。偶发问题填尝试次数 attempts 和失败次数 failures，性能问题沿用负载与指标并填写实测值 value。无合适回归测试边界时说明缺口及改进建议。核对调试标记和临时脚本已清理，不能用未验证的结果声称缺陷已解决。',
+}
+
 export function stageInstructions(stage, route) {
+  if (stage.intake) return { mode: 'inline', roles: ['需求'], check: stage.rule, domain: domainRule }
   return {
     ...playbooks[stage.id],
     domain: domainRule + modelingRule + designRule,
@@ -148,6 +155,7 @@ export function stageInstructions(stage, route) {
       ? playbooks[stage.id].roles.slice(1).filter(role => !role.includes('评审')) : [],
     review: sharedReview,
     testing: testingStrategies[route],
+    ...(route === 'bugfix' && diagnosisGuidance[stage.id] && { diagnosis: diagnosisGuidance[stage.id] }),
     ...(routesAfterRequirements.has(stage.id) && {
       requirements: '先读已审批的 1.3 需求及适用的澄清结论、词表和 ADR，引用相关 FR、NFR 与术语。若需修改已确认的业务规则、范围或验收条件，使用 rewind_requirements 请真人确认回退，回到 1.3 重开受影响的决策。',
     }),

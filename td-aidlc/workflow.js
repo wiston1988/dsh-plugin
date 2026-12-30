@@ -1,6 +1,8 @@
+import { needsTriage, reverseFile, reverseStages, triageTemplate, triageRule } from './triage.js'
+import { diagnosisPhase, diagnosisTemplate, measurementTemplate, reproductionIds } from './bug-diagnosis.js'
 import { stageInstructions } from './stage-playbooks.js'
 import { writingFor } from './artifact-rules.js'
-import { readyUnits } from './unit-execution.js'
+import { readyUnits, skippedDependency } from './unit-execution.js'
 import { stageMemoryPath } from './learnings.js'
 import { releaseFields } from './release-plan.js'
 import { interviewHistory, priorRequirements, requirementFeedback } from './requirements-interview.js'
@@ -41,6 +43,7 @@ const stages = [
 const bugfixIds = new Set(['1.1', '1.3', '2.5', '2.6', '2.7', '3.1'])
 const bugfixStages = stages.filter(stage => bugfixIds.has(stage.id))
 const stagesById = new Map(stages.map(stage => [stage.id, stage]))
+export const reverseStage = stagesById.get('1.1')
 export const routes = {
   bugfix: bugfixStages,
   feature: stages,
@@ -49,13 +52,19 @@ export const routes = {
 export const routeLabels = { bugfix: '缺陷修复', feature: '功能开发', express: '快速路线' }
 
 export function stageOf(task) {
-  return routes[task.route][task.index]
+  const stage = routes[task.route][task.index]
+  if (needsTriage(task)) return { ...stage, name: '需求分流', rule: triageRule, files: [], optional: false, intake: true }
+  if (stage?.id === '1.1' && task.triage?.mode === 'focused') {
+    return { ...stage, name: '专项逆向分析', files: [reverseFile] }
+  }
+  if (stage && task.reverseReports?.[stage.id]) return { ...stage, files: [...stage.files, reverseFile] }
+  return stage
 }
 
 export const isVerificationStage = stageId => stageId === '2.6' || stageId === '2.7'
 
 export function editableDirectory(task, stage) {
-  if (task.status !== 'active' || !task.intentDirectory || !stage || stage.id === '3.1' || task.pending) return undefined
+  if (stage?.intake || task.status !== 'active' || !task.intentDirectory || !stage || stage.id === '3.1' || task.pending) return undefined
   return `aidlc/intents/${task.intentDirectory}/${stage.directory}`
 }
 
@@ -70,9 +79,45 @@ export function allowsWriteCommandPath(task, stageId, path) {
   return !owners.length || owners.some(unit => !task.units?.find(item => item.id === unit.id)?.completion)
 }
 
-function stageCallsFor(task, stage) {
+// 只在首次修复前取基线。定向回退已有失败证据，接管和批次重试沿用首次派发的依据。
+export function reproductionFor(task, source) {
+  if (task.route !== 'bugfix' || stageOf(task)?.id !== '2.6' || !task.implementation ||
+    task.repairInProgress || task.unitWave || task.codingDone || task.codingFeedback) return
+  const runs = []
+  for (const checkId of reproductionIds(task.implementation)) {
+    const run = task.verification?.[checkId]
+    const pending = { checkId, outcome: 'pending' }
+    if (!run || run.plan !== task.planDigest) return pending
+    if (!run.callId || !['passed', 'failed'].includes(run.outcome)) {
+      return { checkId, outcome: 'unverified', callId: run.callId ?? null,
+        cause: run.cause ?? 'unknown', detail: run.detail ?? '请核对验证命令和执行目录。' }
+    }
+    if (source !== undefined && run.source !== source) return pending
+    const evidence = { checkId, outcome: run.outcome, callId: run.callId, source: run.source }
+    if (!task.implementation.diagnosis) return evidence
+    if (run.outcome === 'passed') return { ...evidence, phase: 'not_reproduced' }
+    runs.push(run)
+  }
+  if (!runs.length) return
+  const last = runs.at(-1)
+  return { checkId: last.id, outcome: last.outcome, callId: last.callId, source: last.source,
+    phase: diagnosisPhase(task, runs), checks: runs.map(({ id, callId }) => ({ id, callId })) }
+}
+
+export function reproductionBlock(reproduction) {
+  if (!reproduction) return
+  if (reproduction.phase === 'not_reproduced') return '检查 ' + reproduction.checkId +
+    ' 未复现目标症状。请收窄断言、修订检查或补充脱敏现场记录后重试。'
+  if (reproduction.phase && reproduction.phase !== 'ready') return '请先按 next 完成诊断，核对具体症状、预测和根因证据。'
+  if (['pending', 'unverified'].includes(reproduction.outcome)) {
+    return '请先完成修复前复现检查 ' + reproduction.checkId + '，用 next 核对当前源码的验证或恢复步骤。'
+  }
+}
+
+function stageCallsFor(task, stage, reproduction, dependencyBlock) {
   if (task.pending) return { review: { action: 'review' } }
   const revision = task.revision
+  if (stage.intake) return { triage: { action: 'triage', taskId: task.id, revision, triage: triageTemplate(task.route) } }
   const calls = {}
   if (isVerificationStage(stage.id) && task.implementation?.checks.some(check => check.command)) {
     calls.run_verification = { action: 'run_verification', revision }
@@ -94,12 +139,23 @@ function stageCallsFor(task, stage) {
       calls.run_write_command = { action: 'run_write_command', revision, writeCommandId: writers.length === 1 ? writers[0].id : '' }
     }
   }
+  if (reproductionBlock(reproduction)) {
+    calls.run_verification.checkId = reproduction.checkId
+    if (['hypotheses', 'observations'].includes(reproduction.phase)) {
+      calls.record_diagnosis = { action: 'record_diagnosis', revision, diagnosis: diagnosisTemplate(task, reproduction.phase) }
+    }
+    return calls
+  }
+  if (dependencyBlock) return calls
   if (stage.id === '2.6' && canDispatchUnits(task)) {
     return { ...calls, dispatch_unit: { action: 'dispatch_unit', revision }, dispatch_units: { action: 'dispatch_units', revision } }
   }
-  if (stage.id === '1.1') {
-    calls.check_codekb = { action: 'check_codekb', revision: task.revision, scan: { reposPath: '', paths: [] } }
-    calls.analyze_reverse = { action: 'analyze_reverse', revision: task.revision, scan: { reposPath: '', paths: [] }, collaborators: task.route === 'feature' }
+  if (stage.id === '1.1' || reverseStages.has(stage.id)) {
+    calls.check_codekb = { action: 'check_codekb', taskId: task.id, revision, scan: { reposPath: '', paths: [] } }
+    calls.analyze_reverse = { action: 'analyze_reverse', taskId: task.id, revision,
+      scan: (stage.id === '1.1' && task.scanScope) || { reposPath: '', paths: [] },
+      collaborators: task.route === 'feature' && stage.id === '1.1' && task.triage?.mode !== 'focused',
+      ...(stage.id !== '1.1' && { fact: '' }) }
   }
   if (stage.id === '1.2' && !task.stageLeads?.['1.2']) calls.discover_practices = { action: 'discover_practices', revision, collaborators: task.route === 'feature' }
   const stageRevision = { stage: stage.id, revision: task.revision }
@@ -107,10 +163,13 @@ function stageCallsFor(task, stage) {
     const interview = { taskId: task.id, revision: task.revision }
     calls.retain_requirement_doc = { ...interview, action: 'retain_requirement_doc', key: '', decisionId: '', reason: '' }
     calls.research_requirements = { ...interview, action: 'research_requirements', fact: '' }
-  } else if (task.artifacts['1.3'] && routes[task.route].indexOf(stage) > routes[task.route].findIndex(step => step.id === '1.3')) {
+  } else if (task.artifacts['1.3'] && task.index > routes[task.route].findIndex(step => step.id === '1.3')) {
     calls.rewind_requirements = { taskId: task.id, action: 'rewind', stage: '1.3', reason: '' }
   }
   const submit = { action: 'submit', taskId: task.id, ...stageRevision, summary: '' }
+  if (stage.id === '2.7' && task.diagnosis) {
+    submit.test = { diagnosis: { cleanup: '', regression: '', prevention: '', ...measurementTemplate(task.implementation.diagnosis) } }
+  }
   if (stage.id === '3.1') {
     submit.release = Object.fromEntries(Object.keys(releaseFields).map(field => [field, []]))
   }
@@ -142,11 +201,14 @@ export function verificationRecovery(task, run) {
   }
 }
 
-export function taskView(task) {
+export function taskView(task, source) {
+  const reproduction = reproductionFor(task, source)
   const stage = stageOf(task)
+  const dependencyBlock = stage?.id === '2.6' && skippedDependency(task)
   const artifactDirectory = editableDirectory(task, stage)
   const failures = isVerificationStage(stage?.id) && !task.pending
-    ? Object.values(task.verification ?? {}).filter(run => run.callId && run.outcome !== 'passed').slice(-4) : []
+    ? Object.values(task.verification ?? {}).filter(run => run.callId && run.outcome !== 'passed'
+      && (!reproduction || (run.id === reproduction.checkId && reproduction.outcome === 'unverified'))).slice(-4) : []
   return {
     id: task.id, title: task.title, request: task.request, route: task.route, status: task.status, revision: task.revision,
     intentDirectory: task.intentDirectory ?? null,
@@ -155,15 +217,20 @@ export function taskView(task) {
       note: !stage.optional && stage.id === '2.7' && task.route === 'feature'
         ? '适用时也可提交 integration-test-instructions.md。' : '',
     },
+    ...(task.triage && ['1.1', '1.2', '1.3'].includes(stage?.id) && { triage: task.triage }),
+    ...(task.reverseReports?.[stage?.id] && { reverseReport: task.reverseReports[stage.id] }),
     leadDelivered: Boolean(task.stageLeads?.[stage?.id]),
     playbook: task.status === 'completed' ? null : stageInstructions(stage, task.route),
     ...(task.status === 'active' && stage ? {
-      stageCalls: stageCallsFor(task, stage),
+      stageCalls: stageCallsFor(task, stage, reproduction, dependencyBlock),
+      ...(reproduction && { reproduction }),
+      ...(task.diagnosis && (!reproduction || reproduction.checks) && { diagnosis: task.diagnosis }),
       readTools: ['grep', 'glob', 'read', 'readonly_bash'],
     } : {}),
     ...(artifactDirectory ? { artifactDirectory } : {}),
     ...(failures.length ? { nextActions: failures.map(run => verificationRecovery(task, run)) } : {}),
     units: task.units ?? [],
+    ...(dependencyBlock && { dependencyBlock }),
     readyUnits: stage?.id === '2.6' ? readyUnits(task).map(unit => unit.id) : [],
     unitScopes: task.unitScopes ?? [],
     takeover: task.takeover ?? null,
@@ -171,7 +238,7 @@ export function taskView(task) {
       results: task.unitWave.items?.map(({ id, summary, outcome, tree, domainSuggestions }) => ({ id, summary, outcome, ...(domainSuggestions && { domainSuggestions }), cwd: tree?.cwd ?? null })) } : null,
     learningCandidate: task.learningCandidate ?? null,
     learningProposals: task.learningProposals ?? [],
-    memoryPath: stage && task.intentDirectory ? stageMemoryPath(task, stage) : null,
+    memoryPath: stage && !stage.intake && task.intentDirectory ? stageMemoryPath(task, stage) : null,
     implementation: task.implementation ?? null,
     automaticRepair: task.automaticRepair !== false,
     repair: task.repairInProgress ? task.repairs?.at(-1) : null,
