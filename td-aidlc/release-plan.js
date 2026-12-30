@@ -1,3 +1,4 @@
+import { isLightweight } from './lightweight.js'
 const cell = value => String(value ?? '').replace(/\|/g, '\\|').replace(/[\r\n]+/g, '<br>')
 
 function table(headers, rows, trailing = []) {
@@ -52,20 +53,24 @@ export function renderReleasePlan(task, release = {}) {
   ]
   const changeHeaders = releaseFields.applications
   const risk = task.testRisk
+  const riskLabel = isLightweight(task) && risk?.outcome === 'unverified' ? '待补验的' : '已接受的'
   const riskText = risk
-    ? `- 已接受的${risk.outcome === 'failed' ? '失败项' : '未验证项'}：${cell(risk.summary)}\n`
+    ? `- ${riskLabel}${risk.outcome === 'failed' ? '失败项' : '未验证项'}：${cell(risk.summary)}\n`
       + (risk.outcome === 'failed' ? (risk.checks ?? []).filter(check => check.outcome === 'failed')
         .map(check => `- 失败目标 ${cell(check.id)} · ${cell(check.target)} · ${cell(check.callId ?? '')}\n`).join('') : '')
       + `- 发布前补验：${cell(risk.followUp)}\n`
     : ''
-  const check = task.artifacts['2.7']?.find(file => file.path.endsWith('/test-results.md'))
+  const requirement = isLightweight(task)
+    ? (task.route === 'bugfix' ? 'bugfix-report.md' : 'requirements.md')
+    : task.artifacts['1.3']?.find(file => file.path.endsWith('/requirements.md'))?.path
+  const check = isLightweight(task) ? { path: 'test-results.md' } : task.artifacts['2.7']?.find(file => file.path.endsWith('/test-results.md'))
   return [
     '# 发布计划',
     `\n**任务** ${cell(task.title)}\n`,
     '发布目标为主动发现问题并快速止损。准备五分钟内可执行的回滚方案，发布后按第 1、5、30 分钟观察。',
     '发布前一天同步发布大群。P0、P1、P2 应用及影响客户的发布，开始和结束时在对应钉钉群通知运营。P0 应用也应通知客户。',
     '\n## 一、需求变更及影响\n',
-    `需求文档或链接：${cell(release.requirement ?? task.artifacts['1.3']?.find(file => file.path.endsWith('/requirements.md'))?.path ?? '')}`,
+    `需求文档或链接：${cell(release.requirement ?? requirement ?? '')}`,
     '列全前后端应用和变更范围，按计划发布。',
     table([...changeHeaders, '开发人员'], changes, ['']),
     '\n## 二、SQL 与配置变更\n',

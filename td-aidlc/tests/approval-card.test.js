@@ -89,9 +89,17 @@ test('编码计划中的命令块能用 DSH Markdown 契约渲染', async () => 
   })
   assert.equal(candidates[0].description, 'Fix a known defect and verify the fix')
   active = 'zh'
-  const [candidate] = await triggers.candidates({ sessionId: 'session' }, {
+  const menu = await triggers.candidates({ sessionId: 'session' }, {
+    query: '', position: 'leading', signal: new AbortController().signal,
+  })
+  assert.deepEqual(Array.from(menu, item => item.name), ['feature', 'bugfix', 'express', 'architecture'])
+  const triage = await triggers.candidates({ sessionId: 'session' }, {
     query: 'triage', position: 'leading', signal: new AbortController().signal,
   })
-  assert.match(candidate.description, /只读查证/)
-  assert.equal(triggers.onPick({ candidate, position: 'leading' }).text, '/triage ')
+  assert.equal(triage.length, 0)
+  const [architecture] = await triggers.candidates({ sessionId: 'session' }, {
+    query: 'arch', position: 'leading', signal: new AbortController().signal,
+  })
+  assert.match(architecture.description, /只读架构体检/)
+  assert.equal(triggers.onPick({ candidate: architecture, position: 'leading' }).text, '/architecture ')
 })

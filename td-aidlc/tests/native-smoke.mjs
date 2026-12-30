@@ -116,11 +116,33 @@ try {
   }
   assert.equal((await run({ action: 'next' })).kind, 'start')
   assert.equal((await run({ action: 'status' })).active, null)
+  await writeFile(join(workspace, 'login.js'), 'login()')
+  const inspect = { id: 'architecture-command', role: 'user', source: { kind: 'user' },
+    content: [{ type: 'text', text: '/architecture 登录' }] }
+  const inspection = await ctx.waterfall(agent, 'agent/pre-step', { agent, signal: new AbortController().signal, messages: [inspect] },
+    async () => ({ kind: 'enter', messages: [inspect] }))
+  assert.match(inspection.messages.at(-1).content[0].text, /本轮只执行 \/architecture/)
+  const preview = await run({ action: 'architecture', request: '登录' })
+  assert.equal(preview.kind, 'architecture')
+  await run({ action: 'start', route: 'feature', title: '误启动', request: '误启动' }, 'td_aidlc', /架构体检/)
+  await run({ file_path: 'blocked.js', content: '禁止写入' }, 'write', /架构体检/)
+  const reportPreview = await run({ ...preview.nextCall, candidates: [{ title: '集中登录校验', problem: '移除转发可简化调用',
+    change: '减少中间转发', benefit: '集中登录校验', risk: '需保留原入口', verification: '核实登录超时',
+    evidence: [{ path: 'login.js', line: 1 }], adrs: [], impact: 'high', cost: 'low' }] })
+  assert.equal(reportPreview.recommendation, 'A1')
+  assert.equal((await run({ action: 'status' })).active, null)
+  const chat = { ...inspect, id: 'normal-chat', content: [{ type: 'text', text: '实施 A1' }] }
+  await ctx.waterfall(agent, 'agent/pre-step', { agent, signal: new AbortController().signal, messages: [chat] },
+    async () => ({ kind: 'enter', messages: [chat] }))
+  answers.unshift('先聊聊')
+  const declinedArchitecture = await run(reportPreview.candidates[0].startCall)
+  assert.equal(declinedArchitecture.active, null)
+  assert.match(declinedArchitecture.notice, /尚未启动/)
   const learning = await run({ action: 'remember', learning: { topic: '测试约定', text: '登录修复保留超时回归。' } })
   assert.match(learning.notice, /aidlc\/memory\/project\.md/)
   const signal = new AbortController().signal
   const request = { id: 'human-command', role: 'user', source: { kind: 'user' },
-    content: [{ type: 'text', text: '/bugfix 修复登录超时' }] }
+    content: [{ type: 'text', text: '/feature 修复登录超时' }] }
   const preStep = await ctx.waterfall(agent, 'agent/pre-step', { agent, signal, messages: [request] },
     async () => ({ kind: 'enter', messages: [request] }))
   assert.equal(preStep.kind, 'enter')
@@ -134,7 +156,7 @@ try {
   assert.deepEqual((await continueStep()).messages, [])
   assert.equal(answers.length, 6)
   let task = (await run({ action: 'status' })).active
-  assert.equal(task.route, 'bugfix')
+  assert.equal(task.route, 'feature')
   const probe = await run({ command: 'printf "读取成功"' }, 'readonly_bash')
   assert.equal(probe.stdout, '读取成功')
   assert.equal(probe.stdoutTruncated, false)
@@ -156,8 +178,18 @@ try {
     await run({ ...step.nextCall, triage: { ...step.nextCall.triage, existing, precedent: '未发现相关否决。', summary: '已定位改动范围。' } })
     return run({ action: 'next' })
   }
-  await lightTriage('没有存量代码。')
+  const practices = await lightTriage('没有存量代码。')
+  const subagents = { getProvider: () => true, resolveMaxDepth: () => 1,
+    startActivation({ label }) {
+      if (label.startsWith('编码')) throw new Error('模拟开发子代理不可用')
+      const structured = label.startsWith('评审') ? { findings: [] } :
+        { evidence: '已核对仓库。', documents: fixtureDocuments(task.stage) }
+      return { result: Promise.resolve({ stopReason: 'completed', structured }) }
+    } }
+  ctx.provide('subagents', subagents)
   task = (await run({ action: 'status' })).active
+  const discovered = await run(practices.tools.discover_practices)
+  task = await run({ ...discovered.stageCalls.submit, summary: '已核对项目实践。' })
   assert.equal(task.stageCalls.submit.stage, '1.3')
   history.push({ type: 'user/message', data: { source: { kind: 'compact-checkpoint', compactionId: 'first' } } })
   agent.session.surface.nodes = [2, 1]
@@ -215,6 +247,13 @@ try {
     await run({ file_path: join(task.artifactDirectory, doc.name), content: doc.content }, 'write')
   }
   task = await run({ ...task.stageCalls.submit, summary: '验收规则已确认。' })
+  while (task.stage.optional || task.stage.id === '1.6') {
+    if (task.stage.id === '1.6') task = await submit(task)
+    else {
+      await run({ ...task.stageCalls.skip, reason: '本次变更不涉及该阶段。' })
+      task = (await run({ action: 'status' })).active
+    }
+  }
   assert.equal(task.stage.id, '2.5')
   assert.equal(await readFile(join(workspace, file_path), 'utf8'), transcript)
   const requirements = task.artifacts['1.3'].find(file => file.path.endsWith('/requirements.md')).path
@@ -297,6 +336,7 @@ try {
   const implementation = fixtureImplementation(task)
   await writeFile(join(workspace, 'generated.txt'), '原内容')
   implementation.paths.push('generated.txt')
+  implementation.unitPaths[0].paths.push('generated.txt')
   implementation.checks.push({ id: 'code-check', target: '代码检查', command: 'npm run check', timeoutMs: 5000 })
   const externalCommand = "printf '验证完成' > ../verification-external.txt"
   implementation.checks.push({ id: 'external-write', target: '外部写入审批', command: externalCommand })
@@ -316,18 +356,14 @@ try {
   assert.deepEqual(task.changedPaths, ['generated.txt'])
   assert.equal(await readFile(join(workspace, 'generated.txt'), 'utf8'), 'approved')
   await assert.rejects(readFile(join(workspace, 'discarded.txt')), { code: 'ENOENT' })
-  const reproduce = await run({ action: 'next' })
-  assert.equal(reproduce.preferredCall.action, 'run_verification')
-  assert.equal(reproduce.preferredCall.checkId, 'regression')
-  task = await run(reproduce.preferredCall)
   task = await run(task.stageCalls.dispatch_units)
-  assert.equal(task.takeover.id, 'task')
+  assert.equal(task.takeover.id, 'U1')
   task = await run({ ...task.stageCalls.complete_unit, summary: '完成生成文件。' })
   task = await run(task.stageCalls.integrate_units)
   task = await submit(task)
   assert.equal(task.stage.id, '2.7')
-  assert.deepEqual(commands.map(call => call.command), ['npm test', 'npm run check'])
-  assert.equal((await run({ action: 'status' })).active.testEvidence.length, 0)
+  assert.deepEqual(commands.map(call => call.command), ['npm test -- U1', 'npm run check'])
+  assert.deepEqual((await run({ action: 'status' })).active.testEvidence.map(run => run.id), ['U1'])
   const quality = task.artifacts['2.6'].find(file => file.path.endsWith('/阶段质量检查.md'))
   assert.match(await readFile(join(workspace, quality.path), 'utf8'), /code-check · 通过/)
   exitCode = 1
@@ -381,11 +417,11 @@ try {
   assert.equal(task.status, 'completed')
   assert.equal(answers.length, 0)
   assert.match(await readFile(join(workspace, task.artifacts['3.1'][0].path), 'utf8'), /发布计划/)
-  // 用真实宿主 Bash 在缺少目标目录的工作区中迁移源码并验证。
+  // 在真实宿主中用文件工具迁移源码并验证。
   await rm(join(settings, 'stages', 'construction', 'code-generation.md'))
   await mkdir(join(workspace, 'old-service'))
   await writeFile(join(workspace, 'old-service', 'handler.js'), 'module.exports = 42\n')
-  answers.push('开始', '确认并继续', '确认并继续', '确认并继续')
+  answers.push('开始')
   await run({ action: 'start', route: 'express', title: '迁移服务', request: '迁移处理器到新服务。' })
   let step = await lightTriage('已掌握旧服务结构。')
   async function report(extra = {}) {
@@ -398,18 +434,13 @@ try {
   assert.equal(correction.kind, 'correct')
   assert.equal(correction.error, undefined)
   assert.equal(correction.nextCall.reportId, step.nextCall.reportId)
-  step = await report()
+  assert.equal(step.stage, '2.5')
   const checks = [{ id: 'migrate', acceptance: observable, target: '验证迁移后的模块', cwd: 'td-oper-mcp',
     command: "node -e \"require('node:assert').equal(require('./internal/handler'), 42)\"" }]
-  step = await report({ implementation: { ...testGaps, scope: '新建 td-oper-mcp 并迁移旧服务处理器。', checks } })
+  step = await report({ implementation: { ...testGaps, scope: '新建 td-oper-mcp 并迁移旧服务处理器。', paths: ['old-service/handler.js', 'td-oper-mcp/internal/handler.js'], checks } })
   assert.equal(step.stage, '2.6')
-  const takeover = await run(step.preferredCall)
-  assert.equal(takeover.takeover.id, 'task')
-  const migration = await run({ command: 'mkdir -p td-oper-mcp/internal && mv old-service/handler.js td-oper-mcp/internal/',
-    description: '迁移测试工作区的处理器' }, 'bash')
-  assert.equal(migration.exitCode, 0)
-  const completed = await run({ ...takeover.stageCalls.complete_unit, summary: '处理器已迁移。' })
-  await run(completed.stageCalls.integrate_units)
+  await run({ file_path: 'td-oper-mcp/internal/handler.js', content: await readFile(join(workspace, 'old-service/handler.js'), 'utf8') }, 'write')
+  await run({ input: '*** Begin Patch\n*** Delete File: old-service/handler.js\n*** End Patch' }, 'apply_patch')
   step = await run({ action: 'next' })
   step = await report()
   const manifestPath = step.upstream.find(item => item.stage === '2.6').files.find(path => path.endsWith('source-manifest.json'))
@@ -419,23 +450,19 @@ try {
   const verification = await run(step.tools.run_verification)
   assert.equal(verification.verification[0].outcome, 'passed', JSON.stringify(verification.verification))
   step = await run({ action: 'next' })
-  step = await report()
-  assert.equal(step.stage, '3.1')
+  assert.equal(step.stage, '2.7')
   const last = { ...step.nextCall, summary: '迁移验收完成。', release: { applications: [['td-oper-mcp', '迁移', '功能', '', '']], configReview: [['td-oper-mcp', 'internal/handler.js', '无', '无']] } }
-  const retry = await run({ action: 'submit', taskId: last.taskId, summary: last.summary, release: last.release })
-  assert.deepEqual(retry.missingFields, ['stage', 'revision'])
-  assert.deepEqual(retry.nextCall, last)
-  assert.equal((await run(retry.nextCall)).kind, 'done')
+  assert.equal((await run(last)).kind, 'done')
   assert.equal((await run(last)).replayed, true)
   assert.equal(answers.length, 0)
   // 在真实宿主中重放重复事件，确认原场景和最小用例均从失败变为通过。
   await writeFile(join(workspace, 'refund.js'), 'module.exports = events => events.length\n')
-  answers.push('开始', '确认并继续', '确认并继续', '确认并继续')
+  answers.push('开始')
   await run({ action: 'start', route: 'bugfix', title: '重复返券', request: '双端取消订单只应返券一次。' })
   step = await lightTriage('已定位订单服务。')
-  step = await report()
+  assert.equal(step.stage, '2.5')
   const replay = events => "node -e \"require('node:assert').equal(require('./refund')(" + events + "), 1)\""
-  step = await report({ implementation: { ...testGaps, scope: '订单返券', diagnosis: { kind: 'functional', originalCheckId: 'both' },
+  step = await report({ implementation: { ...testGaps, scope: '订单返券', paths: ['refund.js'], diagnosis: { kind: 'functional', originalCheckId: 'both' },
     reproductionCheckId: 'twice', checks: [
       { id: 'twice', acceptance: observable, target: '最小重放', command: replay('[1,1]') },
       { id: 'both', target: '双端重复投递', command: replay('[1,1,1]') },
@@ -455,10 +482,8 @@ try {
     observations: [{ probe: '读取计数逻辑', result: '直接返回数组长度', verdict: 'confirmed' },
       { probe: '重复两次', result: '实际为二', verdict: 'excluded' },
       { probe: '重复三次', result: '实际为三', verdict: 'excluded' }], rootCause: '计数前缺少去重' } })
-  const fix = await run(diagnosed.stageCalls.dispatch_units)
-  await run({ command: "printf 'module.exports = events => new Set(events).size' > refund.js", description: '按事件编号去重' }, 'bash')
-  const fixed = await run({ ...fix.stageCalls.complete_unit, summary: '改用去重后的事件数。' })
-  await run(fixed.stageCalls.integrate_units)
+  await run({ ...diagnosed.stageCalls.begin_fix, reason: '重复事件未去重，两项重放均失败。' })
+  await run({ file_path: 'refund.js', content: 'module.exports = events => new Set(events).size' }, 'write')
   step = await run({ action: 'next' })
   step = await report()
   for (const checkId of ['twice', 'both']) {
@@ -467,30 +492,28 @@ try {
     assert.equal(green.verification[0].outcome, 'passed')
     step = await run({ action: 'next' })
   }
-  step = await report({ test: { diagnosis: { cleanup: '未使用探针', regression: '两项重放修复前失败、修复后通过', prevention: '保留重复事件断言' } } })
-  assert.equal(step.stage, '3.1')
+  step = await report({ release: last.release, test: { diagnosis: { cleanup: '未使用探针', regression: '两项重放修复前失败、修复后通过', prevention: '保留重复事件断言' } } })
+  assert.equal(step.kind, 'done', JSON.stringify(step))
+  assert.equal(step.artifacts.length, 3)
   assert.equal(answers.length, 0)
-  await run({ ...step.nextCall, summary: '返券验收完成。', release: last.release })
   // 模拟开发者写入文件，红绿判断、命令和输出捕获均走真实宿主。
   const phases = []
-  ctx.provide('subagents', { getProvider: () => true, resolveMaxDepth: () => 1,
-    async startActivation({ label, prompt, cwd }) {
-      const done = structured => ({ result: Promise.resolve({ stopReason: 'completed', structured }) })
-      if (label.startsWith('评审')) return done({ findings: [] })
-      const { cycle } = JSON.parse(prompt[0].text.split('\n').at(-1))
-      phases.push(cycle.phase + cycle.check.id)
-      const i = Number(cycle.check.id.at(-1))
-      if (cycle.phase === 'red') {
-        await writeFile(join(cwd, cycle.check.testPath),
-          `require('node:assert').equal(require('./query')(${i}), ${i}, 'order-${i}')`)
-      } else await writeFile(join(cwd, 'query.js'), `module.exports = id => id <= ${i} ? id : -1`)
-      return done({ outcome: 'completed', summary: '完成当前订单断言或实现。' })
-    } })
+  subagents.startActivation = async ({ label, prompt, cwd }) => {
+    const done = structured => ({ result: Promise.resolve({ stopReason: 'completed', structured }) })
+    if (label.startsWith('评审')) return done({ findings: [] })
+    const { cycle } = JSON.parse(prompt[0].text.split('\n').at(-1))
+    phases.push(cycle.phase + cycle.check.id)
+    const i = Number(cycle.check.id.at(-1))
+    if (cycle.phase === 'red') {
+      await writeFile(join(cwd, cycle.check.testPath),
+        `require('node:assert').equal(require('./query')(${i}), ${i}, 'order-${i}')`)
+    } else await writeFile(join(cwd, 'query.js'), `module.exports = id => id <= ${i} ? id : -1`)
+    return done({ outcome: 'completed', summary: '完成当前订单断言或实现。' })
+  }
   await writeFile(join(workspace, 'query.js'), 'module.exports = () => -1')
-  answers.push('开始', '确认并继续', '确认并继续', '确认并继续')
+  answers.push('开始')
   await run({ action: 'start', route: 'express', title: '查询订单', request: '用 TDD 逐项实现查询。' })
   step = await lightTriage('已核对订单查询入口。')
-  step = await report()
   step = await report({ implementation: { tdd: true, scope: '订单查询', checks: [
     ...observable.map((item, i) => ({ id: 'case' + i, target: item, acceptance: [item], seam: '订单查询接口',
       expected: '需求样例 ' + i, mockSource: '真实模块', testPath: 'case' + i + '.js', redSignal: 'order-' + i,
@@ -506,10 +529,11 @@ try {
   const runs = await run(step.tools.run_verification)
   assert.deepEqual(runs.verification.map(item => item.outcome), ['passed', 'passed', 'passed'])
   step = await run({ action: 'next' })
-  step = await report({ test: { outcome: 'passed' } })
-  assert.equal(step.stage, '3.1')
+  step = await report({ release: last.release, test: { outcome: 'passed' } })
+  assert.equal(step.kind, 'done', JSON.stringify(step))
+  assert.equal(step.artifacts.length, 4)
   assert.equal(answers.length, 0)
-  console.log(`DSH ${useProgram ? 'PTC' : '原生'} 工具管线、阶段目录直写、问答、经验读取、阶段检查、发布计划落盘与 TDD 逐项红绿验证通过`)
+  console.log(`DSH ${useProgram ? 'PTC' : '原生'} 工具管线、只读架构体检、阶段目录直写、问答、经验读取、阶段检查、发布计划落盘与 TDD 逐项红绿验证通过`)
 } finally {
   await ctx.fiber.dispose()
   await rm(dir, { recursive: true, force: true })

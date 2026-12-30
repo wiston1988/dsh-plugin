@@ -40,7 +40,8 @@ function frontmatter(content, path, parseYaml) {
 }
 
 export async function qualityChecks(ctx, targetFor, workspace, stage, signal, parseYaml) {
-  const path = join('aidlc', 'stages', `${stage.directory}.md`)
+  const directory = stage.lightweight ? 'lightweight/' + stage.id : stage.directory
+  const path = join('aidlc', 'stages', `${directory}.md`)
   const content = await readConfig(ctx, targetFor, workspace, path, signal)
   if (content === undefined) return []
   const ids = frontmatter(content, path, parseYaml)?.sensors

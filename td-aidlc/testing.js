@@ -1,6 +1,7 @@
+import { isLightweight } from './lightweight.js'
 import { WorkflowError } from './store.js'
 
-const lines = value => (value ?? '').split(/[；;\n]/u).map(item => item.trim()).filter(Boolean)
+const lines = value => Array.isArray(value) ? value : (value ?? '').split(/[；;\n]/u).map(item => item.trim()).filter(Boolean)
 const filled = value => typeof value === 'string' && value.trim().length > 1 && value.length <= 600 &&
   !/^(?:无|暂无|略|待定|不适用|TODO|TBD|N\/A|[.…—-]+)$/iu.test(value.trim())
 
@@ -15,7 +16,6 @@ export function requiresTdd(text) {
 
 // 只引用已审批的原文。普通检查可以覆盖多项，红绿循环必须逐项执行。
 export function testingPlan(input, task, checks, problem, validPath) {
-  if (!task.testingVersion && !input.tdd) return {}
   const tdd = input.tdd === true
   if (input.tdd !== undefined && typeof input.tdd !== 'boolean') problem('tdd', 'tdd 必须是布尔值。')
   if ((task.tddRequired || requiresTdd(task.request ?? '')) && !tdd) problem('tdd', '已要求 TDD，请设置 implementation.tdd=true 并逐项安排红绿循环。')
@@ -72,6 +72,7 @@ export function testingPlan(input, task, checks, problem, validPath) {
   for (const [kind, name] of [['typecheck', '类型检查'], ['suite', '全量回归']]) {
     const field = kind + 'Gap'
     if (!checks.some(check => check.kind === kind)) {
+      if (isLightweight(task) && !tdd && !input[field]) continue
       if (!filled(input[field])) problem(field, '请安排 ' + name + '（kind=' + kind + '），不适用时用 ' + field + ' 说明具体原因。')
       else options[field] = input[field].trim()
     }

@@ -80,11 +80,11 @@ function verifyDag(name, units) {
   }
 }
 
-export function workUnits(document, parseYaml, engineeringVersion) {
+export function workUnits(document, parseYaml) {
   return structureOf('unit-of-work-dependency.md', document, parseYaml)
     .map(({ id, kind, depends_on, requirements, domains = [], slice, delivery, acceptance, blockedReason, migration }) =>
       ({ id, ...(kind && { kind }), dependsOn: depends_on, requirements, domains,
-        ...(engineeringVersion === 1 && { slice, delivery, acceptance, blockedReason, migration }) }))
+        slice, delivery, acceptance, ...(blockedReason !== undefined && { blockedReason }), ...(migration !== undefined && { migration }) }))
 }
 
 const demandIds = text => idsOf(text).filter(id => /^(FR|NFR)/.test(id))

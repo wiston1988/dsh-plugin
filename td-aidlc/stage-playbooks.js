@@ -6,7 +6,7 @@ const sharedReview = '提交前对照本阶段产物、上游编号和实际证�
 export const playbooks = {
   '1.1': {
     roles: ['开发', '架构'],
-    runWhen: '入口分流选择专项或完整逆向，或恢复旧任务。',
+    runWhen: '入口分流选择专项或完整逆向。',
     check: '按本次范围先 check_codekb。完整分析命中后自动推进，否则用 analyze_reverse 盘点构建入口、调用链、依赖、边界接口和测试。专项分析只写一份 reverse-engineering.md，引用可用的知识库证据。核对负责人产物后提交。',
     questions: ['哪些已有模块、接口或调用链与改动直接相关？', '哪些结论有源码、配置或测试证据？'],
   },

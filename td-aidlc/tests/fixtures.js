@@ -69,7 +69,7 @@ export const observable = fixtureUnit('U1').acceptance
 export function fixtureImplementation(task) {
   const units = task.units ?? []
   const scopes = units.filter(unit => !unit.completion).map(unit => ({ id: unit.id, paths: [] }))
-  return { ...testGaps, scope: '订单服务及相关测试', paths: [], unitPaths: scopes, checks: [
+  return { ...testGaps, scope: '订单服务及相关测试', paths: task.stage?.lightweight ? ['orders.js'] : [], unitPaths: scopes, checks: [
     { id: 'regression', ...(!units.length && { acceptance: observable }), target: 'FR1 回归验证', command: 'npm test' },
     ...units.map(unit => ({ id: unit.id, unitId: unit.id, acceptance: unit.acceptance ?? fixtureUnit(unit.id).acceptance, target: `${unit.id} 验证`, command: `npm test -- ${unit.id}` })),
   ] }
