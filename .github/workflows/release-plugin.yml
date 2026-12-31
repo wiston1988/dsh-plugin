@@ -1,0 +1,144 @@
+name: 插件自动发布
+
+on:
+  workflow_call:
+    inputs:
+      plugin:
+        type: string
+        required: true
+
+permissions: {}
+env:
+  PLUGIN: ${{ inputs.plugin }}
+  BEFORE: ${{ github.event.before }}
+
+jobs:
+  build:
+    if: github.repository == 'wiston1988/dsh-plugin' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      indexed: ${{ steps.plan.outputs.indexed }}
+      title: ${{ steps.plan.outputs.title }}
+      digest: ${{ steps.pack.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - name: 检查版本变更
+        id: plan
+        run: node scripts/release-plugin.mjs plan
+      - name: 测试、构建并检查安装包入口
+        id: pack
+        if: steps.plan.outputs.version != ''
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          node --test scripts/*.test.mjs
+          bash scripts/pack-plugin.sh
+          echo "digest=$(sha256sum "$RUNNER_TEMP/$PLUGIN-$VERSION.tgz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.plan.outputs.version != ''
+        with:
+          name: ${{ inputs.plugin }}
+          path: ${{ runner.temp }}/${{ inputs.plugin }}-${{ steps.plan.outputs.version }}.tgz
+          if-no-files-found: error
+          retention-days: 14
+
+  npm:
+    needs: build
+    if: needs.build.outputs.version != ''
+    concurrency:
+      group: npm-${{ inputs.plugin }}
+      cancel-in-progress: false
+    environment: npm-${{ inputs.plugin }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      timestamp: ${{ steps.publish.outputs.timestamp }}
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      DIGEST: ${{ needs.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ inputs.plugin }}
+      - name: 校验安装包并准备发布工具
+        run: |
+          echo "$DIGEST  $PLUGIN-$VERSION.tgz" | sha256sum -c -
+          npm install --prefix "$RUNNER_TEMP/tools" --ignore-scripts --no-audit --no-fund npm@11.19.1 pnpm@10.5.0
+          echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: 发布或恢复并校验 npm 源和隔离安装
+        id: publish
+        run: node scripts/release-plugin.mjs npm
+
+  github:
+    needs: [build, npm]
+    if: needs.npm.outputs.timestamp != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      INDEXED: ${{ needs.build.outputs.indexed }}
+      TITLE: ${{ needs.build.outputs.title }}
+      DIGEST: ${{ needs.build.outputs.digest }}
+      TIMESTAMP: ${{ needs.npm.outputs.timestamp }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ inputs.plugin }}
+      - name: 创建发布并核对标签和附件
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$PLUGIN-v$VERSION"
+          file="$PLUGIN-$VERSION.tgz"
+          echo "$DIGEST  $file" | sha256sum -c -
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
+          else
+            git tag "$tag" "$GITHUB_SHA"
+            git push origin "refs/tags/$tag"
+          fi
+          if ! gh release view "$tag" >/dev/null; then
+            base="$PLUGIN-v$INDEXED"
+            # 迁移前的版本可能没有按插件命名的标签。
+            if ! git show-ref --verify --quiet "refs/tags/$base"; then base="$BEFORE"; fi
+            git log --no-merges --format='- %s' "$base..$GITHUB_SHA" -- "$PLUGIN" > "$RUNNER_TEMP/notes.md"
+            gh release create "$tag" "$file" --verify-tag --title "$TITLE $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+          gh release view "$tag" --json assets,isDraft,isPrerelease > "$RUNNER_TEMP/release.json"
+          jq -e '(.isDraft or .isPrerelease) | not' "$RUNNER_TEMP/release.json"
+          if ! jq -e --arg name "$file" '.assets | any(.name == $name)' "$RUNNER_TEMP/release.json"; then
+            gh release upload "$tag" "$file"
+          fi
+          test "$(gh release view "$tag" --json assets | jq -r --arg name "$file" '.assets[] | select(.name == $name) | .digest')" = "sha256:$DIGEST"
+      - name: 更新主分支插件索引
+        run: bash scripts/push-plugin-index.sh

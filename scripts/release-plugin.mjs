@@ -21,12 +21,11 @@ function newer(version, base) {
   return i !== -1 && left[i] > right[i]
 }
 
-export function plan(version, indexed, previous, manual) {
-  parts(version)
-  if (previous === version || manual === false) return 'preview'
+export function plan(version, indexed, previous) {
+  if (previous === version) return false
   assert.ok(newer(version, indexed), '版本必须高于当前索引，禁止重复发布或降级')
-  if (previous) assert.ok(newer(version, previous), '禁止回退版本')
-  return 'publish'
+  assert.ok(newer(version, previous), '禁止回退版本')
+  return true
 }
 
 export function needsPublish(version, meta, bytes) {
@@ -44,8 +43,9 @@ export function needsPublish(version, meta, bytes) {
 
 export function updateIndex(index, pkg, publishTimestamp) {
   assert.ok(Number.isSafeInteger(publishTimestamp) && publishTimestamp > 0, '发布时间无效')
-  const { versions } = index.plugins.find(plugin => plugin.name === 'td-aidlc')
-  const entry = { version: pkg.version, publishTimestamp, source: { type: 'npm', registry }, engines: pkg.engines }
+  const { versions } = index.plugins.find(plugin => plugin.name === pkg.name)
+  const entry = { version: pkg.version, publishTimestamp, source: { type: 'npm', registry } }
+  if (pkg.engines?.dsh) entry.engines = { dsh: pkg.engines.dsh }
   if (versions[0].version === pkg.version) {
     assert.deepEqual(versions[0], entry, '同版本索引记录冲突')
     return
@@ -56,36 +56,55 @@ export function updateIndex(index, pkg, publishTimestamp) {
 }
 
 async function run(action) {
-  const pkg = readJson('td-aidlc/package.json')
-  const { version } = pkg
-  assert.equal(pkg.name, 'td-aidlc')
-  parts(version)
-  assert.equal(pkg.publishConfig.registry, registry)
-  assert.equal(pkg.repository.url, 'git+https://github.com/wiston1988/dsh-plugin.git')
+  const plugin = process.env.PLUGIN
   const index = readJson('index.json')
-  const archive = 'td-aidlc-' + version + '.tgz'
+  const entry = index.plugins.find(p => p.repository.directory === plugin)
+  assert.ok(entry, '插件目录未收录在索引中')
+  const file = plugin + '/package.json'
+  const pkg = readJson(file)
+  const { version } = pkg
+  const indexed = entry.versions[0].version
   if (action === 'plan') {
-    const pushed = process.env.GITHUB_EVENT_NAME === 'push'
-    const previous = pushed ? JSON.parse(execFileSync('git', ['show', process.env.BEFORE + ':td-aidlc/package.json'])).version : null
-    const indexed = index.plugins.find(p => p.name === pkg.name).versions[0].version
-    const mode = plan(version, indexed, previous, pushed ? undefined : process.env.PUBLISH === 'true')
-    output('mode', mode)
-    output('version', version)
-    console.log('本次操作', mode, version)
-  } else if (action === 'npm') {
+    const previous = JSON.parse(execFileSync('git', ['show', process.env.BEFORE + ':' + file])).version
+    if (!plan(version, indexed, previous)) {
+      console.log(pkg.name, version, '版本未变，跳过发布')
+      return
+    }
+  } else {
+    parts(version)
     assert.equal(process.env.VERSION, version)
-    const url = registry + pkg.name + '?verify=' + Date.now()
-    const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(30000) })
-    if (!response.ok) throw new Error(JSON.stringify({ method: 'GET', url, status: response.status,
-      headers: Object.fromEntries(response.headers), body: await response.text() }))
-    if (needsPublish(version, await response.json(), readFileSync(archive))) {
+  }
+
+  assert.equal(pkg.name, entry.name)
+  assert.equal(pkg.repository.directory, plugin)
+  assert.equal(pkg.repository.url.replace(/^git\+|\.git$/g, ''), 'https://github.com/wiston1988/dsh-plugin')
+  assert.equal(pkg.publishConfig.registry, registry)
+  if (action === 'plan') {
+    output('version', version)
+    output('indexed', indexed)
+    output('title', entry.title.zh)
+    console.log(pkg.name, '即将发布', version)
+  } else if (action === 'npm') {
+    const archive = plugin + '-' + version + '.tgz'
+    const url = registry + pkg.name.replace('/', '%2f') + '?verify=' + Date.now()
+    const request = { method: 'GET', url, redirect: 'error', timeout: 30000 }
+    let response, body, meta
+    try {
+      response = await fetch(url, { redirect: request.redirect, signal: AbortSignal.timeout(request.timeout) })
+      body = await response.text()
+      if (!response.ok) throw new Error('查询 npm 版本失败')
+      meta = JSON.parse(body)
+    } catch (error) {
+      throw new Error(JSON.stringify({ request, status: response?.status,
+        headers: response && Object.fromEntries(response.headers), body }), { cause: error })
+    }
+    if (needsPublish(version, meta, readFileSync(archive))) {
       execFileSync('npm', ['publish', './' + archive, '--ignore-scripts', '--access=public', '--provenance',
         '--registry=' + registry], { stdio: 'inherit' })
     }
     const result = await verifyRelease(pkg, archive, { timeout: 20 * 60_000 })
     output('timestamp', result.publishTimestamp)
   } else if (action === 'index') {
-    assert.equal(process.env.VERSION, version)
     updateIndex(index, pkg, Number(process.env.TIMESTAMP))
     writeFileSync('index.json', JSON.stringify(index, null, 2) + '\n')
   } else {

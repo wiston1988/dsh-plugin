@@ -2561,7 +2561,7 @@ async function invoke(route: SidebarWebRoute, method: string, payload: unknown):
 /** The Loader entry id this plugin's row is mounted under in these tests. */
 const ENTRY_ID = 'better-sidebar'
 /** The fiber that row owns; the plugin matches it by identity. */
-const PLUGIN_FIBER = { name: 'dsh-better-sidebar' }
+const PLUGIN_FIBER = { name: JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).name as string }
 
 /**
  * A minimal settings FORMS seam: `describe`/`update`/`configure` over one
@@ -2661,7 +2661,7 @@ function mountWithSettings(settings?: unknown, home?: string): SidebarWebRoute {
     loader: {
       entries: () => [
         {
-          options: { id: ENTRY_ID, name: 'dsh-better-sidebar' },
+          options: { id: ENTRY_ID, name: PLUGIN_FIBER.name },
           fiber: PLUGIN_FIBER,
         },
       ],
@@ -2929,7 +2929,7 @@ describe('agent sidebar-open tool gating', () => {
       loader: {
         entries: () => [
           {
-            options: { id: ENTRY_ID, name: 'dsh-better-sidebar' },
+            options: { id: ENTRY_ID, name: PLUGIN_FIBER.name },
             fiber: PLUGIN_FIBER,
           },
         ],

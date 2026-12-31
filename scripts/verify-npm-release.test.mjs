@@ -66,3 +66,18 @@ test('隔离安装失败时验证失败', async () => {
   options.installPackage = async () => { throw new Error('安装失败') }
   await assert.rejects(verifyRelease(pkg, null, options), /安装失败/)
 })
+
+test('带作用域的包查询时编码斜杠，下载和安装仍使用原始地址及完整包名', async () => {
+  const name = '@wiston0311/dsh-git-graph'
+  const url = 'https://registry.npmjs.org/@wiston0311/dsh-git-graph/-/dsh-git-graph-0.6.0.tgz'
+  const release = { name, version: pkg.version, dist: { tarball: url, integrity } }
+  const { events, options } = simulation([
+    Response.json({ ...meta, versions: { [pkg.version]: release } }), new Response('插件'),
+  ])
+  await verifyRelease(release, null, options)
+  assert.deepEqual(events, [
+    [0, 'https://registry.npmjs.org/@wiston0311%2fdsh-git-graph?verify=0'],
+    [10000, url],
+    [10000, name, pkg.version],
+  ])
+})
