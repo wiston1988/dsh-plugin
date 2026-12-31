@@ -117,6 +117,28 @@ try {
   assert.equal((await run({ action: 'next' })).kind, 'start')
   assert.equal((await run({ action: 'status' })).active, null)
   await writeFile(join(workspace, 'login.js'), 'login()')
+  const menu = { id: 'menu-request', role: 'user', source: { kind: 'user' },
+    content: [{ type: 'text', text: '替换菜单图标，点击 AI 对话展开历史列表' }] }
+  const intake = await ctx.waterfall(agent, 'agent/pre-step', { agent, signal: new AbortController().signal, messages: [menu] },
+    async () => ({ kind: 'enter', messages: [menu] }))
+  assert.equal(intake.messages.at(-1).source.name, 'td-aidlc')
+  await run({ file_path: 'login.js' }, 'read', /next/)
+  const idleMenu = await run({ action: 'next' })
+  assert.equal(idleMenu.triageCall.request, menu.content[0].text)
+  assert.equal((await run(idleMenu.triageCall)).kind, 'triage')
+  await run({ file_path: 'forbidden.js', content: '禁止提前实施' }, 'write', /分流/)
+  await assert.rejects(readFile(join(workspace, 'forbidden.js')), { code: 'ENOENT' })
+  const unified = { ...menu, id: 'auto-command', content: [{ type: 'text', text: '/aidlc 订单列表支持按手机号筛选' }] }
+  await ctx.waterfall(agent, 'agent/pre-step', { agent, signal: new AbortController().signal, messages: [unified] },
+    async () => ({ kind: 'enter', messages: [unified] }))
+  const intakeStep = await run((await run({ action: 'next' })).triageCall)
+  assert.equal(intakeStep.request, '订单列表支持按手机号筛选')
+  assert.equal(intakeStep.routes.length, 3)
+  const proposal = await run({ ...intakeStep.proposeCall, route: 'express', title: '手机号筛选',
+    triage: { category: 'enhancement', state: 'ready-for-agent', existing: '订单页缺少筛选', precedent: '无历史否决', summary: '局部变更' } })
+  assert.equal(proposal.kind, 'proposal')
+  assert.ok(proposal.nextCall.proposalId)
+  assert.equal((await run({ action: 'next' })).nextCall.proposalId, proposal.nextCall.proposalId)
   const inspect = { id: 'architecture-command', role: 'user', source: { kind: 'user' },
     content: [{ type: 'text', text: '/architecture 登录' }] }
   const inspection = await ctx.waterfall(agent, 'agent/pre-step', { agent, signal: new AbortController().signal, messages: [inspect] },

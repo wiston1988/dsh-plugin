@@ -13,7 +13,7 @@ const taskIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 const fileStat = path => lstatSync(path, { throwIfNoEntry: false })
 const oneLine = value => String(value ?? '').replace(/[\r\n]+/g, ' ')
 
-function directory(parent, name, create = false) {
+export function directory(parent, name, create = false) {
   const path = join(parent, name)
   const stat = fileStat(path)
   if (stat && !stat.isDirectory()) throw new WorkflowError(`流程目录不是普通目录：${path}`)
@@ -21,7 +21,7 @@ function directory(parent, name, create = false) {
   return path
 }
 
-function atomicWrite(path, content, createOnly = false) {
+export function atomicWrite(path, content, createOnly = false) {
   const temporary = `${path}.${randomUUID()}.tmp`
   writeFileSync(temporary, content, { flag: 'wx', mode: 0o600 })
   try {
@@ -32,22 +32,38 @@ function atomicWrite(path, content, createOnly = false) {
   }
 }
 
-function readTask(folder, name) {
+function taskIdentity({ id, queueId, owner, status }) {
+  return { id, queueId, owner, status }
+}
+
+function readTask(folder, name, identity) {
   const path = join(folder, 'aidlc-state.md')
   const stat = fileStat(path)
-  if (!stat) return null
+  if (!stat) throw new WorkflowError('缺少任务状态文件')
   if (!stat.isFile()) throw new WorkflowError(`任务状态不是普通文件：${path}`)
   const text = readFileSync(path, 'utf8').replace(/\r\n/g, '\n')
+  // 正文还保留了队列编号。重启后即使末尾 JSON 损坏，也不能把成员重新排入队列。
+  const queue = /^- 所属队列 ([a-f0-9-]{36})$/mu.exec(text)
+  if (queue) identity.queueId = queue[1]
   const start = text.indexOf(`\n${marker}\n`)
-  if (start < 0) return null
+  if (start < 0) {
+    if (text.includes('<!-- td-aidlc-state:1\n')) return null
+    throw new WorkflowError('缺少任务状态标记')
+  }
   const payload = text.slice(start + marker.length + 2)
   try {
     if (!payload.endsWith('\n-->\n')) throw new Error('缺少任务状态结束标记')
     const task = JSON.parse(payload.slice(0, -5))
+    Object.assign(identity, taskIdentity(task))
+    if (Object.hasOwn(routes, task.route) && Number.isSafeInteger(task.index) && task.index > routes[task.route].length) {
+      throw new Error(`${task.route} 路线的 index 为 ${task.index}，最大值为 ${routes[task.route].length}`)
+    }
     if (typeof task.id !== 'string' || !taskIdPattern.test(task.id) || task.intentDirectory !== name
       || !Object.hasOwn(routes, task.route) || !Number.isSafeInteger(task.index) || task.index < 0
-      || task.index > routes[task.route].length || !Number.isSafeInteger(task.revision) || task.revision < 1
+      || !Number.isSafeInteger(task.revision) || task.revision < 1
       || !['active', 'paused', 'completed'].includes(task.status) || !Array.isArray(task.history)
+      || task.queueId !== undefined && !taskIdPattern.test(task.queueId)
+      || task.pending && (!Array.isArray(task.pending.files) || task.pending.files.some(file => typeof file?.path !== 'string'))
       || !task.artifacts || !stageOf(task) && task.status !== 'completed') {
       throw new Error('任务状态字段无效')
     }
@@ -100,6 +116,9 @@ function syncAudit(audit, task, shard) {
 
 export function createIntentStore(profileDir, logger) {
   const baselines = new WeakMap()
+  // 只缓存身份，不用旧进度替代磁盘状态。文件被截断时仍能限制所属会话和队列。
+  const identities = new Map()
+  const reported = new Map()
   const profilePath = join(profileDir, 'td-aidlc', 'profile-id')
   let profile
 
@@ -148,15 +167,40 @@ export function createIntentStore(profileDir, logger) {
   }
 
   function load(workspace) {
-    const state = { workspace, tasks: {} }
+    const state = { workspace, tasks: {}, isolatedTasks: [], blockedOwners: new Set() }
     const path = root(workspace)
     const names = fileStat(path) ? readdirSync(path, { withFileTypes: true }) : []
     const versions = new Map()
+    const invalidIds = new Set()
+    const invalidQueues = new Set()
+    function isolate(name, identity, error) {
+      const folder = join(path, name)
+      const reason = error.cause instanceof SyntaxError ? '任务状态 JSON 无效' : error.cause?.message ?? error.message
+      state.isolatedTasks.push({ intentDirectory: name, reason })
+      if (reported.get(folder) !== reason) {
+        logger.warn('已隔离研发任务\n%s', [folder, error.stack, error.cause?.stack].filter(Boolean).join('\n'))
+        reported.set(folder, reason)
+      }
+      for (const info of [identity, identities.get(folder)]) {
+        if (!info) continue
+        if (info.status === 'active' && info.owner) state.blockedOwners.add(info.owner)
+        if (info.id) invalidIds.add(info.id)
+        if (info.queueId) invalidQueues.add(info.queueId)
+      }
+    }
     for (const entry of names) {
       if (!entry.isDirectory() || !directoryPattern.test(entry.name)) continue
-      const task = readTask(join(path, entry.name), entry.name)
-      if (!task) continue
-      if (versions.has(task.id)) throw new WorkflowError(`发现重复的研发任务编号：${task.id}`)
+      const folder = join(path, entry.name)
+      const identity = {}
+      let task
+      try {
+        task = readTask(folder, entry.name, identity)
+        if (!task) continue
+        if (versions.has(task.id)) throw new WorkflowError(`发现重复的研发任务编号：${task.id}`)
+      } catch (error) {
+        isolate(entry.name, identity, error)
+        continue
+      }
       versions.set(task.id, task.revision)
       if (task.ownerProfile !== digest(`${profileId()}\n${workspace}`)) {
         if (task.status === 'active') task.status = 'paused'
@@ -165,13 +209,26 @@ export function createIntentStore(profileDir, logger) {
       }
       state.tasks[task.id] = task
     }
+    // 队列清单不能把损坏的成员当作尚未启动的任务再次创建。
     for (const member of Object.values(state.tasks)) {
       if (!member.queueId) continue
       const plan = state.tasks[member.queueId]?.queuePlan
       const row = plan?.find(item => item.id === member.id)
-      if (!row || row.dependsOn.some(n => state.tasks[plan[n - 1].id]?.status !== 'completed')) {
-        throw new WorkflowError('任务队列记录不完整，请核对首项及前置任务目录。')
+      if (!row || member.queuePlan?.some(item => invalidIds.has(item.id))
+        || row.dependsOn.some(n => state.tasks[plan[n - 1].id]?.status !== 'completed')) {
+        invalidQueues.add(member.queueId)
       }
+    }
+    for (const task of Object.values(state.tasks)) {
+      if (invalidIds.has(task.id) || invalidQueues.has(task.queueId)) {
+        isolate(task.intentDirectory, task, new WorkflowError('任务编号冲突或关联队列记录不完整，请核对任务目录。'))
+        delete state.tasks[task.id]
+        versions.delete(task.id)
+        continue
+      }
+      const folder = join(path, task.intentDirectory)
+      reported.delete(folder)
+      identities.set(folder, taskIdentity(task))
     }
     baselines.set(state, versions)
     return state
@@ -190,6 +247,7 @@ export function createIntentStore(profileDir, logger) {
       const latest = load(state.workspace)
       const expected = baselines.get(state)?.get(task.id)
       const plan = task.queueId && state.tasks[task.queueId]?.queuePlan
+      if (latest.blockedOwners.has(task.owner)) throw new WorkflowError('当前会话存在已隔离任务，请先核对任务状态。')
       if (plan?.some(row => baselines.get(latest).get(row.id) !== baselines.get(state).get(row.id))) {
         throw new WorkflowError('任务队列已在其他对话中更新，请刷新状态。')
       }
@@ -219,6 +277,7 @@ export function createIntentStore(profileDir, logger) {
       for (const event of task.history.slice(previousTask?.history.length ?? 0)) event.auditShard = shard
       task.ownerProfile = digest(`${profileId()}\n${state.workspace}`)
       atomicWrite(join(folder, 'aidlc-state.md'), renderState(task), expected === undefined)
+      identities.set(folder, taskIdentity(task))
       baselines.get(state)?.set(task.id, task.revision)
       try {
         syncAudit(audit, task, shard)

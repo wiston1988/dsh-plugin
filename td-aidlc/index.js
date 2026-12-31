@@ -1,3 +1,4 @@
+import { createIntake, entryStep, requestCalls, resolveIntake, assertCurrent } from './intake.js'
 import { newTask, prepareQueue, queueDetail, queueView, startNext } from './task-queue.js'
 import { expressGraph, recordDecisions, requireDecisions } from './express-decisions.js'
 import { isLightweight, directCoding, needsFixEvidence, prepareLightweight, requirementsDocument, changeDocument } from './lightweight.js'
@@ -16,7 +17,7 @@ import { createIntentStore } from './intent-store.js'
 import { focusedReport, needsTriage, reverseFile, reverseModes, reverseStages, triageTemplate, triageResult, triageRule, triageStates } from './triage.js'
 import { createCodeKb, identifyCodebase, scanScope } from './codekb.js'
 import { configurationIssues, releaseFields, renderReleasePlan } from './release-plan.js'
-import { allowsWriteCommandPath, canDispatchUnits, canUpgradeRoute, isVerificationStage, routeLabels, routes, editableDirectory, verificationRecovery,
+import { allowsWriteCommandPath, canDispatchUnits, canUpgradeRoute, isVerificationStage, routeChoices, routeLabels, routes, editableDirectory, verificationRecovery,
   reproductionBlock, reproductionFor, reverseStage, stageOf, taskView } from './workflow.js'
 import { submissionFiles, writingFor } from './artifact-rules.js'
 import { headings, requiredCoverage, submissionDocumentIssues, workUnits } from './artifact-checks.js'
@@ -46,11 +47,11 @@ const templateDirectory = join('aidlc', 'memory', 'templates')
 const testLabels = { passed: '通过', failed: '失败', unverified: '未验证' }
 const ordinaryTools = new Set(['read', 'read_image', 'glob', 'grep', 'run_code', 'ask_user_question', 'update_plan', 'todo_write', 'readonly_bash',
   'structured_output', 'job_kill', 'job_list', 'job_output', toolName])
-const actions = ['next', 'report', 'status', 'start', 'triage', 'block_task', 'architecture', 'rank_architecture', 'pause', 'resume', 'rewind', 'upgrade_route', 'submit', 'review', 'complete_unit',
+const actions = ['next', 'intake', 'report', 'status', 'start', 'triage', 'block_task', 'architecture', 'rank_architecture', 'pause', 'resume', 'rewind', 'upgrade_route', 'submit', 'review', 'complete_unit',
   'dispatch_unit', 'dispatch_units', 'integrate_units', 'discard_unit_wave', 'discover_practices', 'note_memory', 'propose_learning', 'remember', 'check_codekb', 'analyze_reverse', 'run_verification',
   'read_verification_output', 'read_details', 'begin_fix', 'record_diagnosis', 'amend_plan', 'run_write_command', 'recover_verification', 'set_repair_mode',
   'record_decisions', 'research_requirements', 'retain_requirement_doc', 'explore_interfaces']
-const description = '公司研发流程使用 td-aidlc 技能。/architecture 只做架构体检，先调用 td_aidlc({"action":"architecture"})，可用 request 指定方向。实施、修复、继续研发任务时先加载该技能，首次调用 td_aidlc({"action":"next"})，按引擎返回的指令工作。普通问答和只读分析直接回答。'
+const description = '公司研发流程使用 td-aidlc 技能。/aidlc、要求改变预期行为、陈述已有功能失效或要求排查并处理时，先调用 td_aidlc({"action":"next"})，不要靠动词选路线。没有原文时按 triageCall 带入用户请求。活动任务中的新目标先判断归属。/architecture 只做架构体检，先调用 td_aidlc({"action":"architecture"})，可用 request 指定方向。实施、修复、继续研发任务时先加载该技能，首次调用 td_aidlc({"action":"next"})，按引擎返回的指令工作。普通问答和只读分析直接回答。'
 
 const string = { type: 'string' }
 const spec = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false })
@@ -63,6 +64,11 @@ const measurementFields = { attempts: { type: 'integer' }, failures: { type: 'in
 const parameters = spec({
   action: { type: 'string', enum: actions, description: '阶段提交使用 nextCall 或 stageCalls.report，原样保留 reportId。submit 仅供旧调用兼容。' },
   ...architectureParameters(spec, string),
+  requestId: { ...string, description: '分流请求编号，原样复制，不拼接或改写真人原文。' },
+  proposalId: { ...string, description: '已推荐方案的标识，原样复制。' },
+  resolution: { type: 'string', enum: ['propose', 'compose', 'clarify', 'close', 'relate'] },
+  relation: { type: 'string', enum: ['current', 'reshape', 'separate', 'unsure', 'consultation'] },
+  question: string,
   reportId: { ...string, description: '提交产物时从 nextCall 原样复制。跳过可选阶段按 skipCall 传阶段和原因。' },
   outcome: { type: 'string', enum: ['submit', 'skip'], description: 'report 使用指令给出的结果类型。' },
   route: { type: 'string', enum: Object.keys(routes), description: 'start 时指定路线。bugfix 用于修复已知缺陷，express 用于需求明确的小范围改动，feature 用于需要完整设计和交付流程的开发。' },
@@ -206,6 +212,7 @@ function view(state, session) {
   const active = available.find(task => task.status === 'active')
   return {
     ...(queues.length && { queues }),
+    ...(state.isolatedTasks.length && { isolatedTasks: state.isolatedTasks }),
     active: active?.owner === session ? taskView(active) : null,
     tasks: available.map(task => {
       const stage = stageOf(task)
@@ -498,10 +505,11 @@ export function apply(ctx) {
   const patches = createPatchRecovery(ctx)
   const requirementsResearch = createRequirementsResearch(ctx)
   const architecture = createArchitecture(ctx, { domainSnapshot, codekb, research: requirementsResearch, required, approvedPath, regularFileInfo })
-  const previewSessions = new WeakSet()
+  const requests = createIntake(ctx)
   const architectureSessions = new WeakSet()
-  // 仅复用宿主已接收的当轮真人请求，工具自行构造的启动参数不能替代用户意图。
-  const developmentRequests = new WeakMap()
+  const firstCall = '研发请求请先调用 td_aidlc({"action":"next"})，按返回指令分流。'
+  const beforeStart = '研发请求分流期间只能只读查证。请按 td_aidlc({"action":"next"}) 的指令启动任务，获准后再实施。'
+  const isolated = '当前会话的任务状态异常，已隔离。请通过 td_aidlc 的 status 查看 isolatedTasks，恢复原件后再继续。'
   const unitExecution = createUnitExecution(ctx, artifactTarget, destinations)
   const foreground = createForegroundRunner(ctx)
   let parseYaml
@@ -606,6 +614,7 @@ export function apply(ctx) {
         return [key, Buffer.byteLength(JSON.stringify(call)) <= 850 ? call
           : { action: call.action, stage: call.stage, revision: call.revision, taskId: call.taskId, reportId: call.reportId }]
       }))
+      if (task.isolatedTasks) result.isolatedTasks = task.isolatedTasks.slice(0, 4)
       if (task.issues) result.issues = task.issues.slice(0, 4).map(issue => budgetText(issue, 250))
       for (const key of ['verification', 'testEvidence', 'checks']) {
         if (!Array.isArray(task[key])) continue
@@ -1365,14 +1374,16 @@ export function apply(ctx) {
       throw new WorkflowError('不能对队列成员重复拆分或替换架构体检确认。')
     }
     const session = String(exec.agent.session.id)
-    const request = current?.request ?? required(args.request, '任务原文')
+    const request = current?.request ?? required(args.request, '任务原文', 120_000)
     const plan = prepareQueue(args.queue, required, current)
     const answer = await ask(exec, '按以下顺序启动任务队列？', [
       ['确认队列', '依赖满足后自动启动，保留各任务内部审批。'], ['调整拆分', '保留原请求，暂不执行。'],
     ], '原请求：' + request + '\n\n' + queueDetail(plan))
     if (answer.choice !== '确认队列') return { kind: 'waiting', reason: 'queue_confirmation',
       notice: '未启动队列，请先核对拆分范围、顺序和依赖。', ...view(state, session) }
+    if (args.requestId) assertCurrent(requests, exec.agent.session, exec.intake)
     const first = current ?? newTask(plan[0], session)
+    if (args.requestId) first.requestId = args.requestId
     if (current) {
       first.title = plan[0].title
       first.request = plan[0].request
@@ -1421,30 +1432,60 @@ export function apply(ctx) {
   }
 
   async function handle(workspace, args, exec, commandMessageId) {
+    const session = String(exec.agent.session.id)
+    const state = exec.entryState ?? store.load(workspace)
+    const task = Object.values(state.tasks).find(item => item.status === 'active')
+    const current = task?.owner === session ? task : null
+    if (state.blockedOwners.has(session) && !['status', 'read_details'].includes(args.action)) {
+      throw new WorkflowError(isolated)
+    }
+    const chat = exec.agent.session
+    const book = requests.data(chat, workspace)
+    const pending = book.open
+    if (args.action === 'intake') return resolveIntake({ book: requests, args, current, exec, ask, required,
+      validateQueue: queue => prepareQueue(queue, required), validateTriage: input => triageResult(input, required) })
     if (args.action === 'remember' && args.revision === undefined) {
       const { notice } = await remember(workspace, args.learning, exec)
       return { notice }
     }
-    const session = String(exec.agent.session.id)
-    const state = store.load(workspace)
-    const task = Object.values(state.tasks).find(item => item.status === 'active')
-    const current = task?.owner === session ? task : null
     if (args.action === 'architecture') return architecture.explore(workspace, args, exec)
     if (args.action === 'rank_architecture') return architecture.rank(workspace, args, exec, Boolean(task))
     if (args.action === 'next') {
-      if (args.request !== undefined) {
-        const request = required(args.request, '待分流请求')
+      if (pending?.intent === 'consultation' && !args.requestId && args.request === undefined) {
+        return { kind: 'start', intent: pending.intent, triageCall: { action: 'next', requestId: pending.id } }
+      }
+      if (pending) {
+        const step = entryStep(pending, current)
+        if (step && !(step.kind === 'proposal' && args.requestId)) return compactReceipt(step, session)
+      }
+      if (args.request !== undefined || args.requestId) {
+        const request = required(args.request ?? pending?.text, '待分流请求', 120_000)
         const knowledge = taskKnowledge(await domainSnapshot(workspace, exec), { request })
+        const ref = pending ? { requestId: pending.id } : {}
         const preview = { kind: 'triage', preview: true, request, playbook: { check: triageRule },
+          routes: routeChoices(), ...(pending && requestCalls(pending)),
+          fallback: '无合适路线时用 clarifyCall 补问关键缺口，多个独立目标用 composeCall 组合已有路线，咨询或无需实施用 closeCall。不得硬套路线。',
           projectKnowledge: knowledge.index, domainEvidence: knowledge.excerpts,
           learnings: (await readLearnings(ctx, artifactTarget, workspace, exec.signal)).slice(0, 12),
-          ...(!task && { nextCall: { action: 'start', request, route: '', title: '', triage: triageTemplate() },
-            ...(!previewSessions.has(exec.agent.session) && { queueCall: { action: 'start', request, queue: [] } }) }) }
+          ...(!task && !pending?.explicit && pending?.intent !== 'consultation' && {
+            nextCall: { action: 'start', ...ref, ...(request.length <= 4000 && { request }), route: '', title: '', triage: triageTemplate() },
+            queueCall: { action: 'start', ...ref, ...(request.length <= 4000 && { request }), queue: [] } }) }
         return directive({ preview }, args)
       }
-      return stageDirective(await status(workspace, state, session, exec), args)
+      const snapshot = await status(workspace, state, session, exec)
+      if (current && book.feedback?.length) snapshot.feedback = book.feedback
+      if (pending) snapshot.intake = pending
+      const result = stageDirective(snapshot, args)
+      if (state.isolatedTasks.length) result.isolatedTasks = state.isolatedTasks.slice(0, 4)
+      return result
     }
-    if (args.action === 'status') return status(workspace, state, session, exec)
+    if (args.action === 'status') {
+      const snapshot = await status(workspace, state, session, exec)
+      if (pending) snapshot.intake = { requestId: pending.id, state: pending.state, intent: pending.intent }
+      if (book.deferred.length) snapshot.deferred = book.deferred.map(item => ({ requestId: item.id, summary: item.text.slice(0, 100),
+        nextCall: { action: 'next', requestId: item.id } }))
+      return snapshot
+    }
     if (args.action === 'read_details') return readDetails(workspace, state, session, args, exec)
     if (args.action === 'start') {
       if (commandMessageId) {
@@ -1454,33 +1495,42 @@ export function apply(ctx) {
       if (task) throw new WorkflowError('这个工作区有进行中的任务，请先暂停，再开始另一项。')
       if (args.queue !== undefined) {
         const result = await confirmQueue(state, args, exec)
-        if (result.queueId) developmentRequests.delete(exec.agent.session)
+        if (result.queueId && pending) requests.finish(chat, 'started')
         return result
       }
       const selected = args.reviewId !== undefined || args.candidateId !== undefined
         ? await architecture.select(workspace, args, exec) : undefined
       if (selected) args = selected
       if (!Object.hasOwn(routes, args.route)) throw new WorkflowError('请选择 bugfix、feature 或 express。')
-      const request = required(args.request, '任务描述')
+      const request = required(args.request, '任务描述', 120_000)
       const title = required(args.title, '任务标题', 100)
       const intake = args.triage === undefined ? undefined : triageResult(args.triage, required)
       if (intake && intake.state !== 'ready-for-agent') throw new WorkflowError('分流未就绪，请先处理待补问题或人工决定。')
-      const directRequest = isLightweight(args) && intake && developmentRequests.get(exec.agent.session) === request
+      if (pending && (!intake || pending.route && pending.route !== args.route)) throw new WorkflowError('请按原始路线和分流结论启动。')
+      const directRequest = isLightweight(args) && intake && pending?.intent === 'development' && pending.text === request
       if (!commandMessageId && !directRequest) {
         const start = selected?.conflict ? '重议并开始' : '开始'
         const answer = await ask(exec, selected?.conflict ? `重议冲突的 ADR 并启动功能开发：${title}？` : `启动${routeLabels[args.route]}：${title}？`,
           [[start, selected?.conflict ? '启动研发讨论，不改变原决定。' : '在当前对话启动研发流程。'], ['先聊聊', '先讨论，保留普通对话。']], request)
-        if (answer.choice !== start) return { notice: '尚未启动研发流程。', ...view(state, session) }
+        if (answer.choice !== start) {
+          if (pending && requests.get(chat) === pending) requests.finish(chat, 'declined')
+          return { notice: '尚未启动研发流程。', ...view(state, session) }
+        }
         await selected?.verify()
       }
+      if (pending) assertCurrent(requests, chat, pending)
       const created = newTask({ title, request, route: args.route }, session)
+      if (pending) {
+        created.requestId = pending.id
+        created.startMessageId = pending.messageId
+      }
       if (commandMessageId) created.startMessageId = commandMessageId
       event(created, '启动任务', session, { source: commandMessageId ? '用户斜杠命令' : directRequest ? '自然语言研发请求' : '对话确认' })
       if (intake) recordTriage(created, session, intake)
       state.tasks[created.id] = created
       exec.signal.throwIfAborted()
       store.commit(state, created)
-      developmentRequests.delete(exec.agent.session)
+      if (pending) requests.finish(chat, 'started')
       return taskView(created)
     }
     if (args.action === 'resume') {
@@ -1661,7 +1711,7 @@ export function apply(ctx) {
       const { id, title, request, intentDirectory, owner, startMessageId, revision, history, triage,
         expressDecisions, automaticRepair, learningProposals, learningCandidate } = current
       const upgraded = { id, title, request, intentDirectory, owner, startMessageId, revision, history, triage,
-        queueId: current.queueId, queuePlan: current.queuePlan, queueRequest: current.queueRequest,
+        requestId: current.requestId, queueId: current.queueId, queuePlan: current.queuePlan, queueRequest: current.queueRequest,
         expressDecisions, automaticRepair, learningProposals, learningCandidate,
         status: 'active', route: 'feature', index, artifacts: {},
         routeUpgrade: { historyIndex: history.length, reason, preparation: current.preparation,
@@ -2626,11 +2676,8 @@ export function apply(ctx) {
     let exec
     let session
     try {
-      if (previewSessions.has(execution.agent?.session) && (args?.queue !== undefined || args?.action === 'block_task')) {
-        throw new WorkflowError('/triage 仅供预览，不能启动或切换队列。')
-      }
-      if (args?.queue !== undefined && !['start', 'triage'].includes(args.action)) {
-        throw new WorkflowError('队列只能在研发请求首次分流时确认，/triage 仅供预览。')
+      if (args?.queue !== undefined && !['start', 'triage'].includes(args.action) && !(args.action === 'intake' && args.resolution === 'compose')) {
+        throw new WorkflowError('队列只能在研发请求首次分流时确认。')
       }
       if (!actions.includes(args?.action)) throw new WorkflowError('未识别的研发流程操作。')
       if (!execution.agent || !execution.agent.session.id || execution.agent.session.header.origin === 'subagent') {
@@ -2646,6 +2693,57 @@ export function apply(ctx) {
       const cwd = await ctx.workingDirectory.ensure(exec.agent, signal)
       workspace = ctx.fs.processPath(await ctx.fs.resolve(cwd, { signal }))
       if (!isAbsolute(workspace)) throw new WorkflowError('当前工作区必须位于本地文件系统。')
+      const chat = execution.agent.session
+      const book = requests.data(chat, workspace)
+      if (args.action === 'next') exec.entryState = store.load(workspace)
+      const tasks = exec.entryState ? Object.values(exec.entryState.tasks) : []
+      if (args.action === 'next') requests.recover(chat, tasks)
+      let pending = book.open
+      if (!pending && args.action === 'next' && !args.requestId && args.request && !args.offset) {
+        const current = tasks.find(task => task.status === 'active' && task.owner === session)
+        if (current) pending = requests.routeUnrecognized(chat, current, args.request)
+      }
+      if (!pending && !commandMessageId && args.action === 'next' && !args.requestId && !args.offset && !book.deferred.length
+        && !tasks.some(task => task.status === 'active')) {
+        pending = requests.fallback(chat, args.request === undefined ? undefined : required(args.request, '待分流请求', 120_000))
+      }
+      if (args.action === 'next' && !pending && book.deferred.length && !args.request && !args.offset
+        && !tasks.some(task => task.status === 'active')) {
+        pending = requests.take(chat, args.requestId ?? book.deferred[0].id)
+      }
+      if (args.proposalId && (!args.requestId || args.action !== 'start')) throw new WorkflowError('请使用对应分流提案的启动指令。')
+      if (args.requestId && args.requestId !== pending?.id) {
+        if (args.action === 'start') {
+          const started = Object.values(store.load(workspace).tasks).find(task => task.owner === session && task.requestId === args.requestId)
+          if (started) return compactReceipt({ ...taskView(started), replayed: true, committed: false }, session)
+        }
+        throw new WorkflowError('分流请求已过期，请重新调用 next。')
+      }
+      if (pending && !commandMessageId) {
+        if (args.action === 'start' && (args.reviewId !== undefined || args.candidateId !== undefined)) {
+          throw new WorkflowError('架构体检和当前研发请求须分别确认，不能混用。')
+        }
+        exec.intake = pending
+        if (args.request !== undefined && (typeof args.request !== 'string' || args.request.trim() !== pending.text)) throw new WorkflowError('请求与真人原文不一致，请按 triageCall 重新分流。')
+        if (pending.intent === 'consultation' && !['next', 'intake', 'read_details', 'status'].includes(args.action)) throw new WorkflowError('只读查证不能启动或推进任务。')
+        if (args.action === 'start') {
+          if (!pending.checked) throw new WorkflowError(firstCall)
+          if (!['previewed', 'proposed'].includes(pending.state)) {
+            throw new WorkflowError('请先按 triageCall 调用 td_aidlc 的 next，带入原始请求完成分流。')
+          }
+          if (!args.requestId && !args.request) throw new WorkflowError('请携带分流请求编号或原文。')
+          if (pending.explicit && !pending.proposal) throw new WorkflowError('请先按 proposeCall 或 composeCall 推荐路线。')
+          if (pending.route && args.queue && args.queue[0]?.route !== pending.route) throw new WorkflowError('队列首项须保留指定路线。')
+          if (args.proposalId !== (pending.proposal && digest(JSON.stringify(pending.proposal)))) throw new WorkflowError('分流提案已过期，请重新调用 next。')
+          if (pending.proposal) {
+            if (!args.requestId || args.route || args.queue || args.triage || args.title) throw new WorkflowError('请原样使用已推荐方案的 nextCall。')
+            args = { ...args, ...pending.proposal }
+          }
+          args = { ...args, requestId: pending.id, request: pending.text }
+        } else if (!['next', 'intake', 'status', 'read_details', 'pause', 'resume'].includes(args.action)) {
+          throw new WorkflowError(pending.state === 'routing' ? '请先通过 next 判断请求归属。' : beforeStart)
+        }
+      }
       if (!['next', 'status', 'read_details', 'architecture', 'rank_architecture'].includes(args.action)) {
         if (ctx.get('sandboxPolicy')?.resolve({ session: exec.agent.session }).mode === 'read-only') {
           throw new WorkflowError('只读会话只能查看研发流程状态。')
@@ -2664,6 +2762,18 @@ export function apply(ctx) {
         }
       }
       const result = await handle(workspace, args, exec, commandMessageId)
+      if (pending && requests.get(chat) === pending) {
+        if (args.action === 'next' && !result.error && result.kind !== 'correct') {
+          const changed = !pending.checked
+          const previousState = pending.state
+          pending.checked = true
+          if ((args.request || args.requestId) && (result.kind === 'triage' && result.preview || result.kind === 'continue' && !result.nextCall)) {
+            if (pending.state !== 'proposed') pending.state = 'previewed'
+          }
+          if (changed || previousState !== pending.state) requests.save(chat)
+        }
+        if (args.action === 'resume' && result.status === 'active') requests.finish(chat, 'resumed')
+      }
       if (args.action === 'next' || result.reason === 'refusal_limit') return result
       if (previousTask && result.id === previousTask.id && (result.status === 'completed'
         || result.stage?.id && result.stage.id !== stageOf(previousTask).id)) {
@@ -2765,47 +2875,57 @@ export function apply(ctx) {
     const decision = await next()
     if (decision.kind !== 'enter' || signal.aborted) return decision
     if (agent.session.header?.origin === 'subagent') return decision
-    const sent = messages.findLast(message => message.source?.kind === 'user')
-    const admitted = sent?.id && decision.messages.some(message => message.id === sent.id && message.source?.kind === 'user')
+    const sent = messages.findLast(message => message.source?.kind === 'user' && message.id
+      && decision.messages.some(item => item.id === message.id && item.source?.kind === 'user'))
+    const admitted = Boolean(sent)
     const text = admitted ? sent.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim() : ''
-    if (admitted) {
-      previewSessions.delete(agent.session)
-      architectureSessions.delete(agent.session)
-      developmentRequests.delete(agent.session)
-    }
-    if (/^\/triage(?:\s|$)/u.test(text)) previewSessions.add(agent.session)
+    if (admitted) architectureSessions.delete(agent.session)
     if (/^\/architecture(?:\s|$)/u.test(text)) architectureSessions.add(agent.session)
     if (architectureSessions.has(agent.session)) {
       // 后续工具步骤继续只读，不注入已有研发任务的推进指令。
       if (!admitted) return decision
+      requests.accept(agent.session, String(sent.id), text)
       const instruction = { id: randomUUID(), role: 'user', source: { kind: 'skill-invocation', name: skill.name, form: 'instructions' },
         content: [{ type: 'text', text: skill.content + '\n本轮只执行 /architecture，停止在候选报告。' }] }
       return { ...decision, messages: [...decision.messages, instruction] }
     }
-    if (text === '/pause') {
-      await execute({ action: 'pause' }, { agent, signal }, String(sent.id))
-      return decision
-    }
-    const match = /^\/(feature|bugfix|express)\s+([\s\S]+)$/u.exec(text)
-    if (match) {
-      const request = match[2].trim()
-      await execute({ action: 'start', route: match[1], title: Array.from(request).slice(0, 48).join(''), request },
-        { agent, signal }, String(sent.id))
-    }
     const cwd = ctx.workingDirectory.get?.(agent.session)
     let active
     try {
-      if (cwd) active = Object.values(store.load(realpathSync(cwd)).tasks)
-        .find(task => task.owner === String(agent.session.id) && task.status === 'active')
+      if (cwd) {
+        const tasks = Object.values(store.load(realpathSync(cwd)).tasks)
+        active = tasks.find(task => task.owner === String(agent.session.id) && task.status === 'active')
+        requests.recover(agent.session, tasks)
+      }
     } catch (error) {
       ctx.logger.warn('恢复研发指引失败\n%s', error instanceof Error ? error.stack : String(error))
     }
     const resume = /^(?:继续|放弃本次)(提交|跳过)[。！!]?$/u.exec(text)
     if (active && resume) refusals.delete(targetKey(active, resume[1] === '跳过' ? 'skip' : 'submit'))
-    const development = /(?:开发|实现|新增|新建|修复|重构|迁移|改造|继续研发|修改代码|修一下|加个|增加|添加|修正|\b(?:implement|fix|refactor|build)\b)/iu.test(text)
-    if (!active && development && !text.startsWith('/')) developmentRequests.set(agent.session, text)
-    if (!active && !match && !development && !/^\/triage(?:\s|$)/u.test(text)) return decision
-    const content = workflowInstruction(agent.session, active, decision.messages)
+    if (admitted) {
+      const { command } = requests.accept(agent.session, String(sent.id), text, active)
+      if (text === '/pause') {
+        await execute({ action: 'pause' }, { agent, signal }, String(sent.id))
+        return decision
+      }
+      if (command) {
+        const result = await execute({ action: 'start', ...command, title: Array.from(command.request).slice(0, 48).join('') },
+          { agent, signal }, String(sent.id))
+        if (result.error) {
+          const instruction = { id: randomUUID(), role: 'user', source: { kind: 'skill-invocation', name: skill.name, form: 'instructions' },
+            content: [{ type: 'text', text: '研发命令未启动，请先核对 td_aidlc 的 status，报告原因并保留已有任务。' + result.error }] }
+          return { ...decision, messages: [...decision.messages, instruction] }
+        }
+        if (result.status === 'active') {
+          const saved = store.load(realpathSync(cwd ?? await ctx.workingDirectory.ensure(agent, signal)))
+          active = saved.tasks[result.id]
+        }
+      }
+    }
+    if (!active && !requests.get(agent.session) && !requests.data(agent.session).deferred.length) return decision
+    const pending = requests.get(agent.session)
+    const content = workflowInstruction(agent.session, pending ? undefined : active, decision.messages)
+      ?? (admitted && pending ? '本轮有新的研发输入，先调用 td_aidlc({"action":"next"})，按最新分流指令处理。' : undefined)
     if (!content) return decision
     const instruction = { id: randomUUID(), role: 'user', source: { kind: 'skill-invocation', name: skill.name, form: 'instructions' },
       content: [{ type: 'text', text: content }] }
@@ -2938,14 +3058,34 @@ export function apply(ctx) {
   ctx.effect(() => ctx.tools.guard(execution => {
     const agent = execution.agent
     if (!agent) return undefined
+    const pending = requests.get(agent.session)
+    const viewing = execution.name === 'str_replace_editor' && execution.arguments?.command === 'view'
+    // run_code 只承载 PTC 调用，实际工具仍会逐个通过守卫。
+    if (execution.name === 'plugin_manager' && execution.arguments?.action === 'list_plugins') return undefined
+    if (pending && !['run_code', toolName].includes(execution.name)) {
+      if (!pending.checked) return firstCall
+      if (execution.name === 'bash' && execution.host === undefined && typeof execution.token === 'symbol') {
+        const readonly = readonlyBashArgs(execution.arguments)
+        if (readonly) {
+          readonlyCalls.set(execution.token, readonly)
+          return undefined
+        }
+      }
+      if (!ordinaryTools.has(execution.name) && !viewing) return beforeStart
+    }
     const asking = execution.name === 'ask_user_question' && Array.isArray(execution.arguments?.questions)
-    if ((!asking && ordinaryTools.has(execution.name))
-      || (execution.name === 'str_replace_editor' && execution.arguments?.command === 'view')) return undefined
+    if ((!asking && ordinaryTools.has(execution.name)) || viewing) return undefined
     try {
       const cwd = ctx.workingDirectory.get?.(agent.session)
       if (!cwd) return undefined
       const workspace = realpathSync(cwd)
-      const tasks = Object.values(store.load(workspace).tasks)
+      const state = store.load(workspace)
+      const tasks = Object.values(state.tasks)
+      if (state.blockedOwners.has(String(agent.session.id)) && !asking) return isolated
+      if (state.isolatedTasks.length && destinations(execution).some(path =>
+        state.isolatedTasks.some(item => item.intentDirectory === workflowDestination(path, workspace)?.intent))) {
+        return '该任务已隔离，请保留原件并通过 status 查看原因。'
+      }
       const task = tasks.find(task => task.status === 'active' && task.owner === String(agent.session.id))
       if (asking) {
         if (task?.route === 'express' && stageOf(task).id === '2.5' && !task.pending) {
@@ -2968,6 +3108,9 @@ export function apply(ctx) {
         }
       }
       if (!task) {
+        const shellWrite = execution.name === 'bash' && /(?:^|[;&|]\s*|\s)(?:rm|mv|cp|tee|touch|apply_patch|sed\s+-i|perl\s+-pi)\s|(?:^|[^&])>{1,2}\s*[^&\s]/u.test(execution.arguments?.command ?? '')
+        const businessWrite = shellWrite && !readonlyBashArgs(execution.arguments) || localPaths.some(path => isProjectPath(path) && /(?:^|\/)(?:src|app|lib|test|tests)\/|\.(?:[cm]?[jt]sx?|vue|svelte|css|scss|html|java|kt|py|go|rs|rb|php|swift|sql|c|cpp|cs|h|sh)$/iu.test(path))
+        if (businessWrite && agent.session.header?.origin !== 'subagent' && requests.fallback(agent.session)) return firstCall
         const protectedFiles = tasks.flatMap(item => item.pending?.files ?? [])
         if (protectedFiles.length && destinations(execution).some(path =>
           protectedFiles.some(file => resolve(workspace, path) === resolve(workspace, file.path)))) {
@@ -3078,7 +3221,7 @@ export function apply(ctx) {
     render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] }
   ctx.effect(() => ctx.tools.register({
     name: toolName,
-    description: '公司研发流程。/architecture 用 architecture 只读体检，再用 rank_architecture 排序。研发任务首次调用 {"action":"next"}，按返回的 kind、nextCall 和阶段指引用 report 提交。lightweight 为真时自动生成文档，无固定阶段审批。',
+    description: '公司研发流程。/aidlc 自动分流，复制 requestId 和建议调用，intake 提交路线建议、组合方案、补问或已有任务归属。/architecture 用 architecture 只读体检，再用 rank_architecture 排序。研发任务首次调用 {"action":"next"}，按返回的 kind、nextCall 和阶段指引用 report 提交。lightweight 为真时自动生成文档，无固定阶段审批。',
     parameters, output,
     execute: (args, execution) => execute(args, execution),
   }))

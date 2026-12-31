@@ -137,9 +137,11 @@ export function directive(snapshot, args, holds = {}, recovery) {
     const occupied = snapshot.tasks.find(item => item.status === 'active')
     if (occupied) return { kind: 'occupied', task: occupied }
     const queues = snapshot.queues?.filter(queue => queue.status !== 'completed')
-    return pageDirective({ kind: 'start', ...(queues?.length && { queues }),
-      triageCall: { action: 'next', request: '' }, tasks: snapshot.tasks.slice(-10),
-      nextCall: { action: 'start', route: '', title: '', request: '' } }, args, {})
+    const pending = snapshot.intake
+    return pageDirective({ kind: 'start', ...(queues?.length && { queues }), tasks: snapshot.tasks.slice(-10),
+      ...(pending ? { intent: pending.intent, triageCall: { action: 'next', requestId: pending.id,
+        ...(pending.text.length <= 4000 && { request: pending.text }) } }
+        : { triageCall: { action: 'next', request: '' }, nextCall: { action: 'start', route: '', title: '', request: '' } }) }, args, {})
   }
   const { id: taskId, title, revision, stage, stageCalls, writing, playbook, expectedTraceability,
     artifactDirectory, readyUnits, repair, implementation, nextActions, learnings, qualityChecks,
@@ -150,11 +152,12 @@ export function directive(snapshot, args, holds = {}, recovery) {
     header.position = task.queue.items.find(item => item.taskId === taskId).number
     if (!task.pending && !task.unitWave && !task.takeover) header.blockCall = { action: 'block_task', taskId, revision, reason: '' }
   }
-  if (stage.intake) return pageDirective({ ...header, kind: 'triage', request: task.request, route: task.route,
+  const feedbackFields = snapshot.feedback ? { feedback: snapshot.feedback } : {}
+  if (stage.intake) return pageDirective({ ...header, ...feedbackFields, kind: 'triage', request: task.request, route: task.route,
     playbook, projectKnowledge, domainEvidence: task.domainEvidence, learnings, previous: task.triage,
     ...(!task.queueId && { queueCall: { action: 'triage', taskId, revision, queue: [] } }),
     nextCall: stageCalls.triage }, args, header)
-  if (task.pending) return { ...header, kind: 'review', nextCall: { action: 'review', taskId, revision } }
+  if (task.pending) return pageDirective({ ...header, ...feedbackFields, kind: 'review', nextCall: { action: 'review', taskId, revision } }, args, header)
   if (task.dependencyBlock) return { ...header, kind: 'waiting', reason: 'skipped_dependency', notice: task.dependencyBlock,
     rewindCall: { action: 'rewind', taskId, stage: '2.6', reason: task.dependencyBlock } }
   const { report, submit, skip, ...tools } = stageCalls
@@ -175,7 +178,7 @@ export function directive(snapshot, args, holds = {}, recovery) {
   const feedback = ['1.6', '2.5'].includes(stage.id) && task.decisions.findLast(item =>
     item.type === '回退阶段' || (item.stage === stage.id && ['要求修改', '阶段完成'].includes(item.type)))
   const revisionFeedback = feedback?.stage === stage.id && (feedback.comment || feedback.reason)
-  const step = { ...header, kind: 'run_stage', triage: task.triage, reverseReport: task.reverseReport,
+  const step = { ...header, ...feedbackFields, kind: 'run_stage', triage: task.triage, reverseReport: task.reverseReport,
     name: stage.name, rule: stage.rule, playbook, expressContext: task.expressContext,
     ...(stage.lightweight && { preparation: task.preparation, fixEvidence: task.fixEvidence, risk: task.risk, codingFeedback: task.codingFeedback }),
     request: task.request, automaticRepair: task.automaticRepair,
@@ -207,7 +210,8 @@ export function directive(snapshot, args, holds = {}, recovery) {
 function pageDirective(step, args, header) {
   const body = JSON.stringify(step)
   if (!args.offset && Buffer.byteLength(body) <= 22000) return JSON.parse(body)
-  const read = step.preview ? { action: 'next', request: step.request } : { action: 'next' }
+  const read = !step.preview ? { action: 'next' } : step.requestId
+    ? { action: 'next', requestId: step.requestId } : { action: 'next', request: step.request }
   const token = digest(body)
   const offset = args.offset ?? 0
   if (!Number.isSafeInteger(offset) || offset < 0 || offset >= body.length || offset % 3500 !== 0

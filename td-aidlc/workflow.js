@@ -45,12 +45,24 @@ const stages = [
 
 const stagesById = new Map(stages.map(stage => [stage.id, stage]))
 export const reverseStage = stagesById.get('1.1')
-export const routes = {
-  bugfix: lightweightStages,
-  feature: stages,
-  express: lightweightStages,
+// 阶段、适用范围和展示名称同源。提供给模型的成本随阶段增删同步变化。
+const profiles = {
+  bugfix: { stages: lightweightStages, label: '缺陷修复', description: '恢复已有行为，查证偏差并验证回归。',
+    hints: ['异常现场', '历史回归', '复现证据'], excludes: '预期行为本身改变' },
+  feature: { stages, label: '功能开发', description: '需要需求分析、设计、分解和交付的完整功能。',
+    hints: ['新系统', '复杂改造', '跨模块契约'], excludes: '仅咨询或只读分析' },
+  express: { stages: lightweightStages, label: '快速路线', description: '范围清晰、可局部验证的功能或行为改动。',
+    hints: ['界面', '小功能', '局部重构'], excludes: '系统盘点或跨系统契约' },
 }
-export const routeLabels = { bugfix: '缺陷修复', feature: '功能开发', express: '快速路线' }
+export const routes = Object.fromEntries(Object.entries(profiles).map(([route, profile]) => [route, profile.stages]))
+export const routeLabels = Object.fromEntries(Object.entries(profiles).map(([route, profile]) => [route, profile.label]))
+
+export function routeChoices() {
+  return Object.entries(profiles).map(([route, { stages, ...profile }]) => ({
+    route, ...profile, stageCount: stages.length, optionalCount: stages.filter(stage => stage.optional).length,
+    gates: stages.filter(stage => stage.gate).map(stage => stage.gate), units: stages.some(stage => stage.id === '1.6'),
+  }))
+}
 
 // 升级前的阶段编号和完整路线重叠，历史名称必须沿用当时的路线。
 export function historyStageName(task, index, stage) {

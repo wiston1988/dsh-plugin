@@ -92,7 +92,8 @@ test('编码计划中的命令块能用 DSH Markdown 契约渲染', async () => 
   const menu = await triggers.candidates({ sessionId: 'session' }, {
     query: '', position: 'leading', signal: new AbortController().signal,
   })
-  assert.deepEqual(Array.from(menu, item => item.name), ['feature', 'bugfix', 'express', 'architecture'])
+  assert.deepEqual(Array.from(menu, item => item.name), ['aidlc', 'feature', 'bugfix', 'express', 'architecture'])
+  assert.equal(triggers.onPick({ candidate: menu[0], position: 'leading' }).text, '/aidlc ')
   const triage = await triggers.candidates({ sessionId: 'session' }, {
     query: 'triage', position: 'leading', signal: new AbortController().signal,
   })

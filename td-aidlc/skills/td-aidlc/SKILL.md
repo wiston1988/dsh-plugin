@@ -1,9 +1,11 @@
 ---
 name: td-aidlc
-description: 启动、继续或管理公司研发任务，包括功能开发、缺陷修复、快速改动和只读架构体检。
+description: /aidlc 自动分流研发请求。识别新功能、预期行为、故障现象、现有任务的补充或独立新工作，支持只读架构体检。
 ---
 
 # 公司研发流程
+
+替换标志、移动菜单、修改点击行为等界面改动也属于研发。收到研发请求后，先调用 td_aidlc({"action":"next"})，收到指令再开始查证。若返回 isolatedTasks，保留原件，按当前健康任务的指令继续。当前任务被隔离时查询 status 并报告目录和原因，禁止自行改写历史状态、停用插件或委派绕过检查。
 
 单独的 /architecture 优先于已有任务指引。只调用 td_aidlc({"action":"architecture"})，有方向时把原话填入 request，已知仓库和目录可同时传 scan。无范围时不填 request 和 scan。体检期间不调用 next、不启动或推进任务、不写文件。回执有 details 时按其参数用 read_details 从 offset=0 读到 nextOffset=null，拼接 text 后解析。
 
@@ -13,17 +15,22 @@ description: 启动、继续或管理公司研发任务，包括功能开发、�
 - architecture_report 用中文按返回顺序列出编号、推荐程度、证据、改造前后职责、收益、成本风险、实施路线 route、回归检查和 ADR 冲突，说明首选理由。occupied 时不打断已有任务，用户自行暂停或完成后用 refreshCall 取回可用入口。停下等待用户选择。
 - 选中后核对约束和验证。范围变化或补齐证据时，用原体检的 nextCall 更新候选并重新排序，按标题和内容核对新编号。明确要求实施才复制对应的最新 startCall 申请原生确认，不能自行拼装启动请求。用户确认启动后沿用正常分流，重议不代表替代 ADR。
 
-单独的 /triage 描述只用 td_aidlc({"action":"next","request":"待查证的描述"}) 预览，报告建议后停止。研发请求首次调用 td_aidlc({"action":"next"})。每次只执行返回的 kind 指定的动作，report 返回下一条指令时直接处理。压缩后先重新查询，继续本轮已经授权的工作。重新打开历史会话时先核对任务和用户意图，用户要求继续才推进。普通问答和只读分析直接回答。
+## 统一入口
 
-- start 表示工作区空闲。显式 /feature、/bugfix、/express 加描述由宿主启动。自然语言研发请求先将原文填入 triageCall.request 查证，只有命令名时请用户补充描述。/triage 只给出分流建议，不启动、恢复或推进任务。已有活动任务时也不得因 /triage 推进它。
-- triage 按 playbook.check 只读查证，按项目词表和别名搜索已有实现，核对历史否决。已有工单或外部 PR 时结合能读取的正文、讨论、既往答复及差异。不写外部平台。报告类别、证据、结论和下一步，不能把既有入口当作行为已满足。缺陷在登记实施范围后按当前路线复现。
-- 单项请求且 preview 为真时，分流未就绪就报告原因或用 ask_user_question 只补问关键缺口，不调用 start。已明确要求研发且可实施时，按 nextCall 携带查证结论提议启动，已知缺陷选 bugfix，范围明确的小改动选 express，完整设计交付选 feature。传递真人原文，按宿主返回结果继续。
+用户用 /aidlc 描述目标，或自然语言提出改动、故障和预期行为时，先调用 td_aidlc({"action":"next"})。不要仅凭关键词决定意图。结合整句、上下文和用户限制，区分问答、只读排查、实施和修复。“为什么登录失败”直接回答，“登录白屏”先查证意愿，“排查并修复”包含实施。“支持按手机号筛选”可以是新行为，也可能是已上线能力的回归，查证后再决定。普通问答不推进任务。压缩后重新 next，恢复历史会话时核对本轮授权。
+
+- start 表示工作区空闲。原样执行 triageCall，保留 requestId。只有宿主未取得原文且没有编号时才把真人原文填入 request，仍须启动确认。/feature、/bugfix、/express 带描述由宿主按指定路线启动。仅有命令名时补问目标。
+- 已有任务时，如果本轮明显提出独立目标而 next 仍指向旧阶段，用 next 携带本轮真人原文 request 补做归属判断。routing 表示已有任务。结合 current 和本轮请求，在 nextCall.relation 填 current（同一目标补充）、reshape（调整目标或计划）、separate（可独立验收）、unsure（有歧义）或 consultation（问答）。由插件在需要时询问归属。不能替用户暂停、提交或否决当前阶段。related 按 notice 和 nextCall 继续，变更范围走已有回退或修订审批。deferred 说明已保存独立请求，等待当前任务完成或暂停。工作区空闲后用 next 取回，status.deferred 可按编号选择。
+- triage 按 playbook.check 只读查证。按项目词表和别名检查源码、测试、接口、有效 ADR、历史否决及可读工单或 PR。不写外部平台。不能仅凭入口已存在认定行为符合预期。缺陷在登记实施范围后复现。
+- preview 为真时先看 request、answers 和 requestedRoute。用户仅咨询、只读评估、已有实现或要求取消时，使用 closeCall 填 reason，说明证据后停下。仅描述故障时不要自行断定用户已授权。逐项比较 routes 内的适用场景、排除条件、阶段数、审批及单元拆分成本。hints 仅作提示。按已查证的行为偏差、目标、风险和验证范围推荐最合适的路线。保留指定路线，冲突先澄清。单项用 proposeCall，填 route、title 和 triage，summary 说明选择理由。缺陷填 bug，行为改变填 enhancement。
+- 没有合适路线时，对可独立交付的多个目标用 composeCall，写 reason 和 queue。范围或预期不明用 clarifyCall 填一个阻止分流的 question。无法由研发执行时明确原因并关闭，不硬套路线。waiting 带 question 时在对话中问一次，等待真人下一条消息，再 next 取回关联的原答。不要用模型消息替代答复。
+- proposal 简述路线、理由、阶段和审批成本，原样复制 nextCall，不重写原文或推荐结果。引擎决定是否需要原生确认。调整需求后重新 next，旧编号不能再用。answered、parked、deferred 或拒绝启动时停止。启动成功重新 next。continue 按 nextCall 读齐所有页后解析，过期时从 next 重新取指令。
 - 已启动的单项任务或已确认的队列成员按 nextCall 提交 triage。previous 中已有结论不重复查问。needs-info 收到 waiting 后用 ask_user_question 提问，保留原答，等用户补充后再 next 重新分流。未答不重复提问。parked 说明已有实现、否决依据或需人工原因后停止。ready-for-agent 后重新 next，不另行审批。
 
 ## 混合需求与任务队列
 
 - 在普通分流之前检查整条请求。修复与回归测试通常属于一个目标，可分别验收的修复和新增功能需拆分。无法分开的目标合并后按整体范围选路线。已指定路线保留给对应的首项，有冲突先澄清。单项沿用原流程。
-- 有多个目标时，先只读查证并列出每项范围、路线和直接前置依赖，按依赖先后及用户优先级排列。只为真实的交付依赖连线。用 queueCall 填 queue 数组，每项填 title、request（该项范围及相关原文约束）、route、dependsOn（前序编号数组，从 1 开始，无依赖填 []）。只用插件的一次确认，不逐项询问启动。确认后立即调用 nextCall，按返回的当前项范围重新核对分流。/triage 仅展示建议。取消或要求调整时停止，不能回退成整段单任务实施。
+- 有多个目标时，先只读查证并列出每项范围、路线和直接前置依赖，按依赖先后及用户优先级排列。只为真实的交付依赖连线。预览有 composeCall 时用它提交组合理由和 queue，否则用 queueCall 填 queue 数组，每项填 title、request（该项范围及相关原文约束）、route、dependsOn（前序编号数组，从 1 开始，无依赖填 []）。只用插件的一次确认，不逐项询问启动。确认后立即调用 nextCall，按返回的当前项范围重新核对分流。取消或要求调整时停止，不能回退成整段单任务实施。
 - 有 queueId 时仅处理当前项，按 next 查证和执行，不重新拆分。queue_next 表示已切换，报告上一项结果或阻塞原因，立即调用 nextCall。需要外部条件且本轮确实无法继续时，用当前 blockCall 填 reason，分流阶段直接提交真实的分流状态。审批、正常访谈、可修正错误和用户要求暂停不能当作阻塞。用户暂停用 pause，整个队列停止。parked 时报告剩余项及原因，用户要求恢复后根据 status 的 queues 使用 resumeCall 或指定受阻项的 taskId。只有队列所有项完成才汇总交付。
 
 ## 轻量任务

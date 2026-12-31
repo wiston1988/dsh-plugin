@@ -3238,7 +3238,7 @@ test('只读分流沿用领域证据，不建任务，明确启动时复用分�
   await projectFile(h, mapPath, domainMap('ordering'))
   await projectFile(h, orderGlossary, '**订单行**：单种商品。避免使用：明细。')
   await projectFile(h, 'aidlc/memory/adr/0001-order.md', '# 按订单行履约')
-  assert.equal((await h.send('/triage 订单行查询')).messages.at(-1).source.name, 'td-aidlc')
+  assert.equal((await h.send('/aidlc 订单行查询')).messages.at(-1).source.name, 'td-aidlc')
   const start = await h.run({ action: 'next' })
   const preview = await h.run({ ...start.triageCall, request: '订单行查询' })
   assert.equal(preview.kind, 'triage')
@@ -3247,12 +3247,13 @@ test('只读分流沿用领域证据，不建任务，明确启动时复用分�
   assert.match(preview.playbook.check, /别名/)
   assert.deepEqual((await h.run({ action: 'status' })).tasks, [])
   await assert.rejects(stat(join(h.workspace, 'aidlc/intents')), { code: 'ENOENT' })
-  const call = { ...preview.nextCall, title: '订单行查询', route: 'feature' }
-  const blocked = await h.run(triageInput(call, 'light', { category: 'enhancement', state: 'needs-info', question: '需要查询哪些字段？' }))
-  assert.match(blocked.error, /分流未就绪/)
+  const call = { ...preview.proposeCall, title: '订单行查询', route: 'feature' }
+  const blocked = await h.run({ ...call, action: 'start' })
+  assert.match(blocked.error, /推荐路线/)
   assert.equal(h.questions.length, 0)
   h.answers.push('开始')
-  const task = await h.run(triageInput(call, 'light', { category: 'enhancement' }))
+  const proposal = await h.run(triageInput(call, 'light', { category: 'enhancement' }))
+  const task = await h.run(proposal.nextCall)
   assert.equal(task.stage.id, '1.2')
   assert.equal(task.triage.mode, 'light')
   const other = await h.run({ action: 'next', request: '另一个需求' })
@@ -3384,12 +3385,13 @@ test('轻量分流后可在需求、领域设计和编码计划补做专项逆�
 
 test('长请求分流预览分页保留原始问题，不产生任务', async t => {
   const h = await harness(t)
-  const request = '订单行的查询范围。'.repeat(600)
+  const request = '订单行的查询范围。'.repeat(1800)
   let page = await h.run({ action: 'next', request })
   assert.equal(page.kind, 'continue')
   let text = page.text
   while (page.nextCall) {
-    assert.equal(page.nextCall.request, request)
+    assert.ok(page.nextCall.requestId)
+    assert.equal(page.nextCall.request, undefined)
     page = await h.run(page.nextCall)
     text += page.text
   }
@@ -4233,9 +4235,10 @@ test('轻量自然语言请求与真人原文匹配且分流就绪时直接进�
   assert.equal(task.decisions[0].source, '自然语言研发请求')
   assert.equal(h.questions.length, 0)
   await h.send('/pause')
-  await h.send('/triage ' + request)
-  assert.equal((await h.run(call)).active, null)
-  assert.equal(h.questions.length, 1)
+  await h.send('/aidlc 只评估，' + request)
+  assert.equal((await h.run(call)).replayed, true)
+  assert.equal((await h.run({ action: 'status' })).active, null)
+  assert.equal(h.questions.length, 0)
 })
 
 test('轻量修复拒绝过期的基线，修复前后不能混用检查', async t => {
@@ -4585,9 +4588,10 @@ test('混合需求拒绝无效依赖，预览和拒绝确认都不留任务', as
   h.answers.push('调整拆分')
   assert.equal((await h.run(start)).kind, 'waiting')
   assert.match(h.questions[0].detail, /新增导出.*前置任务 1/)
-  await h.send('/triage ' + mixedRequest)
-  assert.equal((await h.run({ action: 'next', request: mixedRequest })).queueCall, undefined)
-  assert.match((await h.run(start)).error, /预览/)
+  await h.send('/aidlc 只评估，' + mixedRequest)
+  const preview = await h.run((await h.run({ action: 'next' })).triageCall)
+  assert.equal(preview.queueCall, undefined)
+  assert.match((await h.run({ ...start, request: preview.request })).error, /只读/)
   assert.deepEqual((await h.run({ action: 'status' })).tasks, [])
 })
 
@@ -4761,4 +4765,378 @@ test('混合需求快速路线升级后仍保留队列关系，审批中不能�
   assert.ok(pending.pending)
   assert.match((await h.run({ action: 'block_task', taskId: first.id, revision: pending.revision, reason: '等待审批' })).error, /审批/)
   assert.equal((await h.run({ action: 'status' })).queues[0].items[0].route, 'feature')
+})
+
+const menuRequest = '1. metis的logo替换成～/Downloads/logo.png 2.历史对话放到AI对话的菜单下面，点击AI对话可以展开看到历史对话列表'
+
+test('自然语言改动必须先查 next，分流前不能直接写入、执行或委派', async t => {
+  const h = await harness(t)
+  const decision = await h.send(menuRequest)
+  assert.equal(decision.messages.at(-1).source.name, 'td-aidlc')
+  const write = { name: 'write', arguments: { file_path: 'src/App.tsx' } }
+  assert.match(h.guard({ name: 'grep' }), /next/)
+  assert.match(h.guard(write), /next/)
+  assert.equal(h.guard({ name: 'td_aidlc', arguments: { action: 'next' } }), undefined)
+  assert.match((await h.run({ action: 'start', route: 'express', title: '菜单', request: menuRequest })).error, /next/)
+  assert.equal(h.questions.length, 0)
+  await h.run({ action: 'status' })
+  assert.match(h.guard(write), /next/)
+  const first = await h.run({ action: 'next' })
+  assert.equal(first.triageCall.request, menuRequest)
+  assert.match((await h.run({ action: 'start', route: 'express', title: '菜单', request: menuRequest })).error, /triageCall/)
+  for (const name of ['read', 'grep', 'glob', 'readonly_bash', 'ask_user_question']) assert.equal(h.guard({ name }), undefined)
+  for (const name of ['bash', 'edit', 'write', 'apply_patch', 'subagent', 'cua_run_code', 'plugin_manager']) {
+    assert.match(h.guard({ name, arguments: { command: 'cp logo.png src/' }, parent: {} }), /分流/)
+  }
+  assert.equal(h.guard({ name: 'bash', token: Symbol(), arguments: { command: 'git status' } }), undefined)
+  assert.equal(h.guard({ name: 'plugin_manager', arguments: { action: 'list_plugins' } }), undefined)
+  assert.equal(h.guard({ ...write, agent: h.agent('other') }), undefined)
+  await h.send('继续')
+  assert.match(h.guard(write), /next/)
+  const preview = await h.run(first.triageCall)
+  assert.equal(preview.queueCall.request, menuRequest)
+  const unrelated = await h.run({ ...preview.queueCall, request: '另一项需求', queue: mixedQueue })
+  assert.match(unrelated.error, /triageCall/)
+  h.answers.push('调整拆分')
+  await h.run({ ...preview.queueCall, queue: mixedQueue })
+  assert.match(h.guard(write), /分流/)
+  h.answers.push('确认队列')
+  const started = await h.run({ ...preview.queueCall, queue: mixedQueue })
+  assert.ok(started.queueId)
+  assert.match(h.guard(write), /当前阶段/)
+  await h.send('/pause')
+  assert.equal(h.guard(write), undefined)
+})
+
+test('界面改动识别覆盖独立短句，问答、纯分析和未接收消息不触发首调', async t => {
+  const h = await harness(t)
+  for (const text of ['把品牌图标换成新图', '历史对话放到 AI 对话的菜单下面', '点击 AI 对话展开历史列表',
+    '把登录按钮移到右上角', '调整侧边栏样式', '改一下订单页', '隐藏历史记录入口', '将标题改为订单详情', '先看看现有逻辑，然后修复下登录问题', '能否帮我调整菜单吗？']) {
+    assert.equal((await h.send(text)).messages.at(-1).source.name, 'td-aidlc', text)
+  }
+  for (const text of ['只分析怎么实现展开菜单，不要改代码', '如何修复登录问题？', '解释一下这个实现', '这个功能已经实现了吗？', '这个菜单是怎么实现的？',
+    '帮我看看这个修复有哪些问题', '先讨论一下重构方案', '查看历史对话', '打开菜单', '点击菜单会发生什么？', '你好']) {
+    assert.equal((await h.send(text)).messages.length, 1, text)
+    assert.equal(h.guard({ name: 'read' }), undefined)
+  }
+  await h.send(menuRequest, { admit: false })
+  await h.send(menuRequest, { source: 'skill-invocation' })
+  assert.equal(h.guard({ name: 'write' }), undefined)
+})
+
+test('隔离历史状态异常并报告原因，不影响其他任务和新提交，不改原件', async t => {
+  const h = await harness(t)
+  const dir = '261229-历史任务'
+  const path = 'aidlc/intents/' + dir + '/aidlc-state.md'
+  const data = { id: '11111111-1111-1111-1111-111111111111', intentDirectory: dir, route: 'express',
+    index: 6, revision: 20, status: 'completed', history: [], artifacts: {} }
+  const text = '# 研发任务状态\n<!-- td-aidlc-state:2\n' + JSON.stringify(data) + '\n-->\n'
+  await projectFile(h, path, text)
+  await projectFile(h, 'aidlc/intents/261229-截断/aidlc-state.md', '# 研发任务状态\n<!-- td-aidlc-state:2\n{')
+  const status = await h.run({ action: 'status' })
+  assert.deepEqual(status.tasks, [])
+  assert.equal(status.isolatedTasks.length, 2)
+  assert.match(JSON.stringify(status.isolatedTasks), /index.*6.*4/)
+  assert.ok(h.logs.some(log => /at readTask/.test(log)))
+  assert.equal((await h.run({ action: 'next' })).isolatedTasks.length, 2)
+  assert.equal(h.guard({ name: 'bash', arguments: { command: 'echo ok' } }), undefined)
+  assert.equal(h.guard({ name: 'write', arguments: { file_path: 'src/test.js' } }), undefined)
+  assert.match(h.guard({ name: 'edit', arguments: { file_path: path } }), /隔离/)
+  await h.send('/express 修改菜单')
+  const task = (await h.run({ action: 'status' })).active
+  assert.equal((await triage(h, 'light', task)).stage.id, '2.5')
+  assert.equal(await readFile(join(h.workspace, path), 'utf8'), text)
+})
+
+test('当前任务状态被截断后保留所属会话门禁，修复后自动恢复', async t => {
+  const h = await harness(t)
+  await h.send('/express 菜单')
+  const task = (await h.run({ action: 'status' })).active
+  const path = join(h.workspace, 'aidlc/intents', task.intentDirectory, 'aidlc-state.md')
+  const original = await readFile(path, 'utf8')
+  await writeFile(path, original.split('<!-- td-aidlc-state:2')[0] + '<!-- td-aidlc-state:2\n{')
+  assert.match(h.guard({ name: 'write' }), /隔离/)
+  assert.equal(h.guard({ name: 'write', agent: h.agent('other') }), undefined)
+  assert.equal((await h.run({ action: 'next' })).kind, 'error')
+  await writeFile(path, original)
+  assert.equal((await h.run({ action: 'next' })).taskId, task.id)
+  assert.match(h.guard({ name: 'write', arguments: { file_path: 'src/a.js' } }), /当前阶段/)
+})
+
+test('重启后损坏的队列成员不会被重复启动，独立会话仍可开始新任务', async t => {
+  const h = await harness(t)
+  await startMixed(h)
+  const step = await h.run({ action: 'next' })
+  const switched = await h.run({ ...step.blockCall, reason: '等待复现样本' })
+  assert.equal(switched.kind, 'queue_next')
+  const member = (await h.run({ action: 'status' })).active
+  const path = join(h.workspace, 'aidlc/intents', member.intentDirectory, 'aidlc-state.md')
+  const original = await readFile(path, 'utf8')
+  await writeFile(path, original.split('<!-- td-aidlc-state:2')[0] + '<!-- td-aidlc-state:2\n{')
+  h.restart()
+  const other = h.agent('other')
+  const status = await h.run({ action: 'status' }, other)
+  assert.equal(status.isolatedTasks.length, 2)
+  assert.deepEqual(status.tasks, [])
+  assert.equal(status.queues, undefined)
+  assert.match((await h.run({ action: 'resume', taskId: member.id }, other)).error, /没有对应/)
+  h.answers.push('开始')
+  const healthy = await h.run({ action: 'start', title: '独立任务', request: '调整菜单', route: 'express' }, other)
+  assert.equal(healthy.status, 'active')
+  assert.equal((await readdir(join(h.workspace, 'aidlc/intents'))).length, 3)
+})
+
+test('统一入口由宿主保管原文，重复查询不变，重启后凭编号分流，启动可重放', async t => {
+  const h = await harness(t)
+  await h.send('/aidlc：订单页导出默认带上筛选条件', { id: 'intent-a' })
+  const first = await h.run({ action: 'next' })
+  assert.ok(first.triageCall.requestId)
+  assert.deepEqual(await h.run({ action: 'next' }), first)
+  h.restart()
+  const preview = await h.run({ action: 'next', requestId: first.triageCall.requestId })
+  assert.equal(preview.request, '订单页导出默认带上筛选条件')
+  assert.deepEqual(preview.routes.map(item => item.route), Object.keys(routes))
+  assert.equal(preview.routes.find(item => item.route === 'feature').stageCount, routes.feature.length)
+  assert.equal(preview.routes.find(item => item.route === 'bugfix').gates.length, 0)
+  const suggested = await h.run(triageInput({ ...preview.proposeCall, title: '保留筛选条件', route: 'express' }, 'light', { category: 'enhancement' }))
+  assert.equal(suggested.kind, 'proposal')
+  assert.equal((await h.run({ action: 'status' })).active, null)
+  assert.match((await h.run({ ...suggested.nextCall, request: '调包' })).error, /原文/)
+  const task = await h.run(suggested.nextCall)
+  assert.equal(task.stage.id, '2.5', JSON.stringify(task))
+  assert.equal((await h.run(suggested.nextCall)).id, task.id)
+  assert.equal(h.questions.length, 0)
+  assert.equal((await h.run({ action: 'status' })).tasks.length, 1)
+})
+
+test('无路线时先澄清，原答关联同一需求，过期提案拒绝启动', async t => {
+  const h = await harness(t)
+  await h.send('/aidlc')
+  assert.equal((await h.run({ action: 'next' })).reason, 'description')
+  await h.send('订单导出')
+  const first = await h.run((await h.run({ action: 'next' })).triageCall)
+  const waiting = await h.run({ ...first.clarifyCall, question: '导出哪些订单？' })
+  assert.equal(waiting.kind, 'waiting')
+  assert.equal((await h.run({ action: 'next' })).question, '导出哪些订单？')
+  h.restart()
+  await h.send('仅当前筛选结果')
+  const revised = await h.run((await h.run({ action: 'next' })).triageCall)
+  assert.match(revised.request, /订单导出.*仅当前筛选结果/s)
+  assert.equal(revised.answers.at(-1).question, waiting.question)
+  assert.match((await h.run(first.proposeCall)).error, /过期/)
+  await h.send('/aidlc 新增退货入口')
+  assert.match((await h.run(revised.proposeCall)).error, /过期/)
+  assert.equal((await h.run({ action: 'status' })).active, null)
+})
+
+test('已有任务识别新工作，保留原任务，暂停后再分流独立请求', async t => {
+  const h = await harness(t)
+  await h.send('/feature 订单导出')
+  const old = (await h.run({ action: 'status' })).active
+  await h.send('顺便把登录白屏的问题处理一下')
+  const routing = await h.run({ action: 'next' })
+  assert.equal(routing.kind, 'routing')
+  assert.match((await h.run(old.stageCalls.triage)).error, /分流|归属/)
+  h.answers.push('独立任务')
+  const result = await h.run({ ...routing.nextCall, relation: 'separate' })
+  assert.equal(result.kind, 'deferred')
+  assert.equal((await h.run({ action: 'status' })).active.revision, old.revision)
+  h.restart()
+  await h.send('/pause')
+  const next = await h.run({ action: 'next' })
+  assert.match(next.triageCall.request, /登录白屏/)
+  assert.equal((await h.run({ action: 'status' })).tasks[0].status, 'paused')
+})
+
+test('候选缺陷和未知输入写入兜底不能免确认，用户只问问题时不强制首调', async t => {
+  const h = await harness(t)
+  const write = { name: 'write', arguments: { file_path: 'src/App.tsx' } }
+  for (const text of ['上次修复涉及哪些文件？', '这个优化有什么风险？', '只分析登录异常，不改代码']) {
+    assert.equal((await h.send(text)).messages.length, 1)
+    assert.equal(h.guard({ name: 'grep' }), undefined)
+  }
+  await h.send('订单那里弄一下')
+  assert.match(h.guard(write), /next/)
+  await h.send('登录之后一直白屏')
+  const first = await h.run({ action: 'next' })
+  const preview = await h.run(first.triageCall)
+  assert.equal(preview.intent, 'candidate')
+  const start = triageInput({ ...preview.nextCall, title: '登录白屏', route: 'bugfix' }, 'light', { category: 'bug' })
+  const result = await h.run(start)
+  assert.equal(result.active, null)
+  assert.equal(h.questions.length, 1)
+})
+
+test('统一入口按语义区分改动、症状和咨询，保留显式命令和普通聊天边界', async t => {
+  const h = await harness(t)
+  for (const text of ['订单列表支持按手机号筛选', '导出时默认带上筛选条件', '把这个空指针处理掉',
+    '看看为什么登录失败并修复', '点击保存没反应，帮忙处理一下', '能不能帮我修复登录超时？', '/aidlc: 修复登录超时', '/aidlc\n调整菜单']) {
+    await h.send(text)
+    assert.equal((await h.run({ action: 'next' })).intent, 'development', text)
+  }
+  for (const text of ['登录后偶发 500，刷新才能进去', '以前可以导出，现在不行了', '点击保存没反应']) {
+    await h.send(text)
+    assert.equal((await h.run({ action: 'next' })).intent, 'candidate', text)
+  }
+  for (const text of ['上次修复涉及哪些文件？', '这个优化有什么风险？', '怎么实现订单导出？', '帮我排查登录失败，先不要修改',
+    'AWS 是怎么更好识别到研发需求或者 bug 修复需求，走 aidlc 的？', '只讨论怎么修复登录', '/triage 修复登录']) {
+    assert.equal((await h.send(text)).messages.length, 1, text)
+    assert.equal((await h.run({ action: 'status' })).intake, undefined, text)
+  }
+  assert.equal(h.questions.length, 0)
+})
+
+test('组合提案重启后保留，拒绝循环依赖、旧提案和重复启动', async t => {
+  const h = await harness(t)
+  await h.send('/aidlc ' + mixedRequest)
+  const first = await h.run((await h.run({ action: 'next' })).triageCall)
+  const compose = { ...first.composeCall, reason: '修复和新增功能可独立交付', queue: mixedQueue }
+  const invalid = await h.run({ ...compose, queue: [mixedQueue[0], { ...mixedQueue[1], dependsOn: [2] }] })
+  assert.match(invalid.error, /前置任务/)
+  const proposal = await h.run(compose)
+  assert.equal(proposal.kind, 'proposal')
+  assert.deepEqual(await h.run(compose), proposal)
+  h.restart()
+  assert.deepEqual(await h.run({ action: 'next' }), proposal)
+  const revised = await h.run({ ...compose, queue: mixedQueue.slice(0, 2) })
+  assert.match((await h.run(proposal.nextCall)).error, /过期/)
+  assert.equal(h.questions.length, 0)
+  h.answers.push('确认队列')
+  const started = await h.run(revised.nextCall)
+  assert.ok(started.queueId, JSON.stringify(started))
+  assert.equal((await h.run(revised.nextCall)).id, started.id)
+  assert.equal(h.questions.length, 1)
+})
+
+test('已有任务补充、调整计划和咨询分别处理，重启不丢失本阶段的调整原话', async t => {
+  const h = await harness(t)
+  await h.send('/feature 订单导出')
+  const task = (await h.run({ action: 'status' })).active
+  for (const [text, relation] of [['增加导出时间字段', 'current'], ['改成异步下载', 'reshape']]) {
+    await h.send(text)
+    const step = await h.run({ action: 'next' })
+    const related = await h.run({ ...step.nextCall, relation })
+    assert.equal(related.relation, relation)
+    h.restart()
+    assert.equal((await h.run(related.nextCall)).feedback.at(-1).request, text)
+    assert.equal((await h.run({ action: 'status' })).active.revision, task.revision)
+  }
+  await h.send('调整导出计划')
+  const step = await h.run({ action: 'next' })
+  assert.equal((await h.run({ ...step.nextCall, relation: 'consultation' })).kind, 'answered')
+  assert.equal((await h.run({ action: 'status' })).active.revision, task.revision)
+})
+
+test('用户在启动确认期间改口时，不落旧任务，不覆盖新请求', async t => {
+  const h = await harness(t)
+  await h.send('登录白屏')
+  const preview = await h.run((await h.run({ action: 'next' })).triageCall)
+  const proposal = await h.run(triageInput({ ...preview.proposeCall, title: '登录白屏', route: 'bugfix' }, 'light', { category: 'bug' }))
+  h.answers.push(question => {
+    return { id: question.id, selected: ['开始'] }
+  })
+  const starting = h.run(proposal.nextCall)
+  await h.send('/aidlc 订单导出')
+  assert.match((await starting).error, /过期/)
+  assert.equal((await h.run({ action: 'status' })).tasks.length, 0)
+  assert.equal((await h.run({ action: 'next' })).triageCall.request, '订单导出')
+})
+
+test('无入口原文时降级为待确认请求，已拒绝、取消、跨会话的旧请求无法复用', async t => {
+  const h = await harness(t)
+  const preview = await h.run({ action: 'next', request: '修复登录白屏' })
+  assert.equal(preview.intent, 'candidate')
+  const proposal = await h.run(triageInput({ ...preview.proposeCall, title: '登录白屏', route: 'bugfix' }, 'light', { category: 'bug' }))
+  assert.match((await h.run(proposal.nextCall, h.agent('other'))).error, /过期/)
+  h.answers.push('先聊聊')
+  assert.equal((await h.run(proposal.nextCall)).active, null)
+  assert.match((await h.run(proposal.nextCall)).error, /过期/)
+  await h.send('/aidlc 新增导出按钮')
+  const first = await h.run({ action: 'next' })
+  await h.send('取消本次需求')
+  assert.match((await h.run(first.triageCall)).error, /过期/)
+  assert.equal(h.questions.length, 1)
+})
+
+test('只读请求、显式入口重放和活动任务期间的独立命令均不自动执行', async t => {
+  const h = await harness(t)
+  await h.send('/aidlc 只评估登录白屏问题，不要改代码')
+  const preview = await h.run((await h.run({ action: 'next' })).triageCall)
+  assert.equal(preview.nextCall, undefined)
+  assert.equal(preview.proposeCall, undefined)
+  assert.match((await h.run({ action: 'start', requestId: preview.requestId })).error, /只读/)
+  await h.run({ ...preview.closeCall, reason: '只读查证结束' })
+  await h.send('/aidlc 修复登录白屏', { id: 'repeat' })
+  const first = await h.run({ action: 'next' })
+  await h.send('/aidlc 修复登录白屏', { id: 'repeat' })
+  assert.deepEqual(await h.run({ action: 'next' }), first)
+  await h.send('/feature 订单导出')
+  await h.send('/bugfix 另一项缺陷')
+  assert.equal((await h.run({ action: 'next' })).kind, 'routing')
+  assert.equal((await h.run({ action: 'status' })).tasks.length, 1)
+})
+
+test('入口钩子缺失时从对话取回原文，补充约束后旧编号失效，降级不免确认', async t => {
+  const h = await harness(t)
+  const message = { id: 'missing', source: { kind: 'user' }, content: [{ type: 'text', text: '/aidlc 修复空指针' }] }
+  h.first.session.surface = { nodes: [1, 2] }
+  h.first.session.eventAt = seq => seq === 1 ? { type: 'user/message', data: message } : { type: 'assistant/message' }
+  const write = { name: 'edit', arguments: { file_path: 'src/user.ts' } }
+  assert.match(h.guard(write), /next/)
+  const first = await h.run({ action: 'next' })
+  assert.equal(first.intent, 'candidate')
+  assert.equal(first.triageCall.request, '修复空指针')
+  await h.send('补充：不能改变已有接口')
+  assert.match((await h.run(first.triageCall)).error, /过期/)
+  const extra = await h.run((await h.run({ action: 'next' })).triageCall)
+  assert.match(extra.request, /修复空指针.*不能改变已有接口/s)
+  const plan = await h.run(triageInput({ ...extra.proposeCall, route: 'bugfix', title: '空指针' }, 'light', { category: 'bug' }))
+  h.answers.push('开始')
+  assert.equal((await h.run(plan.nextCall)).stage.id, '2.5')
+  assert.equal(h.questions.length, 1)
+})
+
+test('工作区与会话隔离，损坏的入口记录保留堆栈，回退到需确认的分流', async t => {
+  const h = await harness(t)
+  await h.send('/aidlc 修复登录')
+  const call = (await h.run({ action: 'next' })).triageCall
+  const folder = join(h.profileDir, 'td-aidlc')
+  const path = join(folder, (await readdir(folder)).find(file => file.startsWith('request-')))
+  assert.equal((await stat(path)).mode & 0o777, 0o600)
+  await writeFile(path, '{')
+  h.restart()
+  assert.match((await h.run(call)).error, /过期/)
+  assert.ok(h.logs.some(log => /SyntaxError.*\n.*at /s.test(log)))
+  const fresh = await h.run({ action: 'next', request: '修复登录' })
+  assert.equal(fresh.intent, 'candidate')
+  assert.notEqual(fresh.requestId, call.requestId)
+  assert.equal((await h.run({ action: 'status' }, h.agent('别的会话'))).intake, undefined)
+})
+
+test('活动任务内模型发现未命中词表的新目标，必须绑定本轮真人原文', async t => {
+  const h = await harness(t)
+  await h.send('/feature 订单导出')
+  const request = '另外账单那块也弄一弄'
+  await h.send(request)
+  const wrong = await h.run({ action: 'next', request: '模型临时编造的目标' })
+  assert.equal(wrong.nextCall, undefined)
+  const step = await h.run({ action: 'next', request })
+  assert.equal(step.kind, 'routing')
+  assert.match(step.current.title, /订单导出/)
+  h.answers.push('独立任务')
+  assert.equal((await h.run({ ...step.nextCall, relation: 'unsure' })).kind, 'deferred')
+  assert.equal((await h.run({ action: 'status' })).deferred[0].summary, request)
+})
+
+test('只排查与修复分开处理，分类和推荐冲突时保留补问入口', async t => {
+  const h = await harness(t)
+  for (const text of ['排查登录失败，先别修复登录', '解释上次的修复，涉及哪些文件？', '帮我看看这个优化，风险是什么？']) {
+    assert.equal((await h.send(text)).messages.length, 1, text)
+  }
+  await h.send('/aidlc 修复登录超时')
+  const preview = await h.run((await h.run({ action: 'next' })).triageCall)
+  const invalid = triageInput({ ...preview.proposeCall, title: '登录超时', route: 'express' }, 'light', { category: 'bug' })
+  assert.match((await h.run(invalid)).error, /类别与路线/)
+  assert.equal((await h.run({ ...preview.clarifyCall, question: '原来的超时约定是什么？' })).kind, 'waiting')
+  assert.equal((await h.run({ action: 'status' })).active, null)
 })
