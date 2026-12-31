@@ -197,7 +197,7 @@ function verifyCoverage(stage, value, docs, context, future) {
   if (issues.length) fail(name, `追溯校验未通过。\n${issues.map(issue => `- ${issue}`).join('\n')}`)
 }
 
-function verifyInterview(name, text, graph) {
+export function verifyInterview(name, text, graph) {
   const sections = interviewSections(text)
   const analysis = sections.get('需求分析') ?? []
   const record = sections.get('澄清记录') ?? []
@@ -219,7 +219,7 @@ function verifyInterview(name, text, graph) {
   if (issues.length) fail(name, issues.join('\n'))
 }
 
-function verifyAnswers(name, content) {
+export function verifyAnswers(name, content) {
   const lines = content.split(/\r?\n/u)
   const misplaced = []
   const empty = []

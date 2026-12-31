@@ -184,13 +184,17 @@ export function directive(snapshot, args, holds = {}, recovery) {
     : reproduction?.outcome === 'pending' ? tools.run_verification
     : unitWave?.landed && nextActions?.length ? nextActions[0].read
     : tools.complete_unit ?? tools.integrate_units ?? tools.dispatch_units ?? tools.discover_practices)
+  const needsSummary = task.summaryConfirmation && !task.summaryConfirmation.confirmed
   const nextCall = !holds.submit && report
+  const preparation = needsSummary && (tools.discover_practices && !task.summaryConfirmation.ready
+    ? tools.discover_practices : tools.confirm_summary)
   if (holds.submit && (!skip || holds.skip)) return { ...header, ...holds.submit }
   const feedback = ['1.6', '2.5'].includes(stage.id) && task.decisions.findLast(item =>
     item.type === '回退阶段' || (item.stage === stage.id && ['要求修改', '阶段完成'].includes(item.type)))
   const revisionFeedback = feedback?.stage === stage.id && (feedback.comment || feedback.reason)
   const step = { ...header, ...feedbackFields, kind: 'run_stage', route: task.route,
     workflow: task.single ? { stages: [stage.id], depth: task.plan.depth, gates: { [stage.id]: task.plan.gates[stage.id] } } : { stages: task.plan.stages, fold: task.plan.fold, reuse: task.plan.reuse, depth: task.plan.depth, total: task.plan.total, high: task.plan.high, gates: task.plan.gates }, triage: task.triage, reverseReport: task.reverseReport,
+    ...(task.summaryConfirmation && { summaryConfirmation: task.summaryConfirmation }),
     name: stage.name, rule: stage.rule, playbook, ...(task.baselineRequired && { baselineRequired: true }), expressContext: task.expressContext,
     ...(stage.lightweight && { preparation: task.preparation, fixEvidence: task.fixEvidence, risk: task.risk, codingFeedback: task.codingFeedback }),
     request: task.request, automaticRepair: task.automaticRepair,
@@ -201,7 +205,7 @@ export function directive(snapshot, args, holds = {}, recovery) {
     ...(approvedRequirements && { approvedRequirements }),
     ...(revisionFeedback && { revisionFeedback }),
     ...(priorRequirements?.length && { priorRequirements: priorRequirements.map(file => file.path) }),
-    ...(preferredCall && { preferredCall }), takeover: task.takeover, leadDelivered: task.leadDelivered,
+    ...((preparation || preferredCall) && { preferredCall: preparation || preferredCall }), takeover: task.takeover, leadDelivered: task.leadDelivered,
     ...(task.route === 'express' && stage.id === '2.5' && { interview: task.interview }),
     ...(stage.id === '1.3' && { interview: task.interview, interviewFile: artifactDirectory + '/' + interviewFile }),
     ...(task.requirementsFeedback && { requirementsFeedback: task.requirementsFeedback }),

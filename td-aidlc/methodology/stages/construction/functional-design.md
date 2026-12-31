@@ -12,7 +12,13 @@
     "role": "architecture-reviewer",
     "artifact": "entities.md",
     "type": "adversarial",
-    "maxIterations": 2
+    "maxIterations": 2,
+    "related": [
+      "rules.md",
+      "functional-spec.md",
+      "functional-design-questions.md",
+      "traceability.json"
+    ]
   },
   "knowledge": {
     "architect": {
@@ -129,7 +135,8 @@
         "接口与校验"
       ]
     }
-  ]
+  ],
+  "summaryConfirmation": true
 }
 ---
 

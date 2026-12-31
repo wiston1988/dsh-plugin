@@ -12,7 +12,10 @@
     "role": "architecture-reviewer",
     "artifact": "contract-summary.md",
     "type": "advisory",
-    "maxIterations": 1
+    "maxIterations": 1,
+    "related": [
+      "contract-design-questions.md"
+    ]
   },
   "knowledge": {
     "architect": {
@@ -86,7 +89,8 @@
   ],
   "protocols": [
     "writing"
-  ]
+  ],
+  "summaryConfirmation": true
 }
 ---
 

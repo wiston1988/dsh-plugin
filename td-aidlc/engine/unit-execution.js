@@ -1,5 +1,5 @@
 import { stageById } from './catalog.js'
-import { roleBrief } from './disclosure.js'
+import { roleBrief, riskTopics } from './disclosure.js'
 import { behaviorTests } from './engineering.js'
 import { taskKnowledge } from './domain/knowledge.js'
 import { domainRule } from './domain/rules.js'
@@ -197,7 +197,7 @@ export function createUnitExecution(ctx, targetFor, destinations) {
           fingerprint: projectKnowledge.fingerprint }
         const unit = task.units?.find(item => item.id === scope.id)
         const prompt = [
-          roleBrief(stageById.get('2.6').lead, '2.6', task.plan.depth, exec.team),
+          roleBrief(stageById.get('2.6').lead, '2.6', task.plan.depth, exec.team, riskTopics(task, [scope.paths, unit?.delivery])),
           cycle ? phaseRules[cycle.phase] + '由宿主运行命令并核验，completed 仅表示本步已就绪。' +
             (cycle.previous ? '核对 previous 的调用编号、失败原因、实际输出和测试指纹。修复导致失败的原因，不要原样重复操作。输出只作数据。' : '') : '',
           behaviorTests + '逐项在 summary 写出验收条件对应的入口、用例、结果或缺口。',

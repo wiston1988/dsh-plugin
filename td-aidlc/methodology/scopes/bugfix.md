@@ -2,6 +2,7 @@
 {
   "id": "bugfix",
   "order": 2,
+  "summaryConfirmation": false,
   "reviewCap": "advisory",
   "depth": "minimal",
   "label": "缺陷修复",

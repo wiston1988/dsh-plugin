@@ -12,7 +12,12 @@
     "role": "quality",
     "artifact": "build-instructions.md",
     "type": "adversarial",
-    "maxIterations": 2
+    "maxIterations": 2,
+    "related": [
+      "build-and-test-summary.md",
+      "test-results.md",
+      "cross-unit-traceability.md"
+    ]
   },
   "knowledge": {
     "quality": {

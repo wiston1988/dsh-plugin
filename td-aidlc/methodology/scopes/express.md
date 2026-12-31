@@ -2,6 +2,7 @@
 {
   "id": "express",
   "order": 4,
+  "summaryConfirmation": false,
   "reviewCap": "none",
   "depth": "minimal",
   "label": "快速路线",

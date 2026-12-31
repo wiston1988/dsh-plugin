@@ -2,6 +2,7 @@
 {
   "id": "feature",
   "order": 3,
+  "summaryConfirmation": true,
   "reviewCap": "adversarial",
   "depth": "standard",
   "label": "功能开发",

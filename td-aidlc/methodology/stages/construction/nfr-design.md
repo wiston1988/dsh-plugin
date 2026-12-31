@@ -12,7 +12,16 @@
     "role": "architecture-reviewer",
     "artifact": "performance-design.md",
     "type": "adversarial",
-    "maxIterations": 2
+    "maxIterations": 2,
+    "related": [
+      "security-design.md",
+      "scalability-design.md",
+      "reliability-design.md",
+      "observability-design.md",
+      "logical-components.md",
+      "nfr-design-questions.md",
+      "traceability.json"
+    ]
   },
   "knowledge": {
     "architect": {
@@ -119,7 +128,8 @@
     {
       "name": "traceability.json"
     }
-  ]
+  ],
+  "summaryConfirmation": true
 }
 ---
 

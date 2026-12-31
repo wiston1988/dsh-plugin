@@ -79,7 +79,8 @@ try {
       assert.equal(question.intent?.kind, 'approval')
       assert.match(question.detail, /2\.7 构建与测试/)
     }
-    const reply = question.question.startsWith('独立评审未完成') ? '接受未评审风险继续'
+    const reply = question.question.endsWith('是否按以下摘要生成产物？') ? '确认生成'
+      : question.question.startsWith('独立评审未完成') ? '接受未评审风险继续'
       : question.question.startsWith('开发子代理调用失败') ? '授权主代理接管' : answers.shift()
     return { answers: [{ id: question.id, ...(typeof reply === 'string' ? { selected: [reply] } : reply) }] }
   }, { global: true })
@@ -237,7 +238,10 @@ try {
     } }
   ctx.provide('subagents', subagents)
   task = (await run({ action: 'status' })).active
-  const discovered = await run(practices.tools.discover_practices)
+  const initial = await run(practices.tools.discover_practices)
+  const confirmed = await run({ ...initial.stageCalls.confirm_summary, points: ['已核对项目实践。'] })
+  assert.equal(confirmed.confirmed, true)
+  const discovered = await run(confirmed.stageCalls.discover_practices)
   task = await run({ ...discovered.stageCalls.submit, summary: '已核对项目实践。' })
   assert.equal(task.stageCalls.submit.stage, '1.3')
   history.push({ type: 'user/message', data: { source: { kind: 'compact-checkpoint', compactionId: 'first' } } })
@@ -291,6 +295,8 @@ try {
   const adr = 'aidlc/memory/domains/login/adr/0001-login-timeout.md'
   await run({ file_path: adr, content: '# 登录超时统一判定\n\n由登录服务记录超时结果。' }, 'write')
   task = (await run({ action: 'status' })).active
+  task = await run({ ...task.stageCalls.confirm_summary, points: ['以服务端等待超时为准。', '沿用现有配置。'] })
+  assert.equal(task.confirmed, true)
   for (const doc of fixtureDocuments(task.stage)) {
     if (doc.name.endsWith('-questions.md')) continue
     await run({ file_path: join(task.artifactDirectory, doc.name), content: doc.content }, 'write')
@@ -314,7 +320,15 @@ try {
   assert.match(planStep.domainEvidence.find(item => item.path === glossary).content, /发出登录请求/)
   assert.match(planStep.domainEvidence.find(item => item.path === adr).content, /登录超时统一判定/)
   async function submit(stage, extra = {}) {
-    for (const doc of fixtureDocuments(stage.stage)) {
+    const docs = fixtureDocuments(stage.stage)
+    if (stage.stageCalls.confirm_summary) {
+      const q = docs.find(doc => doc.name.endsWith('-questions.md'))
+      await run({ file_path: join(stage.artifactDirectory, q.name), content: q.content }, 'write')
+      stage = await run({ ...stage.stageCalls.confirm_summary, points: ['核对无未解决问题。'] })
+      assert.equal(stage.confirmed, true)
+    }
+    for (const doc of docs) {
+      if (stage.confirmed && doc.name.endsWith('-questions.md')) continue
       await run({ file_path: join(stage.artifactDirectory, doc.name), content: doc.content }, 'write')
     }
     return run({ ...stage.stageCalls.submit, summary: '阶段已完成。', ...extra })

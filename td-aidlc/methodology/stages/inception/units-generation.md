@@ -11,7 +11,13 @@
     "role": "architecture-reviewer",
     "artifact": "unit-of-work.md",
     "type": "adversarial",
-    "maxIterations": 2
+    "maxIterations": 2,
+    "related": [
+      "unit-of-work-dependency.md",
+      "unit-of-work-story-map.md",
+      "units-generation-questions.md",
+      "traceability.json"
+    ]
   },
   "knowledge": {
     "architect": {
@@ -110,7 +116,8 @@
   "protocols": [
     "units",
     "acceptance"
-  ]
+  ],
+  "summaryConfirmation": true
 }
 ---
 

@@ -39,6 +39,11 @@ export function validateAssignment(meta) {
       new Set([lead, ...support]).size !== support.length + 1) invalid()
   if (reviewer && (!['advisory', 'adversarial'].includes(reviewer.type) || !Number.isSafeInteger(reviewer.maxIterations) ||
       reviewer.maxIterations < 1 || !meta.artifacts.some(a => a.name === reviewer.artifact))) invalid()
+  if (reviewer && (!Array.isArray(reviewer.related) ||
+      new Set([reviewer.artifact, ...reviewer.related]).size !== reviewer.related.length + 1 ||
+      reviewer.related.some(name => !meta.artifacts.some(a => !a.optional && a.name === name)))) invalid()
+  if (meta.summaryConfirmation !== undefined && (meta.summaryConfirmation !== true ||
+      meta.artifacts.filter(a => !a.optional && a.name.endsWith('-questions.md')).length !== 1)) invalid()
   const members = new Set([lead, ...support, ...(reviewer ? [reviewer.role] : [])])
   if (Object.keys(knowledge ?? {}).length !== members.size) invalid()
   for (const member of members) {
@@ -89,7 +94,7 @@ export const stages = definitions.map(s => {
 
 export const scopes = Object.fromEntries(documents('scopes').sort((a, b) => a.meta.order - b.meta.order).map(({ meta, key, body }) => {
   const { id, stages: members } = meta
-  if (id !== key || !Number.isSafeInteger(meta.order) || !depths.includes(meta.depth) || !['none', 'advisory', 'adversarial'].includes(meta.reviewCap) || members.some((item, i) => !stageIds.includes(item) ||
+  if (typeof meta.summaryConfirmation !== 'boolean' || id !== key || !Number.isSafeInteger(meta.order) || !depths.includes(meta.depth) || !['none', 'advisory', 'adversarial'].includes(meta.reviewCap) || members.some((item, i) => !stageIds.includes(item) ||
       i && stageIds.indexOf(members[i - 1]) >= stageIds.indexOf(item)) || mandatory.some(item => !members.includes(item))) {
     throw new Error('路线阶段无效 ' + key)
   }
@@ -119,7 +124,7 @@ export function stageAssignment(stage, task) {
     const folded = stage.id === '2.7' && task.plan.fold?.some(row => row.from === '3.1')
     const artifact = folded ? 'test-results.md' : stage.id === '2.6'
       ? task.route === 'bugfix' ? 'bugfix-report.md' : 'change-summary.md' : null
-    result.reviewer = artifact ? { ...result.reviewer, artifact } : null
+    result.reviewer = artifact ? { ...result.reviewer, artifact, related: folded ? ['发布计划.md'] : [] } : null
   }
   return result
 }

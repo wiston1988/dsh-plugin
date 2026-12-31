@@ -1,7 +1,8 @@
+import { summaryFile, summaryStatus, confirmSummary } from './summary-confirmation.js'
 import { stageCommand, startSingle, finishSingle } from './single.js'
 import { createTeamKnowledge, knowledgeScope } from './team-knowledge.js'
 import { assignment, stageAssignment } from './catalog.js'
-import { guidanceContext, missingGuidance } from './disclosure.js'
+import { guidanceContext, missingGuidance, riskTopics } from './disclosure.js'
 import { arrayOf, checkEvidence, fulfillmentDocument, outputs } from './stage-inputs.js'
 import { priorRiskGaps, recoverPlan, revisePlan, applyRevision, assessmentSchema, assessmentTemplate, compose, loadPresets, planText, savePreset } from './composer.js'
 import { stageInstruction, createIntake, entryStep, requestCalls, resolveIntake, assertCurrent } from './intake.js'
@@ -54,7 +55,7 @@ const testLabels = { passed: '通过', failed: '失败', unverified: '未验证'
 const ordinaryTools = new Set(['read', 'read_image', 'glob', 'grep', 'run_code', 'ask_user_question', 'update_plan', 'todo_write', 'readonly_bash',
   'structured_output', 'job_kill', 'job_list', 'job_output', toolName])
 const changeTypes = ['dependency','scope','narrow','expand','behavior','acceptance','assumption','risk','evidence']
-const actions = ['recover_change','signal_change', 'recompose', 'save_scope', 'next', 'intake', 'report', 'status', 'start', 'triage', 'block_task', 'architecture', 'rank_architecture', 'pause', 'resume', 'rewind', 'upgrade_route', 'submit', 'review', 'complete_unit',
+const actions = ['confirm_summary', 'recover_change','signal_change', 'recompose', 'save_scope', 'next', 'intake', 'report', 'status', 'start', 'triage', 'block_task', 'architecture', 'rank_architecture', 'pause', 'resume', 'rewind', 'upgrade_route', 'submit', 'review', 'complete_unit',
   'dispatch_unit', 'dispatch_units', 'integrate_units', 'discard_unit_wave', 'discover_practices', 'note_memory', 'propose_learning', 'remember', 'check_codekb', 'analyze_reverse', 'run_verification',
   'read_verification_output', 'read_details', 'begin_fix', 'record_diagnosis', 'amend_plan', 'run_write_command', 'recover_verification', 'set_repair_mode',
   'record_decisions', 'retain_requirement_doc', 'explore_interfaces']
@@ -71,6 +72,7 @@ const measurementFields = { attempts: { type: 'integer' }, failures: { type: 'in
 const parameters = spec({
   action: { type: 'string', enum: actions, description: '阶段提交使用 nextCall 或 stageCalls.report，原样保留 reportId。submit 仅供旧调用兼容。' },
   ...architectureParameters(spec, string),
+  points: { type: 'array', items: string, description: '生成前由用户逐项核对的摘要，每项一行。' },
   knowledgeId: string,
   knowledgeChoices: arrayOf(spec({ id: string, decision: { type: 'string', enum: ['include', 'exclude', 'uncertain'] }, reason: string }, ['id', 'decision', 'reason'])),
   requestId: { ...string, description: '分流请求编号，原样复制，不拼接或改写真人原文。' },
@@ -677,11 +679,15 @@ export function apply(ctx) {
     function brief(task) {
       const result = {}
       for (const key of ['id', 'title', 'route', 'status', 'revision', 'intentDirectory', 'artifactDirectory', 'decision',
-        'kind', 'queueId', 'codingFailure', 'missingFields', 'nextCall', 'committed', 'errorCode', 'memoryPath', 'automaticRepair', 'readyUnits', 'dependencyBlock', 'reproduction', 'nextActions', 'readTools', 'approvedWriteCommandIds', 'mode']) {
+        'kind', 'confirmed', 'leadDelivered', 'reason', 'queueId', 'codingFailure', 'missingFields', 'nextCall', 'committed', 'errorCode', 'memoryPath', 'automaticRepair', 'readyUnits', 'dependencyBlock', 'reproduction', 'nextActions', 'readTools', 'approvedWriteCommandIds', 'mode']) {
         if (task[key] !== undefined) result[key] = task[key]
       }
       for (const key of ['notice', 'error', 'upstreamIssue']) {
         if (task[key] !== undefined) result[key] = budgetText(task[key], 550)
+      }
+      if (task.summaryConfirmation) {
+        const { file, confirmed, ready, decision } = task.summaryConfirmation
+        result.summaryConfirmation = { file, confirmed, ready, decision }
       }
       if (task.stage !== undefined) result.stage = task.stage
       if (task.stageCalls) result.instructions = { action: 'next' }
@@ -839,6 +845,22 @@ export function apply(ctx) {
     }, exec.signal, parseYaml)
   }
 
+  function summaryText(workspace, task, stage) {
+    const file = summaryFile(task, stage)
+    if (!file) return
+    const path = join(editableDirectory(task, stage), file)
+    const info = regularFileInfo(workspace, path)
+    if (!info) return
+    if (info.size > 640_000) throw new WorkflowError('问题文件过大，请精简后重新确认。')
+    return readFileSync(join(workspace, path), 'utf8')
+  }
+
+  function summaryGate(workspace, task, stage) {
+    const text = summaryText(workspace, task, stage)
+    const status = summaryStatus(task, stage, text)
+    if (status) return { ...status, ready: Boolean(text?.trim()) }
+  }
+
   async function status(workspace, state, session, exec) {
     const snapshot = view(state, session)
     let task = snapshot.active
@@ -847,6 +869,8 @@ export function apply(ctx) {
     if (task.reproduction && task.reproduction.outcome !== 'pending') {
       task = snapshot.active = taskView(current, await sourceVersionFor(workspace, current.implementation, exec.signal))
     }
+    const checkpoint = summaryGate(workspace, current, task.stage)
+    if (checkpoint) task.summaryConfirmation = checkpoint
     task.learnings = (await readLearnings(ctx, artifactTarget, workspace, exec.signal)).slice(0, 30)
     const knowledge = await domainSnapshot(workspace, exec)
     let focus = current.request
@@ -1689,6 +1713,7 @@ export function apply(ctx) {
         return pageDirective({ ...knowledge.step, ...header, request: current.request }, args, header)
       }
       exec.team = knowledge.selected
+      exec.riskTopics = riskTopics(current)
       exec.depth = current.plan.depth
       exec.stage = stage.id
     } else if (choosing) {
@@ -2272,6 +2297,19 @@ export function apply(ctx) {
     }
     if (args.action === 'review') return review(workspace, current, exec)
     const stage = stageOf(current)
+    if (args.action === 'confirm_summary') {
+      const result = await confirmSummary({ task: current, stage, args,
+        read: () => summaryText(workspace, current, stage),
+        ask: (question, choices, detail) => recoveryQuestion(exec, question, choices, detail),
+        record(type, details) {
+          if (stage.id === '1.2' && current.stageLeads) delete current.stageLeads[stage.id]
+          event(current, type, session, details)
+          store.commit(state, current)
+        } })
+      if (!result.confirmed) return { kind: 'waiting', reason: 'summary_changes', ...result, revision: current.revision,
+        notice: result.feedback || '未确认生成。请先取得具体修改意见，更新回答后重新确认。', nextCall: { action: 'next' } }
+      return { ...taskView(current), ...result, nextCall: { action: 'next' } }
+    }
     if (args.action === 'begin_fix') {
       if (stage.id !== '2.6' || !needsFixEvidence(current) || current.id !== args.taskId || current.revision !== args.revision) {
         throw new WorkflowError('请使用当前修复任务的 begin_fix 登记证据。')
@@ -2451,17 +2489,32 @@ export function apply(ctx) {
         const knowledge = taskKnowledge(await domainSnapshot(workspace, exec), current, undefined, { paths: scope.paths, text: fact })
         return readOnlyAgents.run('复用专项报告，只补查所问事实。' + JSON.stringify({ existing, fact, scope, projectKnowledge: knowledge }), exec)
       }
-      const analysis = supplemental ? { ...reverseStage, files: [reverseFile] } : stage
+      const checkpoint = !reverse && summaryGate(workspace, current, stage)
+      if (checkpoint && checkpoint.ready && !checkpoint.confirmed) {
+        throw new WorkflowError('实践问题文件已存在，请先核对回答并调用 confirm_summary，不要覆盖原答。')
+      }
+      const analysis = supplemental ? { ...reverseStage, files: [reverseFile] } : checkpoint
+        ? { ...stage, files: stage.files.filter(name => (name !== checkpoint.file) === checkpoint.confirmed) } : stage
       const collaborators = args.collaborators ?? (assignment(analysis.id, current.route).support.length > 0 && !analysis.files.includes(reverseFile))
-      const brief = JSON.stringify({ scope, fact, request: current.request, triage: current.triage, artifacts: analysis.files,
+      const brief = JSON.stringify({ scope, fact,
+        ...(checkpoint && { instruction: checkpoint.confirmed ? '按已确认的回答生成其余文件，不得改写问题记录。' : '仅收集事实、问题和依据，只交付问题文件，不生成其余产物。',
+          confirmedAnswers: checkpoint.confirmed ? summaryText(workspace, current, stage) : undefined, points: checkpoint.points }),
+        request: current.request, triage: current.triage, artifacts: analysis.files,
         projectKnowledge: taskKnowledge(await domainSnapshot(workspace, exec), current, undefined, { paths: scope?.paths }),
-        writing: await writingRules(workspace, current, analysis, exec.signal), upstream: current.artifacts })
-      const { documents, ...report } = await readOnlyAgents.lead(analysis.id, brief, exec, collaborators)
+        writing: (await writingRules(workspace, current, analysis, exec.signal)).filter(rule => analysis.files.includes(rule.name)), upstream: current.artifacts })
+      const { documents: generated, ...report } = await readOnlyAgents.lead(analysis.id, brief, exec, collaborators)
+      if (checkpoint && checkpoint.source !== summaryGate(workspace, current, stage).source) throw new WorkflowError('实践问题已变化，请重新核对。')
+      const documents = checkpoint ? generated.filter(doc => analysis.files.includes(doc.name)) : generated
       if (documents.length !== analysis.files.length || !analysis.files.every(name =>
         documents.some(doc => doc?.name === name && typeof doc.content === 'string' && doc.content.trim()))) {
         throw new WorkflowError('阶段负责人未交付全部指定产物，请重试。')
       }
       const files = await writeArtifacts(ctx, workspace, current, documents.map(({ name, content }) => ({ name, content })), exec)
+      if (checkpoint && !checkpoint.confirmed) {
+        event(current, '实践问题查证', session, { stage: stage.id, files, summary: report.evidence })
+        store.commit(state, current)
+        return { ...taskView(current), ...report, nextCall: { action: 'next' } }
+      }
       if (supplemental) {
         current.reverseReports ??= {}
         current.reverseReports[stage.id] = { fact, scope, path: files[0].path }
@@ -2797,7 +2850,10 @@ export function apply(ctx) {
       const target = await artifactTarget(ctx, workspace, path, exec.signal)
       return ctx.fs.readText(target, exec.signal)
     }, cachedScan)
+    const questionFile = summaryFile(current, stage)
+    const checkpoint = questionFile && summaryStatus(current, stage, submission.docs.find(doc => doc.name === questionFile)?.content)
     const { issues } = submission
+    if (checkpoint && !checkpoint.confirmed) issues.push(new WorkflowError('正式产物生成前请先调用 confirm_summary 确认当前问题文件的摘要。'))
     let { docs } = submission
     if (exec.report) {
       exec.report.files = submissionFiles(stage, current.route).map(file => file.name)
@@ -3544,6 +3600,7 @@ export function apply(ctx) {
       if (knowledge && knowledge.key === JSON.stringify([realpathSync(cwd), knowledgeScope(active, stage).key])) {
         step.team = knowledge.selected
       }
+      step.riskTopics = riskTopics(active)
       step.depth = active.plan.depth
       if (stage.id === '2.6') step.mode = directCoding(active) || active.takeover ? 'inline' : 'subagent'
     }
@@ -3593,6 +3650,10 @@ export function apply(ctx) {
         if (!task || task.owner !== owner || String(exec.agent.session.id) !== owner || task.revision !== revision
           || editableDirectory(task, stageOf(task)) !== plan.cwd || !policy || policy.mode === 'read-only') {
           throw new WorkflowError('阶段、审批或写入权限已变化，请重新读取当前任务。')
+        }
+        const checkpoint = summaryGate(workspace, task, stageOf(task))
+        if (checkpoint && !checkpoint.confirmed && plan.paths.some(path => basename(path) !== checkpoint.file)) {
+          throw new WorkflowError('问题文件已变化，请重新确认摘要。')
         }
         return policy
       }
@@ -3814,6 +3875,9 @@ export function apply(ctx) {
           const policy = ctx.get('sandboxPolicy')?.resolve({ session: agent.session })
           if (!policy || policy.mode === 'read-only') return '当前会话只允许读取，无法修改阶段文档。'
           for (const path of [...plan.inputs, ...plan.paths]) regularFileInfo(workspace, path)
+          const checkpoint = summaryGate(workspace, task, stage)
+          if (checkpoint && plan.paths.some(path => basename(path) !== checkpoint.file) &&
+              (!checkpoint.confirmed || plan.paths.some(path => basename(path) === checkpoint.file))) return '请单独更新问题文件并用 confirm_summary 确认后再生成正式产物。'
           artifactCalls.set(execution.token, { plan, workspace, id: task.id, revision: task.revision, owner: task.owner })
           return undefined
         }
@@ -3840,6 +3904,9 @@ export function apply(ctx) {
       }
       const artifactDirectory = editableDirectory(task, stage)
       const artifactNames = artifactDirectory ? new Set(submissionFiles(stage, task.route).map(file => file.name)) : null
+      const checkpoint = summaryGate(workspace, task, stage)
+      if (checkpoint && targets.some(path => artifactNames?.has(basename(path)) && basename(path) !== checkpoint.file) &&
+          (!checkpoint.confirmed || targets.some(path => basename(path) === checkpoint.file))) return '请单独更新问题文件并用 confirm_summary 确认后再生成正式产物。'
       let projectWrite = false
       for (const path of targets) {
         const folder = workflowDestination(path, workspace)

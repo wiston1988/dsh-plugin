@@ -13,7 +13,12 @@
     "role": "architecture-reviewer",
     "artifact": "components.md",
     "type": "advisory",
-    "maxIterations": 1
+    "maxIterations": 1,
+    "related": [
+      "decisions.md",
+      "domain-design-questions.md",
+      "traceability.json"
+    ]
   },
   "knowledge": {
     "architect": {
@@ -128,7 +133,8 @@
   "protocols": [
     "evidence",
     "writing"
-  ]
+  ],
+  "summaryConfirmation": true
 }
 ---
 

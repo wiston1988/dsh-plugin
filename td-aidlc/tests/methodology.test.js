@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { assignment, definitions, depths, personas, scopes, stages, validateAssignment } from '../engine/catalog.js'
 import { registerWorkflowSkills, skill } from '../engine/orchestration.js'
-import { missingGuidance, roleBrief, selectGuidance } from '../engine/disclosure.js'
+import { missingGuidance, roleBrief, selectGuidance, riskTopics } from '../engine/disclosure.js'
 import { stageCommand } from '../engine/single.js'
 import { routes } from '../engine/workflow.js'
 
@@ -78,8 +78,8 @@ test('原生技能可见时复用，压缩后只补发当前缺失模块，普�
   assert.equal(missingGuidance(session, [], step), '')
 })
 
-test('十四个专业角色覆盖十五个阶段，知识专题逐档继承并校验分工', () => {
-  assert.deepEqual([...personas.keys()].sort(), ['architect', 'architecture-reviewer', 'compliance', 'composer',
+test('十五个专业角色覆盖十五个阶段，知识专题逐档继承并校验分工', () => {
+  assert.deepEqual([...personas.keys()].sort(), ['architect', 'architecture-reviewer', 'code-reviewer', 'compliance', 'composer',
     'delivery', 'design', 'developer', 'devsecops', 'operations', 'pipeline-deploy', 'platform', 'product', 'product-lead', 'quality'])
   for (const stage of definitions) {
     assert.throws(() => validateAssignment({ ...stage, lead: 'unknown' }), /阶段分工/)
@@ -103,7 +103,7 @@ test('十四个专业角色覆盖十五个阶段，知识专题逐档继承并�
     }
   }
   assert.equal(assignment('1.3', 'feature').reviewer.role, 'product-lead')
-  assert.equal(assignment('2.6', 'feature').reviewer.role, 'architecture-reviewer')
+  assert.equal(assignment('2.6', 'feature').reviewer.role, 'code-reviewer')
   assert.ok(assignment('2.2', 'feature').support.includes('compliance'))
 })
 
@@ -119,4 +119,48 @@ test('内联多角色先取团队指南，再按本阶段深度提供内置专�
   assert.ok(keys.includes('knowledge/compliance/controls'))
   assert.ok(!keys.includes('knowledge/compliance/audit'))
   assert.ok(selectGuidance({ ...step, depth: 'comprehensive' }).has('knowledge/compliance/audit'))
+})
+
+test('生成前摘要按阶段与路线同时开启，专业协议只在适用步骤披露', () => {
+  const stages = ['1.2','1.3','1.4','1.5','1.6','1.7','2.1','2.2','2.3','2.4']
+  for (const route of Object.keys(scopes)) {
+    for (const { id: stage } of definitions) {
+      const keys = selectGuidance({ kind: 'run_stage', stage, route })
+      assert.equal(keys.has('protocols/summary-confirmation'), ['feature','refactor'].includes(route) && stages.includes(stage))
+      assert.equal(keys.has('protocols/review'), Boolean(assignment(stage, route).reviewer))
+      assert.ok(keys.has('protocols/stage-completion') && keys.has('protocols/learnings'))
+    }
+  }
+  assert.ok(selectGuidance({ kind: 'recovery' }).has('protocols/loopback'))
+  assert.ok(selectGuidance({ kind: 'run_stage', route: 'feature', stage: '2.2' }).has('protocols/collaboration'))
+  assert.match(roleBrief('product', '1.3', 'standard'), /异常分支与影响/)
+  assert.doesNotMatch(roleBrief('product', '1.3', 'standard'), /组合场景与优先级/)
+  assert.match(roleBrief('product', '1.3', 'comprehensive'), /组合场景与优先级/)
+})
+
+test('风险专题跨深度合并，执行者与代码评审者都可见且不提升权限', () => {
+  const topics = riskTopics({ request: '修复跨租户越权', implementation: { paths: ['db/change.sql'] },
+    plan: { assessment: { evidence: { r: '旧版兼容' } } } })
+  assert.deepEqual(topics, ['security', 'consistency', 'compatibility'])
+  assert.deepEqual(riskTopics({ request: '调整标题颜色' }), [])
+  const keys = selectGuidance({ kind: 'run_stage', route: 'express', lightweight: true, stage: '2.6', riskTopics: topics })
+  assert.ok(keys.has('knowledge/risk/security'))
+  assert.equal(keys.has('protocols/review'), false)
+  for (const role of ['developer', 'code-reviewer']) {
+    const brief = roleBrief(role, '2.6', 'minimal', [], topics)
+    assert.match(brief, /租户隔离[\s\S]*业务不变量[\s\S]*旧请求/)
+  }
+  assert.equal(assignment('2.6', 'bugfix').reviewer.type, 'advisory')
+  assert.equal(assignment('2.5', 'feature').reviewer.role, 'architecture-reviewer')
+})
+
+test('安全与功能规格纳入必查材料，不得引用未知、可选或重复的文件', () => {
+  for (const [id, expected] of [['2.1','functional-spec.md'], ['2.2','security-requirements.md'], ['2.3','security-design.md'], ['2.4','cicd-pipeline.md']]) {
+    const stage = definitions.find(s => s.id === id)
+    const reviewer = stage.reviewer
+    assert.ok(reviewer.related.includes(expected))
+    for (const name of [reviewer.artifact, 'unknown.md', expected, 'frontend-components.md']) {
+      assert.throws(() => validateAssignment({ ...stage, reviewer: { ...reviewer, related: [...reviewer.related, name] } }))
+    }
+  }
 })

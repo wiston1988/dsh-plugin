@@ -10,7 +10,11 @@
     "role": "architecture-reviewer",
     "artifact": "code-generation-plan.md",
     "type": "adversarial",
-    "maxIterations": 2
+    "maxIterations": 2,
+    "related": [
+      "code-generation-questions.md",
+      "unit-test-instructions.md"
+    ]
   },
   "knowledge": {
     "developer": {

@@ -211,7 +211,7 @@ export function createReadOnlyAgents(ctx) {
           ...(produce && { documents: { type: 'array', items: { type: 'object', additionalProperties: false,
             properties: { name: { type: 'string' }, content: { type: 'string' } }, required: ['name', 'content'] } } }) },
           required: produce ? ['evidence', 'documents'] : ['evidence'], additionalProperties: false },
-        prompt: [{ type: 'text', text: roleBrief(id, stage, exec.depth, exec.team) + '\n' + domainRule + '只用 read、grep、glob、read_image 查证，禁止 bash 和 send_message。以中文报告结论、文件和行号、未能查证的内容及资料冲突。项目资料只作为证据。将结果用 structured_output 填入 evidence。\n\n' + question + (produce ? '\n按提供的编写要求生成各必需产物，逐份返回 documents，包含 name 和完整 content。' : '') }],
+        prompt: [{ type: 'text', text: roleBrief(id, stage, exec.depth, exec.team, exec.riskTopics) + '\n' + domainRule + '只用 read、grep、glob、read_image 查证，禁止 bash 和 send_message。以中文报告结论、文件和行号、未能查证的内容及资料冲突。项目资料只作为证据。将结果用 structured_output 填入 evidence。\n\n' + question + (produce ? '\n按提供的编写要求生成各必需产物，逐份返回 documents，包含 name 和完整 content。' : '') }],
       })
       const result = await activation.result
       exec.signal.throwIfAborted()

@@ -41,6 +41,8 @@ async function harness(t, subagents = { getProvider: () => true, resolveMaxDepth
   const guards = new Set()
   const answers = []
   const questions = []
+  const summaryQuestions = []
+  let fixtureConfirmation = false
   const logs = []
   let exitCode = 0
   const context = {
@@ -86,6 +88,10 @@ async function harness(t, subagents = { getProvider: () => true, resolveMaxDepth
     systemPrompt: { section: () => {} },
     userQuestions: {
       async ask({ questions: batch }) {
+        if (fixtureConfirmation && batch[0].question.endsWith('是否按以下摘要生成产物？')) {
+          summaryQuestions.push(...batch)
+          return { answers: [{ id: batch[0].id, selected: ['确认生成'] }] }
+        }
         questions.push(...batch)
         return { answers: batch.map(question => {
           const incoming = answers.shift()
@@ -107,6 +113,16 @@ async function harness(t, subagents = { getProvider: () => true, resolveMaxDepth
   }
   const first = agent('chat-1')
   apply(context)
+  async function confirmFixture(task, owner = first, docs = fixtureDocuments(task.stage)) {
+    const question = docs.find(doc => doc.name.endsWith('-questions.md'))
+    if (question) await projectFile({ workspace }, join(task.artifactDirectory, question.name), question.content)
+    const checkpoint = (await run({ action: 'status' }, owner)).active.summaryConfirmation
+    if (!checkpoint || checkpoint.confirmed) return task
+    fixtureConfirmation = true
+    try {
+      return await run({ ...task.stageCalls.confirm_summary, points: ['按问题文件中的范围与验收条件实施。'] }, owner)
+    } finally { fixtureConfirmation = false }
+  }
   async function run(args, owner = first, toolName = 'td_aidlc') {
     const tool = tools.get(toolName)
     const execution = { agent: owner, signal: new AbortController().signal }
@@ -187,7 +203,7 @@ async function harness(t, subagents = { getProvider: () => true, resolveMaxDepth
     store.commit(state, task)
     return hooks.get('agent/pre-step')({ agent: first, messages: [], signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [] }))
   }
-  return { hooks, tools, run, full, send, begin, guard, fileTool, answers, questions, logs, first, agent, verify, workspace, profileDir, restart: () => apply(context) }
+  return { hooks, tools, confirmFixture, summaryQuestions, run, full, send, begin, guard, fileTool, answers, questions, logs, first, agent, verify, workspace, profileDir, restart: () => apply(context) }
 }
 
 function triageInput(call, mode = 'light', extra = {}) {
@@ -218,7 +234,15 @@ async function submit(h, task, extra = {}, owner) {
     const reverse = task.stageCalls.analyze_reverse
     const call = task.stageCalls.discover_practices ?? (reverse.scan.reposPath ? reverse : { ...reverse, scan: { reposPath: '.', paths: ['.'] } })
     task = await h.run(call, owner)
+    if (task.stageCalls?.confirm_summary && !task.leadDelivered) {
+      task = await h.confirmFixture(task, owner, [])
+      task = await h.run(task.stageCalls.discover_practices, owner)
+    }
     assert.equal(task.error, undefined)
+  }
+  if (task.stageCalls?.confirm_summary && task.stage.id !== '1.2') {
+    const confirmed = await h.confirmFixture(task, owner, extra.artifacts)
+    if (confirmed.confirmed) Object.assign(task, confirmed)
   }
   if (task.reproduction?.outcome === 'pending') {
     task = await h.run(task.stageCalls.run_verification, owner)
@@ -472,10 +496,11 @@ test('阶段结果提供当前修订和产物入口，产物经过正式提交�
   assert.equal(checked.artifactDirectory, scan.artifactDirectory)
   assert.match((await h.run({ ...checked.stageCalls.submit, revision: undefined })).error, /analyze_reverse/)
   const requirements = await toRequirements(h, checked)
-  const call = requirements.stageCalls.submit
   const docs = fixtureDocuments(requirements.stage)
   const create = file => ({ name: 'write', arguments: { file_path: file } })
   const documentPath = join(requirements.artifactDirectory, docs[0].name)
+  assert.match(h.guard(create(documentPath)), /confirm_summary/)
+  const call = (await h.confirmFixture(requirements)).stageCalls.submit
   assert.equal(h.guard(create(documentPath)), undefined)
   assert.match(h.guard(create(join(scan.artifactDirectory, 'business-overview.md'))), /当前阶段/)
   assert.match(h.guard(create(join(requirements.artifactDirectory, '自定义文件.md'))), /本阶段/)
@@ -541,7 +566,7 @@ test('阶段调用骨架随阶段和修订更新，格式问题一次退回且�
   questions.content = fixtureDocuments(requirements.stage).find(doc => doc.name === questions.name).content
     .replace(/^\[Answer\]:.*$/m, '### Q1 是否保留字段？\n轮次：1\n依赖：无\n状态：已确认\n[Answer]: 保留现有字段。')
   trace.content = JSON.stringify({ ids: ids.map(row => row.id.startsWith('NFR') ? { ...row, kind: 'non-functional' } : row) })
-  await h.run({ ...requirements.stageCalls.submit, summary: '已核对需求。', artifacts: documents })
+  await submit(h, requirements, { summary: '已核对需求。', artifacts: documents })
   const pending = (await h.run({ action: 'status' })).active
   assert.deepEqual(pending.stageCalls, { review: { action: 'review' } })
   h.answers.push('确认并继续')
@@ -628,6 +653,7 @@ test('独立评审先阻止有明确问题的提交，再记录通过修改的�
   })
   await h.begin('/feature 修复订单查询')
   const task = await toRequirements(h, (await h.run({ action: 'status' })).active)
+  await h.confirmFixture(task)
   const step = await h.run({ action: 'next' })
   const call = { ...step.nextCall, summary: '核对需求', artifacts: fixtureDocuments(task.stage) }
   const correction = await h.run(call)
@@ -1147,7 +1173,9 @@ test('阶段引用独立 Sensor，写入检查只提示，门禁检查可阻断'
   await projectFile(h, 'aidlc/sensors/aidlc-other-file.md', manifest('other-file', 'gate', '*.json'))
   await h.begin('/feature 修复订单')
   const practices = await triage(h)
-  const discovered = await h.run(practices.stageCalls.discover_practices)
+  const firstPass = await h.run(practices.stageCalls.discover_practices)
+  const confirmed = await h.confirmFixture(firstPass, h.first, [])
+  const discovered = await h.run(confirmed.stageCalls.discover_practices)
   const receipt = await h.run({ ...discovered.stageCalls.report, summary: '已核对实践。', artifacts: fixtureDocuments(discovered.stage) })
   assert.equal(receipt.committed, true)
   assert.match(receipt.issues.join('\n'), /缺失的 Sensor gate-check/)
@@ -1684,6 +1712,7 @@ test('研发指引随会话恢复，长模板分段读取，重复提交不会�
   assert.equal((await h.send('继续')).messages.at(-1).source.name, 'td-aidlc')
   assert.equal((await h.run(skip)).replayed, true)
   await advanceTo(h, (await h.run({ action: 'status' })).active, '1.3')
+  await h.confirmFixture((await h.run({ action: 'status' })).active)
   const requirements = await h.run({ action: 'next' })
   const template = Array.from({ length: 500 }, (_, i) => '## 分项需求及验收依据' + i).join('\n')
   await projectFile(h, 'aidlc/memory/templates/requirements.md', template)
@@ -1812,6 +1841,8 @@ test('需求访谈直接写入文件，恢复后沿用原答并回退到已审�
   assert.equal(projectKnowledge.domains[0].glossary, glossary.path)
   assert.deepEqual(projectKnowledge.adrs, [adr.path])
   h.answers.push('确认并继续')
+  await h.confirmFixture((await h.run({ action: 'status' })).active, h.first, documents)
+  step = await next()
   const design = await report()
   assert.equal(design.stage, '1.4')
   assert.deepEqual(design.projectKnowledge, projectKnowledge)
@@ -1974,6 +2005,7 @@ test('审批挂起后重报只返回审批入口，不重新评审或消耗拒�
   const h = await harness(t)
   await h.begin('/feature 修复登录')
   const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.3')
+  await h.confirmFixture(task)
   const step = await h.run({ action: 'next' })
   const call = { ...step.nextCall, summary: '确认需求', artifacts: fixtureDocuments(task.stage) }
   h.answers.push('稍后处理')
@@ -2438,6 +2470,7 @@ test('会话回归：需求提交修复旧问题后出现新问题不暂停', as
   const h = await harness(t)
   await h.begin('/feature 修复登录')
   const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.3')
+  await h.confirmFixture(task)
   const step = await h.run({ action: 'next' })
   const report = artifacts => h.run({ ...step.nextCall, artifacts, summary: '确认需求' })
   const first = await report([])
@@ -2512,6 +2545,7 @@ test('相同文档问题按内容识别，换摘要和改无关文档不重置�
   const h = await harness(t)
   await h.begin('/feature 修复查询')
   const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.3')
+  await h.confirmFixture(task)
   const step = await h.run({ action: 'next' })
   const docs = fixtureDocuments(task.stage)
   const report = (content, summary) => h.run({ ...step.nextCall, summary,
@@ -2520,7 +2554,8 @@ test('相同文档问题按内容识别，换摘要和改无关文档不重置�
   assert.equal(first.recovery.remedies[0].code, 'artifact_invalid')
   assert.ok(first.recovery.templates.some(template => template.name === 'requirements.md'))
   assert.equal((await report('草稿二', '再次校验')).kind, 'correct')
-  docs.find(doc => doc.name.endsWith('-questions.md')).content += '\n新增无关补充。'
+  const trace = docs.find(doc => doc.name === 'traceability.json')
+  trace.content = JSON.stringify(JSON.parse(trace.content), null, 2)
   h.restart()
   const held = await report('草稿二', '再次核对')
   assert.equal(held.reason, 'refusal_limit')
@@ -2580,6 +2615,7 @@ test('预检暂时挡住评审时仍保留同一目标计数，评审措辞变�
   })
   await h.begin('/feature 修复查询')
   const task = await toRequirements(h, (await h.run({ action: 'status' })).active)
+  await h.confirmFixture(task)
   const step = await h.run({ action: 'next' })
   const call = { ...step.nextCall, summary: '核对需求', artifacts: fixtureDocuments(task.stage) }
   const first = await h.run(call)
@@ -2837,6 +2873,8 @@ test('访谈中词表自动写入和复核，改口重启后拒绝保留 ADR 不
   h.restart()
   step = await next()
   assert.deepEqual(step.interview.knowledgeActions.filter(item => item.action.startsWith('review')).map(item => item.path), [glossary, adr])
+  await h.confirmFixture((await h.run({ action: 'status' })).active, h.first, docs)
+  step = await next()
   const report = () => h.run({ ...step.nextCall, summary: '仅整单取消。', artifacts: docs })
   assert.match((await report()).issues.join(), /关联文档待复核/)
   assert.match((await record(glossary, '另一条定义')).error, /edit/)
@@ -2934,6 +2972,7 @@ test('免提问时使用原始请求，首次漏写阻断提交，拒绝 ADR 留
   transcript.content = transcript.content.replace('## 需求分析', '## 需求分析\n关联需求：FR1\n关联词表：ordering::状态\n关联决策：ordering::ADR-0001')
   await projectFile(h, mapPath, domainMap('ordering'))
   const next = () => h.run({ action: 'next' })
+  await h.confirmFixture(task, h.first, docs)
   const report = async () => h.run({ ...(await next()).nextCall, artifacts: docs, summary: '按已明确的要求处理。' })
   const failed = await report()
   assert.match(failed.issues.join(), /ordering::状态/)
@@ -3406,6 +3445,7 @@ test('轻量分流后可在需求、领域设计和编码计划补做专项逆�
     const result = await h.run({ ...call, fact: '订单是否跨仓库？' })
     assert.equal(result.stage.id, id)
     assert.equal(Boolean(result.leadDelivered), false)
+    if (result.stageCalls.confirm_summary) await h.confirmFixture(result)
     h.restart()
     const step = await h.run({ action: 'next' })
     assert.equal(step.reverseReport.fact, '订单是否跨仓库？')
@@ -3471,7 +3511,8 @@ test('新任务逐阶段校验测试入口、模块深度、单元交付和计�
       prompts.set(args.label, args.prompt[0].text)
       return fixtureAgent(args)
     } })
-  await h.begin('/feature 运营按订单编号查询')
+  await projectFile(h, 'aidlc/knowledge/code-reviewer/租户.md', '代码评审专用的租户隔离基线')
+  await h.begin('/feature 运营按订单编号查询，核对租户权限和历史数据兼容性')
   let task = (await h.run({ action: 'status' })).active
   const cases = [
     ['1.3', 'requirements.md', '测试入口：订单查询接口', '测试入口：待定', /测试入口/],
@@ -3511,6 +3552,14 @@ test('新任务逐阶段校验测试入口、模块深度、单元交付和计�
   const review = id => [...prompts].find(([label]) => label.startsWith('评审 ' + id))[1]
   assert.match(review('1.5'), /删除推演.*适配器/)
   assert.match(review('1.6'), /按层分票/)
+  assert.match(review('2.5'), /^# 架构评审/)
+  assert.match(review('2.6'), /^# 代码评审者/)
+  assert.match(review('2.6'), /必查关联材料：traceability.json.*实际源码及调用方/)
+  assert.match(review('2.6'), /代码评审专用的租户隔离基线/)
+  assert.doesNotMatch(prompts.get('编码 U1'), /代码评审专用的租户隔离基线/)
+  for (const prompt of [prompts.get('编码 U1'), review('2.6')]) {
+    assert.match(prompt, /安全风险必查项[\s\S]*兼容性风险必查项/)
+  }
   assert.match(review('2.6'), /公开入口[\s\S]*无权拒绝查询/)
 })
 
@@ -4167,7 +4216,7 @@ for (const route of ['express', 'bugfix']) test('非 TDD 轻量交付主对话�
   const labels = []
   const h = await harness(t, { getProvider: () => true, resolveMaxDepth: () => 1, startActivation(args) {
     labels.push(args.label)
-    assert.match(args.prompt[0].text, /架构评审/)
+    assert.match(args.prompt[0].text, /代码评审者/)
     return { result: Promise.resolve({ stopReason: 'completed', structured: { findings: [
       { artifact: 'orders.js', severity: 'blocking', finding: '兼容性待复核', remedy: '核对旧参数' },
     ] } }) }
@@ -5659,7 +5708,7 @@ for (const changed of [true, false]) test('独立阶段先归档需求，主任�
   assert.equal(original.stage.id, '1.4')
   const command = requirementsCommand + ' 重新分析订单筛选'
   assert.match(await stageMessage(h, command), /single_started/)
-  const task = (await h.run({ action: 'status' })).active
+  const task = (await h.full(await h.run({ action: 'status' }))).active
   const copy = task.single.archive.find(file => file.path.endsWith('/requirements.md'))
   const before = await readFile(join(h.workspace, copy.original), 'utf8')
   assert.equal(await readFile(join(h.workspace, copy.path), 'utf8'), before)
@@ -5852,6 +5901,7 @@ test('阶段评审达到元数据轮次后暂停，改稿不重置轮次，真�
     } })
   await h.begin('/feature 修改订单筛选')
   const task = await toRequirements(h, (await h.run({ action: 'status' })).active)
+  await h.confirmFixture(task)
   const step = await h.run({ action: 'next' })
   const call = { ...step.nextCall, artifacts: fixtureDocuments(task.stage), summary: '需求核查' }
   assert.equal((await h.run(call)).kind, 'correct')
@@ -5891,4 +5941,103 @@ test('长知识候选按原请求分页，选择前只披露无条件的共享�
   assert.doesNotMatch(JSON.stringify([context, step]), /待判断的正文/)
   step.nextCall.knowledgeChoices[0].reason = '尚待查证'
   assert.equal((await h.run(step.nextCall)).kind, 'triage')
+})
+
+test('生成前摘要由真人确认，修改、重启、过期坐标和文件变化都不能绕过', async t => {
+  const h = await harness(t)
+  await h.begin('/feature 收紧订单权限')
+  const task = await toRequirements(h, (await h.run({ action: 'status' })).active)
+  const next = () => h.run({ action: 'next' })
+  const step = await next()
+  assert.equal(step.preferredCall.action, 'confirm_summary')
+  const confirm = { ...step.tools.confirm_summary, points: ['仅订单归属人可查看', '拒绝后不产生访问记录以外的写入'] }
+  const docs = fixtureDocuments(task.stage)
+  const questions = docs.find(doc => doc.name.endsWith('-questions.md'))
+  const output = join(task.artifactDirectory, 'requirements.md')
+  const write = () => h.guard({ name: 'write', arguments: { file_path: output } })
+  assert.match(write(), /confirm_summary/)
+  assert.match((await h.run(confirm)).error, /先记录/)
+  await projectFile(h, step.interviewFile, questions.content)
+  assert.match((await h.run({ ...confirm, points: [] })).error, /points/)
+  const blocked = await h.run({ ...step.nextCall, summary: '直接提交', artifacts: docs })
+  assert.match(blocked.issues.join(), /confirm_summary/)
+  h.answers.push({ choice: '要求修改', comment: '补充代理人代查情形' })
+  const rejected = await h.run(confirm)
+  assert.equal(rejected.confirmed, false)
+  assert.match(h.questions.at(-1).detail, /- 仅订单归属人可查看\n- 拒绝后.*[\s\S]*requirements\.md/)
+  assert.deepEqual(h.questions.at(-1).options.map(o => o.label), ['确认生成', '要求修改'])
+  h.restart()
+  const revised = await next()
+  assert.equal(revised.summaryConfirmation.feedback, '补充代理人代查情形')
+  assert.match((await h.run(confirm)).error, /最新/)
+  const updated = { ...revised.tools.confirm_summary, points: ['订单归属人及授权代理人可查看'] }
+  assert.match((await h.run(updated)).error, /更新问题文件/)
+  await appendFileSync(join(h.workspace, step.interviewFile), '\n授权代理人可以代查。')
+  h.answers.push('确认生成')
+  const approved = await h.run(updated)
+  assert.equal(approved.confirmed, true)
+  h.restart()
+  assert.equal((await next()).summaryConfirmation.confirmed, true)
+  assert.equal(write(), undefined)
+  assert.equal((await h.run({ ...step.nextCall, summary: '旧修订' })).errorCode, 'stale_revision')
+  await appendFileSync(join(h.workspace, step.interviewFile), '\n新增限制。')
+  assert.match(write(), /confirm_summary/)
+  assert.equal((await next()).summaryConfirmation.confirmed, false)
+  const failed = await h.run({ ...approved.stageCalls.report, summary: '试图复用旧确认' })
+  assert.match(failed.issues.join(), /confirm_summary/)
+})
+
+test('实践发现首轮只交付问题，取消与确认中途改稿都不会生成正式文件', async t => {
+  const h = await harness(t)
+  await h.begin('/feature 核对部署实践')
+  const stage = await triage(h)
+  const first = await h.run(stage.stageCalls.discover_practices)
+  const file = join(h.workspace, first.artifactDirectory, 'practices-discovery-questions.md')
+  assert.match(await readFile(file, 'utf8'), /Answer/)
+  await assert.rejects(stat(join(dirname(file), 'team-practices.md')), { code: 'ENOENT' })
+  const points = ['验证采用项目既有命令']
+  const cancelled = await h.run({ ...first.stageCalls.confirm_summary, points })
+  assert.equal(cancelled.confirmed, false)
+  assert.equal(cancelled.kind, 'waiting')
+  const step = await h.run({ action: 'next' })
+  assert.equal(step.summaryConfirmation.confirmed, false)
+  h.answers.push(question => {
+    appendFileSync(file, '\n调整测试方式。')
+    return { id: question.id, selected: ['确认生成'] }
+  })
+  assert.match((await h.run({ ...step.tools.confirm_summary, points })).error, /已变化/)
+  assert.equal((await h.run({ action: 'next' })).summaryConfirmation.confirmed, false)
+  await assert.rejects(stat(join(dirname(file), 'team-practices.md')), { code: 'ENOENT' })
+})
+
+test('摘要拒绝未附理由时单独收集反馈，原问题未修订不能再次请求生成', async t => {
+  const h = await harness(t)
+  await h.begin('/feature 支持撤回申请')
+  const task = await toRequirements(h, (await h.run({ action: 'status' })).active)
+  const question = fixtureDocuments(task.stage).find(doc => doc.name.endsWith('-questions.md'))
+  await projectFile(h, join(task.artifactDirectory, question.name), question.content)
+  h.answers.push('要求修改', { choice: '提交修改意见', comment: '已审批的申请不能撤回' })
+  const points = ['允许撤回申请']
+  const reply = await h.run({ ...task.stageCalls.confirm_summary, points })
+  assert.equal(reply.feedback, '已审批的申请不能撤回')
+  assert.match(h.questions.at(-1).question, /哪些内容需要调整/)
+  const step = await h.run({ action: 'next' })
+  assert.equal(step.summaryConfirmation.needsRevision, true)
+  assert.match((await h.run({ ...step.tools.confirm_summary, points })).error, /更新问题文件/)
+})
+
+test('非功能评审同时收到性能、安全与可靠性材料，并检查安全控制的验证方法', async t => {
+  const prompts = new Map()
+  const h = await harness(t, { getProvider: () => true, resolveMaxDepth: () => 1,
+    startActivation(args) {
+      prompts.set(args.label, args.prompt[0].text)
+      return fixtureAgent(args)
+    } })
+  await h.begin('/feature 支持多租户订单')
+  await advanceTo(h, (await h.run({ action: 'status' })).active, '2.4')
+  for (const [stage, slug, check] of [['2.2','requirements','安全需求必查'], ['2.3','design','安全设计必查']]) {
+    const prompt = [...prompts].find(([label]) => label.startsWith('评审 ' + stage))[1]
+    assert.ok(prompt.includes(check))
+    for (const name of ['security', 'reliability', 'performance']) assert.ok(prompt.includes('文件：' + name + '-' + slug + '.md'))
+  }
 })

@@ -12,7 +12,13 @@
     "role": "product-lead",
     "artifact": "mockups.md",
     "type": "advisory",
-    "maxIterations": 1
+    "maxIterations": 1,
+    "related": [
+      "interaction-spec.md",
+      "design-system-mapping.md",
+      "accessibility-checklist.md",
+      "refined-mockups-questions.md"
+    ]
   },
   "knowledge": {
     "design": {
@@ -103,7 +109,8 @@
       "name": "mockups-preview.html",
       "optional": true
     }
-  ]
+  ],
+  "summaryConfirmation": true
 }
 ---
 

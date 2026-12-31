@@ -13,7 +13,13 @@
     "role": "architecture-reviewer",
     "artifact": "infrastructure-specification.md",
     "type": "adversarial",
-    "maxIterations": 2
+    "maxIterations": 2,
+    "related": [
+      "monitoring-design.md",
+      "cicd-pipeline.md",
+      "infrastructure-design-questions.md",
+      "traceability.json"
+    ]
   },
   "knowledge": {
     "platform": {
@@ -109,7 +115,8 @@
     {
       "name": "traceability.json"
     }
-  ]
+  ],
+  "summaryConfirmation": true
 }
 ---
 

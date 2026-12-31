@@ -32,9 +32,38 @@ function addRole(modules, id, stage, depth, team) {
   }
 }
 
-export function roleBrief(id, stage, depth, team) {
+const risks = {
+  security: /安全|越权|鉴权|权限|租户|敏感|身份|凭据|密钥|令牌|auth|permission|tenant|token|security/iu,
+  consistency: /一致性|并发|事务|迁移|幂等|重复提交|重试|资金|退款|余额|库存|数据库|表结构|transaction|migration|\.sql\b/iu,
+  compatibility: /兼容|契约|旧版|存量|历史数据|迁移|回滚|接口变更|字段变更|schema|contract|compatib|migration/iu,
+}
+
+export function riskTopics(task, evidence) {
+  const decisions = new Map()
+  for (const item of task.history ?? []) {
+    if (item.type === '回退阶段') {
+      for (const stage of decisions.keys()) if (stage >= item.stage) decisions.delete(stage)
+    } else if (item.type === '生成前摘要确认' && item.approval === '确认生成') {
+      decisions.set(item.stage, item.points)
+    } else if (item.type === '请求摘要确认' || item.type === '要求修改') decisions.delete(item.stage)
+  }
+  const text = JSON.stringify([task.request, task.triage, task.risk, task.plan?.assessment?.evidence, [...decisions.values()],
+    task.implementation?.scope, task.implementation?.paths, task.implementation?.unitPaths, task.units?.map(u => u.acceptance), evidence])
+  return Object.keys(risks).filter(key => risks[key].test(text))
+}
+
+function addRisks(modules, topics = []) {
+  for (const topic of topics) {
+    if (!Object.hasOwn(risks, topic)) continue
+    const key = 'knowledge/risk/' + topic
+    modules.set(key, read(key))
+  }
+}
+
+export function roleBrief(id, stage, depth, team, topics) {
   const modules = new Map()
   addRole(modules, id, stage, depth, team)
+  addRisks(modules, topics)
   return [...modules.values()].join('\n\n')
 }
 for (const id of Object.keys(extraTopics)) roleBrief(id)
@@ -43,6 +72,8 @@ for (const stage of definitions) {
   for (const protocol of stage.protocols ?? []) read('protocols/' + protocol)
   if (stage.lightweight) read('protocols/' + stage.lightweight.protocol)
 }
+
+export const reviewProtocol = read('protocols/review')
 
 // 分页和跨步只保留选择指引所需的字段，避免缓存整个工具响应或用户材料。
 export function guidanceContext(step) {
@@ -92,6 +123,13 @@ export function selectGuidance(step) {
     case 'run_stage': {
       const stage = definitions.find(s => s.id === step.stage)
       if (!stage) break
+      protocol('stage-completion', 'learnings')
+      if (stage.summaryConfirmation && scopes[step.route]?.summaryConfirmation) protocol('summary-confirmation')
+      const { lead, support, reviewer } = assignment(stage.id, step.route)
+      const mode = step.mode ?? step.playbook?.mode ?? (step.lightweight ? 'inline' : stage.mode)
+      if (mode !== 'inline' || support.length) protocol('collaboration')
+      if (reviewer && (!step.lightweight || stage.id === '2.6' || step.playbook?.reviewer)) protocol('review')
+      addRisks(selected, step.riskTopics)
       if (step.expressContext) operation('upgrade')
       if (step.lightweight) {
         protocol('light', stage.lightweight.protocol)
@@ -106,8 +144,7 @@ export function selectGuidance(step) {
         if (step.route === 'refactor') protocol('refactor')
       }
       // 委派角色由各自的子代理接收。主对话只接收自己承担的视角。
-      if ((step.mode ?? step.playbook?.mode ?? (step.lightweight ? 'inline' : stage.mode)) === 'inline') {
-        const { lead, support } = assignment(stage.id, step.route)
+      if (mode === 'inline') {
         agent(lead, ...support)
       } else {
         for (const entry of step.team ?? []) if (entry.role === 'shared') selected.set('team/' + entry.id, entry.text)
@@ -115,6 +152,7 @@ export function selectGuidance(step) {
       break
     }
   }
+  if (['recovery', 'recompose'].includes(step.kind) || step.recovery || step.codingFailure) protocol('loopback')
   if (step.kind === 'correct' || step.recovery || step.holds || step.codingFailure || step.reason === 'refusal_limit') protocol('recovery')
   // 多角色共同执行时，先提供所有职责和团队指南，再提供内置方法。
   const order = key => key.startsWith('knowledge/') ? 2 : key.startsWith('team/') ? 1 : 0

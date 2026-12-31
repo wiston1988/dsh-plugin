@@ -11,7 +11,8 @@
     "role": "delivery",
     "artifact": "发布计划.md",
     "type": "adversarial",
-    "maxIterations": 2
+    "maxIterations": 2,
+    "related": []
   },
   "knowledge": {
     "delivery": {

@@ -2,6 +2,7 @@
 {
   "id": "refactor",
   "order": 1,
+  "summaryConfirmation": true,
   "reviewCap": "adversarial",
   "depth": "minimal",
   "label": "代码重构",

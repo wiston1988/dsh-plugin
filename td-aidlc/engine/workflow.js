@@ -11,6 +11,7 @@ import { stageMemoryPath } from './learnings.js'
 import { releaseFields } from './release-plan.js'
 import { interviewHistory, priorRequirements, requirementFeedback } from './requirements-interview.js'
 
+import { summaryFile } from './summary-confirmation.js'
 import { stages, scopes } from './catalog.js'
 
 const stagesById = new Map(stages.map(stage => [stage.id, stage]))
@@ -140,6 +141,7 @@ function stageCallsFor(task, stage, reproduction, dependencyBlock) {
   const revision = task.revision
   if (stage.intake) return { triage: { action: 'triage', taskId: task.id, revision, triage: triageTemplate(task.route) } }
   const calls = {
+    ...(summaryFile(task, stage) && { confirm_summary: { action: 'confirm_summary', ...ref, stage: stage.id, points: [] } }),
     signal_change: { action: 'signal_change', taskId: task.id, revision, change: '', reason: '' },
     ...(task.reassessment && { recompose: { action: 'recompose', ...ref, reason: task.reassessment.reason,
       assessment: { ...task.plan.assessment, add: [], skip: [] } } }),
@@ -328,6 +330,9 @@ export function taskView(task, source) {
     } }),
     decisions: task.history.map((event, index) => {
       if (!event.stage) return event
+      if (event.type === '请求摘要确认' || event.type === '生成前摘要确认') {
+        return { type: event.type, stage: event.stage, ...(event.approval && { approval: event.approval }), source: event.source }
+      }
       return { ...event, stageName: historyStageName(task, index, event.stage) }
     }),
   }

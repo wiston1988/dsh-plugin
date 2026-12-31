@@ -14,7 +14,16 @@
     "role": "architecture-reviewer",
     "artifact": "performance-requirements.md",
     "type": "adversarial",
-    "maxIterations": 2
+    "maxIterations": 2,
+    "related": [
+      "security-requirements.md",
+      "scalability-requirements.md",
+      "reliability-requirements.md",
+      "observability-requirements.md",
+      "tech-stack-decisions.md",
+      "nfr-requirements-questions.md",
+      "traceability.json"
+    ]
   },
   "knowledge": {
     "architect": {
@@ -141,7 +150,8 @@
     {
       "name": "traceability.json"
     }
-  ]
+  ],
+  "summaryConfirmation": true
 }
 ---
 
