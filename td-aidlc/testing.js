@@ -19,6 +19,7 @@ export function testingPlan(input, task, checks, problem, validPath) {
   const tdd = usesTdd(task, input)
   if (input.tdd !== undefined && typeof input.tdd !== 'boolean') problem('tdd', 'tdd 必须是布尔值。')
   if ((task.tddRequired || requiresTdd(task.request ?? '')) && !tdd) problem('tdd', '已要求 TDD，请设置 implementation.tdd=true 并逐项安排红绿循环。')
+  if (task.route === 'refactor' && tdd) problem('tdd', '纯重构先验证旧行为，不使用新增行为的红灯循环。')
   const options = { tdd }
   if (task.route === 'express' && !tdd) {
     if (!filled(input.nonBehaviorReason)) problem('nonBehaviorReason', '快速路线默认 TDD，仅非行为变更可设置 tdd=false 并填写具体理由 nonBehaviorReason。')
@@ -46,6 +47,10 @@ export function testingPlan(input, task, checks, problem, validPath) {
       continue
     }
     check.acceptance = row.acceptance
+    if (task.route === 'refactor') {
+      if (!check.command || !validPath(row.testPath)) problem(key, '重构验收项须提供可执行命令及行为基线测试文件 testPath。')
+      else check.testPath = row.testPath
+    }
     if (!tdd) continue
     const command = JSON.stringify([check.cwd, check.command])
     if (row.acceptance.length !== 1 || !check.command || commands.has(command)) {

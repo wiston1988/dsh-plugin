@@ -5,9 +5,10 @@ import { hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { renderAudit } from './audit.js'
 import { digest, WorkflowError } from './store.js'
-import { routes, stageOf } from './workflow.js'
+import { validateGrid, assess } from './composer.js'
+import { routes, stageOf, stagesFor } from './workflow.js'
 
-const marker = '<!-- td-aidlc-state:2'
+const marker = '<!-- td-aidlc-state:3'
 const directoryPattern = /^\d{6}-[\p{L}\p{N}-]+$/u
 const taskIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const fileStat = path => lstatSync(path, { throwIfNoEntry: false })
@@ -47,7 +48,7 @@ function readTask(folder, name, identity) {
   if (queue) identity.queueId = queue[1]
   const start = text.indexOf(`\n${marker}\n`)
   if (start < 0) {
-    if (text.includes('<!-- td-aidlc-state:1\n')) return null
+    if (/<!-- td-aidlc-state:[12]\n/.test(text)) return null
     throw new WorkflowError('缺少任务状态标记')
   }
   const payload = text.slice(start + marker.length + 2)
@@ -55,8 +56,19 @@ function readTask(folder, name, identity) {
     if (!payload.endsWith('\n-->\n')) throw new Error('缺少任务状态结束标记')
     const task = JSON.parse(payload.slice(0, -5))
     Object.assign(identity, taskIdentity(task))
-    if (Object.hasOwn(routes, task.route) && Number.isSafeInteger(task.index) && task.index > routes[task.route].length) {
-      throw new Error(`${task.route} 路线的 index 为 ${task.index}，最大值为 ${routes[task.route].length}`)
+    const risk = assess(task.plan?.assessment)
+    validateGrid(task.plan.stages, task.plan.mandatory, task.plan)
+    if (task.plan.lightExecution === true && (!['express','bugfix'].includes(task.route) ||
+        task.plan.depth !== 'minimal' || task.plan.stages.some(id => !['2.5','2.6','2.7','3.1'].includes(id)))) {
+      throw new Error('轻量执行与当前计划不一致')
+    }
+    if (!['minimal','standard','comprehensive'].includes(task.plan.depth) ||
+        ![...risk.mandatory, ...(task.plan.assessment.required ?? [])].every(id => task.plan.mandatory.includes(id)) ||
+        task.plan.assessment.excluded?.some(id => task.plan.stages.includes(id)) ||
+        risk.high.join() !== task.plan.high.join()) throw new Error('计划深度、必选阶段或单项风险不一致')
+    if (task.plan.route !== task.route || risk.total !== task.plan.total || Object.entries(risk.gates).some(([id,v]) => v && !task.plan.gates[id])) throw new Error('任务计划与风险约束不一致')
+    if (Object.hasOwn(routes, task.route) && Number.isSafeInteger(task.index) && task.index > task.plan.stages.length) {
+      throw new Error(`${task.route} 路线的 index 为 ${task.index}，最大值为 ${task.plan.stages.length}`)
     }
     if (typeof task.id !== 'string' || !taskIdPattern.test(task.id) || task.intentDirectory !== name
       || !Object.hasOwn(routes, task.route) || !Number.isSafeInteger(task.index) || task.index < 0
@@ -90,13 +102,14 @@ function renderState(task) {
   // 注释结束符只可能出现在 JSON 字符串里，转义它可保持 Markdown 和 JSON 都有效。
   const payload = JSON.stringify(task).replaceAll('-->', '--\\u003e')
   return ['# 研发任务状态', '', `- 任务 ${oneLine(task.title)}`, `- 路线 ${task.route}`,
+    `- 执行深度 ${task.plan.depth} · ARS ${task.plan.total} · 预设 ${task.plan.name}`,
     `- 当前阶段 ${stage ? `${stage.id} ${stage.name}` : '已结束'}`,
     `- 状态 ${labels[task.status]}`, `- 修订 ${task.revision}`,
     ...(task.queueId ? ['- 所属队列 ' + task.queueId] : []),
     ...(task.blockedReason ? ['- 阻塞原因 ' + oneLine(task.blockedReason)] : []),
     ...(task.queuePlan ? ['', '## 已确认的任务队列', '', ...task.queuePlan.map((row, i) =>
       (i + 1) + '. ' + oneLine(row.title) + '（' + row.route + '，前置任务 ' + (row.dependsOn.join('、') || '无') + '）')] : []),
-    '', '## 阶段进度', '', ...routes[task.route].map((step, index) =>
+    '', '## 阶段进度', '', ...stagesFor(task).map((step, index) =>
       `- [${index < task.index ? 'x' : ' '}] ${step.id} ${step.name}`),
     '', '## 待确认产物', '', ...(files.length ? files : ['无。']), '', marker, payload, '-->', ''].join('\n')
 }

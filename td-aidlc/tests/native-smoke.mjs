@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { installAnchor, publishedHost } from './host.js'
 import * as plugin from '../index.js'
-import { testGaps, observable, fixtureDocuments, fixtureImplementation, mapPath, domainMap } from './fixtures.js'
+import { assessment, testGaps, observable, fixtureDocuments, fixtureImplementation, mapPath, domainMap } from './fixtures.js'
 
 const harnessRoot = new URL('../../../deepseek-harness/', import.meta.url)
 const requireFromDsh = createRequire(installAnchor)
@@ -122,7 +122,7 @@ try {
   const intake = await ctx.waterfall(agent, 'agent/pre-step', { agent, signal: new AbortController().signal, messages: [menu] },
     async () => ({ kind: 'enter', messages: [menu] }))
   assert.equal(intake.messages.at(-1).source.name, 'td-aidlc')
-  await run({ file_path: 'login.js' }, 'read', /next/)
+  await run({ file_path: 'login.js' }, 'read')
   const idleMenu = await run({ action: 'next' })
   assert.equal(idleMenu.triageCall.request, menu.content[0].text)
   assert.equal((await run(idleMenu.triageCall)).kind, 'triage')
@@ -133,8 +133,8 @@ try {
     async () => ({ kind: 'enter', messages: [unified] }))
   const intakeStep = await run((await run({ action: 'next' })).triageCall)
   assert.equal(intakeStep.request, '订单列表支持按手机号筛选')
-  assert.equal(intakeStep.routes.length, 3)
-  const proposal = await run({ ...intakeStep.proposeCall, route: 'express', title: '手机号筛选',
+  assert.equal(intakeStep.routes.length, 4)
+  const proposal = await run({ ...intakeStep.proposeCall, assessment: assessment('express'), route: 'express', title: '手机号筛选',
     triage: { category: 'enhancement', state: 'ready-for-agent', existing: '订单页缺少筛选', precedent: '无历史否决', summary: '局部变更' } })
   assert.equal(proposal.kind, 'proposal')
   assert.ok(proposal.nextCall.proposalId)
@@ -152,13 +152,13 @@ try {
     change: '减少中间转发', benefit: '集中登录校验', risk: '需保留原入口', verification: '核实登录超时',
     evidence: [{ path: 'login.js', line: 1 }], adrs: [], impact: 'high', cost: 'low' }] })
   assert.equal(reportPreview.recommendation, 'A1')
-  assert.equal(reportPreview.candidates[0].route, 'express')
+  assert.equal(reportPreview.candidates[0].route, 'refactor')
   assert.equal((await run({ action: 'status' })).active, null)
   const chat = { ...inspect, id: 'normal-chat', content: [{ type: 'text', text: '实施 A1' }] }
   await ctx.waterfall(agent, 'agent/pre-step', { agent, signal: new AbortController().signal, messages: [chat] },
     async () => ({ kind: 'enter', messages: [chat] }))
   answers.unshift('先聊聊')
-  const declinedArchitecture = await run(reportPreview.candidates[0].startCall)
+  const declinedArchitecture = await run({ ...reportPreview.candidates[0].startCall, assessment: assessment('refactor') })
   assert.equal(declinedArchitecture.active, null)
   assert.match(declinedArchitecture.notice, /尚未启动/)
   const learning = await run({ action: 'remember', learning: { topic: '测试约定', text: '登录修复保留超时回归。' } })
@@ -178,6 +178,13 @@ try {
     async () => ({ kind: 'enter', messages: [] }))
   assert.deepEqual((await continueStep()).messages, [])
   assert.equal(answers.length, 6)
+  const front = await run((await run({ action: 'next' })).triageCall)
+  const feature = await run({ ...front.proposeCall, title: '修复登录超时', route: 'feature',
+    assessment: { ...assessment('feature'), project: 'greenfield',
+      applicability: ['1.4','1.5','1.7','2.1','2.3','2.4'].map(stage => ({ stage, applies: false, reason: '登录时限不涉及此项设计' })) },
+    triage: { category: 'enhancement', state: 'ready-for-agent', existing: '没有存量代码。', precedent: '未发现相关否决。', summary: '明确登录时限。' } })
+  answers.unshift('开始')
+  await run(feature.nextCall)
   let task = (await run({ action: 'status' })).active
   assert.equal(task.route, 'feature')
   const probe = await run({ command: 'printf "读取成功"' }, 'readonly_bash')
@@ -201,7 +208,26 @@ try {
     await run({ ...step.nextCall, triage: { ...step.nextCall.triage, existing, precedent: '未发现相关否决。', summary: '已定位改动范围。' } })
     return run({ action: 'next' })
   }
-  const practices = await lightTriage('没有存量代码。')
+  assert.ok(task.plan.trimmed.includes('1.4'))
+  const replan = { ...request, id: 'compose-request', content: [{ type: 'text', text: '/aidlc compose' }] }
+  await ctx.waterfall(agent, 'agent/pre-step', { agent, signal, messages: [replan] },
+    async () => ({ kind: 'enter', messages: [replan] }))
+  const routing = await run({ action: 'next' })
+  assert.equal(routing.command, 'compose')
+  await run({ ...routing.nextCall, relation: 'reshape', change: 'replan' })
+  const reassess = await run({ action: 'next' })
+  assert.equal(reassess.kind, 'recompose')
+  const unchanged = await run(reassess.nextCall)
+  assert.equal(unchanged.stage.id, '1.2')
+  const acceptanceChange = await run({ ...unchanged.stageCalls.signal_change, change: 'acceptance', reason: '补充超时边界的回归要求' })
+  assert.equal(acceptanceChange.kind, 'recovery')
+  const recovery = await run({ action: 'next' })
+  assert.equal(recovery.nextCall.action, 'recover_change')
+  answers.unshift('批准')
+  const recoveredTask = await run(recovery.nextCall)
+  assert.equal(recoveredTask.stage.id, '1.2')
+  assert.equal(recoveredTask.scopeChange.change, 'acceptance')
+  const practices = await run({ action: 'next' })
   const subagents = { getProvider: () => true, resolveMaxDepth: () => 1,
     startActivation({ label }) {
       if (label.startsWith('编码')) throw new Error('模拟开发子代理不可用')
@@ -270,8 +296,8 @@ try {
     await run({ file_path: join(task.artifactDirectory, doc.name), content: doc.content }, 'write')
   }
   task = await run({ ...task.stageCalls.submit, summary: '验收规则已确认。' })
-  while (task.stage.optional || task.stage.id === '1.6') {
-    if (task.stage.id === '1.6') task = await submit(task)
+  while (task.stage.optional || ['1.6', '2.2'].includes(task.stage.id)) {
+    if (['1.6', '2.2'].includes(task.stage.id)) task = await submit(task)
     else {
       await run({ ...task.stageCalls.skip, reason: '本次变更不涉及该阶段。' })
       task = (await run({ action: 'status' })).active
@@ -279,7 +305,7 @@ try {
   }
   assert.equal(task.stage.id, '2.5')
   assert.equal(await readFile(join(workspace, file_path), 'utf8'), transcript)
-  const requirements = task.artifacts['1.3'].find(file => file.path.endsWith('/requirements.md')).path
+  const requirements = (await run({ action: 'next' })).approvedRequirements.find(file => file.endsWith('/requirements.md'))
   assert.match(await readFile(join(workspace, requirements), 'utf8'), /## 功能需求/)
   const planStep = await run({ action: 'next' })
   assert.ok(planStep.approvedRequirements.includes(requirements))
@@ -445,7 +471,7 @@ try {
   await mkdir(join(workspace, 'old-service'))
   await writeFile(join(workspace, 'old-service', 'handler.js'), 'module.exports = 42\n')
   answers.push('开始')
-  await run({ action: 'start', route: 'express', title: '迁移服务', request: '迁移处理器到新服务。' })
+  await run({ action: 'start', assessment: assessment('express'), route: 'express', title: '迁移服务', request: '迁移处理器到新服务。' })
   let step = await lightTriage('已掌握旧服务结构。')
   async function report(extra = {}) {
     for (const doc of fixtureDocuments({ id: step.stage, files: step.templates.map(item => item.name) })) {
@@ -481,7 +507,7 @@ try {
   // 在真实宿主中重放重复事件，确认原场景和最小用例均从失败变为通过。
   await writeFile(join(workspace, 'refund.js'), 'module.exports = events => events.length\n')
   answers.push('开始')
-  await run({ action: 'start', route: 'bugfix', title: '重复返券', request: '双端取消订单只应返券一次。' })
+  await run({ action: 'start', assessment: assessment('bugfix'), route: 'bugfix', title: '重复返券', request: '双端取消订单只应返券一次。' })
   step = await lightTriage('已定位订单服务。')
   assert.equal(step.stage, '2.5')
   const replay = events => "node -e \"require('node:assert').equal(require('./refund')(" + events + "), 1)\""
@@ -535,7 +561,7 @@ try {
   }
   await writeFile(join(workspace, 'query.js'), 'module.exports = () => -1')
   answers.push('开始')
-  await run({ action: 'start', route: 'express', title: '查询订单', request: '逐项实现查询。' })
+  await run({ action: 'start', assessment: assessment('express'), route: 'express', title: '查询订单', request: '逐项实现查询。' })
   step = await lightTriage('已核对订单查询入口。')
   const queryQuestion = { id: 'Q1', question: '无权访问时拒绝查询吗？', recommendation: '是，遵守订单权限约束。' }
   await run({ ...step.tools.record_decisions, decisions: [queryQuestion] })
@@ -568,7 +594,7 @@ try {
   assert.equal(step.artifacts.length, 4)
   assert.equal(answers.length, 0)
   answers.push('开始', '升级')
-  const quick = await run({ action: 'start', route: 'express', title: '订单导出', request: '增加订单导出。' })
+  const quick = await run({ action: 'start', assessment: assessment('express'), route: 'express', title: '订单导出', request: '增加订单导出。' })
   step = await lightTriage('已核对导出入口。')
   const upgraded = await run({ ...step.tools.upgrade_route, reason: '需新增跨系统契约' })
   assert.equal(upgraded.route, 'feature')
@@ -582,8 +608,8 @@ try {
   const mixed = await run({ action: 'next', request: '修复登录异常并调整订单样式' })
   answers.push('确认队列')
   const firstQueued = await run({ ...mixed.queueCall, queue: [
-    { title: '修复登录', request: '修复登录异常', route: 'bugfix', dependsOn: [] },
-    { title: '订单样式', request: '调整订单样式', route: 'express', dependsOn: [] },
+    { title: '修复登录', request: '修复登录异常', route: 'bugfix', assessment: assessment('bugfix'), dependsOn: [] },
+    { title: '订单样式', request: '调整订单样式', route: 'express', assessment: assessment('express'), dependsOn: [] },
   ] })
   const queued = await run(firstQueued.nextCall)
   assert.equal(queued.position, 1)

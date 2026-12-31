@@ -1,17 +1,19 @@
 import { randomUUID } from 'node:crypto'
+import { compose, planText } from './composer.js'
 import { WorkflowError } from './store.js'
 import { routes, routeLabels } from './workflow.js'
 
-export function newTask({ title, request, route, id = randomUUID() }, owner) {
+export function newTask({ title, request, route, plan, id = randomUUID() }, owner) {
   const date = new Date().toISOString().slice(2, 10).replaceAll('-', '')
   const words = title.normalize('NFC').match(/[\p{L}\p{N}]+/gu)?.join('-') ?? route
   const label = Array.from(words).slice(0, 32).join('').replace(/-$/, '')
-  return { id, title, request, route, index: 0, revision: 0, intentDirectory: date + '-' + label,
+  return { id, title, request, route, plan, index: 0, revision: 0, intentDirectory: date + '-' + label,
+    ...(plan.assessment.excludedPaths?.length && { excludedPaths: plan.assessment.excludedPaths }),
     owner, status: 'active', artifacts: {}, history: [] }
 }
 
 // 只允许引用排在前面的任务，确认卡的顺序就是合法的执行顺序。
-export function prepareQueue(input, required, current) {
+export function prepareQueue(input, required, current, presets = [], named, workspace) {
   if (!Array.isArray(input) || input.length < 2) throw new WorkflowError('队列至少需要两项可分别交付的任务。')
   const seen = new Set()
   return input.map((row, i) => {
@@ -24,14 +26,14 @@ export function prepareQueue(input, required, current) {
     if (!i && current && route !== current.route) throw new WorkflowError('首项须保留用户指定的路线，存在冲突请先澄清。')
     if (!Array.isArray(dependsOn) || dependsOn.some(n => !Number.isSafeInteger(n) || n < 1 || n > i)
       || new Set(dependsOn).size !== dependsOn.length) throw new WorkflowError('前置任务须为不重复的前序编号，从 1 开始，无依赖填空数组。')
-    return { id: !i && current ? current.id : randomUUID(), title, request, route, dependsOn: [...dependsOn] }
+    return { id: !i && current ? current.id : randomUUID(), title, request, route, plan: compose(route, row.assessment, { workspace, presets, named: !i ? named : undefined }), dependsOn: [...dependsOn] }
   })
 }
 
 export function queueDetail(plan) {
-  return plan.map(({ title, route, request, dependsOn }, i) =>
+  return plan.map(({ title, route, request, dependsOn, plan }, i) =>
     (i + 1) + '. ' + title + '（' + routeLabels[route] + '，前置任务 ' + (dependsOn.join('、') || '无') + '）\n    '
-    + request.replace(/\n/g, '\n    ')).join('\n\n')
+    + planText(plan) + '\n    ' + request.replace(/\n/g, '\n    ')).join('\n\n')
 }
 
 // 清单随首项一次落盘。任务自身的状态是唯一进度依据，不另存容易失步的游标。

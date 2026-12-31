@@ -1,3 +1,4 @@
+import { assessmentTemplate } from './composer.js'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
@@ -196,7 +197,7 @@ export function createArchitecture(ctx, { domainSnapshot, codekb, research, requ
       const conflict = adrs.some(item => item.conflict)
       const gap = row.gap?.trim() ? required(row.gap, '待核实的证据', 500) : undefined
       const strength = gap ? '证据不足' : !conflict && row.impact === 'high' && row.cost !== 'high' ? '强烈推荐' : '值得探索'
-      const route = row.cost === 'low' && !conflict ? 'express' : 'feature'
+      const route = 'refactor'
       items.push({ ...fields, evidence: row.evidence, impact: row.impact, cost: row.cost, ...(gap ? { gap } : { route }), adrs, conflict, strength, version })
     }
     const ranked = items.sort(byPriority).map((item, i) => ({ ...item, id: 'A' + (i + 1) }))
@@ -205,7 +206,7 @@ export function createArchitecture(ctx, { domainSnapshot, codekb, research, requ
 
   function report(ranked, reportId, occupied) {
     const candidates = ranked.map(({ version, ...item }) => ({ ...item,
-      ...(!occupied && !item.gap && { startCall: { action: 'start', reviewId: reportId, candidateId: item.id } }) }))
+      ...(!occupied && !item.gap && { startCall: { action: 'start', assessment: assessmentTemplate(), reviewId: reportId, candidateId: item.id } }) }))
     const first = ranked.find(item => !item.gap && !item.conflict)
     return { kind: 'architecture_report', preview: true, candidates, occupied, ...(first && { recommendation: first.id }),
       refreshCall: { action: 'rank_architecture', reviewId: reportId },

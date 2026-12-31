@@ -107,8 +107,7 @@ export const answerTag = '[Answer]:'
 
 export function submissionFiles(stage, route) {
   if (stage.lightweight || stage.id === '3.1') return []
-  const optional = (optionalArtifacts[stage.id] ?? [])
-    .filter(name => name !== 'unit-execution-plan.json' || route === 'feature')
+  const optional = optionalArtifacts[stage.id] ?? []
   return [...stage.files.map(name => ({ name, required: true })), ...optional.map(name => ({ name, required: false }))]
 }
 

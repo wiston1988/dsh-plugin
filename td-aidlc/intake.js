@@ -1,3 +1,4 @@
+import { assessmentTemplate, compose, loadPresets } from './composer.js'
 import { randomUUID } from 'node:crypto'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
@@ -7,41 +8,41 @@ import { routeChoices } from './workflow.js'
 import { triageTemplate } from './triage.js'
 
 // 启动入口只决定是否先分流和是否具有真人实施授权。模型根据实际差异选路线。
-const direct = /^\/(feature|bugfix|express|aidlc)(?=$|[\s:：])(?:[\s:：]+)?([\s\S]*)$/iu
+const direct = /^\/(feature|bugfix|express|refactor|aidlc)(?=$|[\s:：])(?:[\s:：]+)?([\s\S]*)$/iu
 const proceed = /^(?:继续|好的?|可以|按计划执行|就按刚才说的做|开始(?:吧|实施|执行|研发)?|执行吧|按这个方案实施)[。！!]?$/u
 const cancel = /^(?:取消(?:本次|这个|刚才的)?(?:需求|请求|任务)?|算了|(?:刚才那个需求|这个需求)?先?不做了|先不用做了)[。！!]?$/u
-const readOnly = /(?:不要|不用|先别|暂不|无需|禁止)(?:直接)?(?:动手|改代码|修复|实施|开发|写代码|启动|修改)|只读(?:分析|排查|查证|评估|查看|检查|[，。！!\s]|$)|只(?:做|需要)?(?:分析|讨论|解释|评审|看看|排查|查证|评估|给方案)|(?:不要|不用|先别|暂不|无需|禁止|不)(?:动|改|写|实现|开发|修复|实施|执行|启动|修改)(?:代码|文件|源码|任何|[，。！!\s]|$)/u
-const instruction = /开发|实现|新增|新建|修复|重构|迁移|改造|继续研发|修改|改一下|改下|修一下|修下|加个|增加|添加|修正|替换|换成|改[为成]|调整|优化|移到|移动到|放到|挪到|重命名|处理(?:下|一下|掉)|解决(?:下|一下|掉)|\b(?:implement|fix|refactor|build)\b/iu
-const symptom = /没(?:有)?反应|失效|白屏|黑屏|闪退|报错|异常|超时|崩溃|失败|卡住|转圈|打不开|不生效|不能用|不行了|空指针|丢失|重复扣|\b(?:[45]\d\d|bug|broken|crash(?:es|ed)?|fails?|error)\b/iu
-const implied = /(?:需要|要求|应该|希望|能够|可以)?支持.{1,80}|默认(?:带上|显示|选中|关闭|打开|按)|(?:点击|点开|单击|双击|悬停).{0,60}(?:展开|收起|显示|隐藏|跳转|弹出|打开|切换)|(?:显示|隐藏|移除|删除|展开|收起).{0,30}(?:菜单|按钮|入口|图标|侧边栏|列表|字段|组件|页面)/u
-
+// “不要修改前端”限制局部范围。仅在动词没有局部宾语或明确指向整体时，认定全局只读。
+const readOnly = /(?:不要|不用|先别|暂不|无需|禁止|不)(?:直接)?(?:动手|改代码|写代码|改|写|动|实现|开发|修复|实施|执行|启动|修改)(?:任何|(?:代码|文件|源码|项目)?(?=\s*(?:[，。！？!?、；;]|$)))|只读(?:分析|排查|查证|评估|查看|检查|[，。！!\s]|$)|只(?:做|需要)?(?:分析|讨论|解释|评审|看看|排查|查证|评估|给方案)/u
+// 只解析显式协议和否定授权。所有未指定的消息留给对话模型结合上下文判断。
 export function classifyMessage(text) {
   const match = direct.exec(text)
-  const route = match?.[1].toLowerCase()
-  const request = (match?.[2] ?? text).trim()
-  if (route && !request) return { intent: 'description', route, request }
+  let route = match?.[1].toLowerCase()
+  let request = (match?.[2] ?? text).trim()
   if (!route && text.startsWith('/')) return { intent: 'command' }
+  const named = route === 'aidlc' && /^--scope\s+(\S+)(?:\s+|$)/u.exec(request)
+  if (route === 'aidlc' && request === '--scope') return { intent: 'description', route, request: '' }
+  if (named) {
+    request = request.slice(named[0].length).trim()
+    if (routeChoices().some(item => item.route === named[1])) route = named[1]
+  }
+  const scope = named?.[1]
+  if (route && !request) return { intent: 'description', route, scope, request }
   if (readOnly.test(request)) return { intent: 'consultation', request, readonly: true, route }
-  if (route) {
-    const ambiguous = route === 'aidlc' && /^(?:如何|为什么|解释|分析|查一下)|[?？]$/u.test(request)
-    return { intent: ambiguous ? 'candidate' : 'development', request, route }
+  return { intent: 'candidate', request, route, scope }
+}
+
+// 直接执行只认真人消息中完整、无歧义的指令。普通重评建议另行审批。
+export function stageInstruction(request, command) {
+  const text = request.trim().replace(/[。！!]$/u, '')
+  const changes = { add: [], skip: [] }
+  if (command && /^compose(?:\s+--(?:skip|add)\s+\d\.\d(?:,\d\.\d)*)+$/u.test(text)) {
+    for (const [, key, ids] of text.matchAll(/--(skip|add)\s+([\d.,]+)/gu)) changes[key].push(...ids.split(','))
+    return changes
   }
-  if (/^(?:请|帮我|麻烦)?(?:分析|看看|看下|解释|说明|介绍|讨论|评审|检查|排查|查一下|如何|怎么|为什么)/u.test(request)
-    && !/(?:并且?|然后|之后|顺便|[，,；。])(?:请|再|帮我|直接|确认后)*?(?:修复|解决|调整|改掉|实现|修改|处理|新增|添加|优化)/u.test(request)) {
-    return { intent: 'consultation', request }
-  }
-  for (const part of request.split(/[。！；，,\n]/u)) {
-    const clause = part.trim().replace(/^(?:请帮我|请|麻烦|帮我|先|你帮我|\d+[.、])\s*/u, '')
-      .replace(/^(?:能不能|可以|能否|可否)(?:帮我|请你)(.+?)(?:吗)?[?？]?$/u, '$1')
-    if (!/[?？]/u.test(clause) && /(?:并且?|然后|之后|顺便)(?:帮我)?(?:修复|解决|改掉|实现|修改|处理)/u.test(clause)) return { intent: 'development', request }
-    if (/^(?:如何|怎么|为什么|是否|能否解释|分析|看看|看下|解释|说明|介绍|讨论|评审|检查|查一下|什么是|how\b|why\b|explain\b)|(?:吗|呢|什么原因|怎么做|怎么改)[?？]?$|怎么|如何|什么风险|哪些|为何|为什么|[?？]/iu.test(clause)) continue
-    if (/^(?:上次|之前|以前|已经|已完成|刚才的|现有的|现在的|目前的)/u.test(clause)) continue
-    if (instruction.test(clause) || (implied.test(clause) && !/已(?:经)?支持|目前支持|之前支持|以前支持|不支持/u.test(clause))) {
-      return { intent: 'development', request }
-    }
-  }
-  if (/[?？]|^(?:看看|分析|解释|讨论|评审|排查|查一下|检查|如何|怎么|为什么|什么是)/u.test(request)) return { intent: 'consultation', request }
-  return { intent: symptom.test(request) || /不支持|以前支持|需要.{1,60}(?:功能|筛选|导出|导入)/u.test(request) ? 'candidate' : 'unknown', request }
+  const match = /^(?:请)?(跳过|删除|增加|加入|添加)(?:阶段)?\s*(\d\.\d(?:[、,，]\d\.\d)*)$/u.exec(text)
+  if (!match) return
+  changes[['跳过','删除'].includes(match[1]) ? 'skip' : 'add'] = match[2].split(/[、,，]/u)
+  return changes
 }
 
 export function requestCalls(item) {
@@ -49,8 +50,8 @@ export function requestCalls(item) {
   const closeCall = { action: 'intake', ...ref, resolution: 'close', reason: '' }
   if (item.intent === 'consultation') return { ...ref, intent: item.intent, closeCall }
   return {
-    requestId: item.id, intent: item.intent, answers: item.answers, ...(item.route && { requestedRoute: item.route }),
-    proposeCall: { action: 'intake', ...ref, resolution: 'propose', route: '', title: '', triage: triageTemplate() },
+    requestId: item.id, intent: item.intent, answers: item.answers, requestedScope: item.scope, ...(item.route && { requestedRoute: item.route }),
+    proposeCall: { action: 'intake', ...ref, resolution: 'propose', assessment: assessmentTemplate(), route: '', title: '', triage: triageTemplate() },
     clarifyCall: { action: 'intake', ...ref, resolution: 'clarify', question: '' },
     composeCall: { action: 'intake', ...ref, resolution: 'compose', reason: '', queue: [] },
     closeCall,
@@ -63,7 +64,8 @@ export function entryStep(item, current) {
     if (!current || current.id !== item.taskId || current.revision !== item.revision) throw new WorkflowError('原任务已变化，请重新确认新需求的归属。')
     return { kind: 'routing', requestId, request: item.text,
       current: { taskId: current.id, title: current.title, request: current.request, revision: current.revision },
-      instruction: '对照当前目标判断 current（当前补充）、reshape（调整计划）、separate（独立工作）或 unsure（需选择）。问答用 consultation。不得直接推进或暂停原任务。',
+      ...(item.compose && { command: 'compose' }),
+      instruction: '用户要求重新编排或点名增删阶段用 reshape，change 填 replan。范围、行为、验收或依赖变化用 reshape，change 填 scope、narrow、expand、behavior、acceptance 或 dependency。对照当前目标判断 current（当前补充）、reshape（调整计划）、separate（独立工作）或 unsure（需选择）。问答用 consultation。不得直接推进或暂停原任务。',
       nextCall: { action: 'intake', resolution: 'relate', requestId, relation: '' } }
   }
   if (item.state === 'needs-info') return { kind: 'waiting', reason: item.text ? 'clarification' : 'description', requestId, question: item.question, notice: item.question }
@@ -122,7 +124,9 @@ export function createIntake(ctx) {
     try {
       directory(ctx.profileContext.dir, 'td-aidlc', true)
       const { open, past, deferred, feedback } = record
-      atomicWrite(record.path, JSON.stringify({ open, past, deferred, feedback }))
+      // 未判断用途的自然语言仅驻留本轮内存，避免把普通问候写入请求文件。
+      const transient = open?.state === 'received' && !open.explicit && !open.answers.length && !open.checked
+      atomicWrite(record.path, JSON.stringify({ open: transient ? undefined : open, past, deferred, feedback }))
     } catch (error) {
       ctx.logger.warn('分流请求暂存失败，本轮保留内存记录\n%s', error.stack ?? String(error))
     }
@@ -149,13 +153,13 @@ export function createIntake(ctx) {
     const prior = record.open
     if (prior?.messageId === messageId || record.past.some(item => item.messageId === messageId)
       || record.deferred.some(item => item.messageId === messageId) || task?.startMessageId === messageId) return { pending: prior }
-    const { request, intent, route, readonly } = classifyMessage(text)
+    const { request, intent, route, readonly, scope } = classifyMessage(text)
     recent.delete(session)
     if (cancel.test(text) && prior) {
       replace(session, undefined, 'cancelled')
       return {}
     }
-    if (intent === 'command' || readonly && !route) {
+    if (intent === 'command' || readonly && !route && !task) {
       if (readonly) recent.set(session, { messageId, text, key: record.key, readonly: true })
       if (prior) replace(session, undefined)
       return {}
@@ -168,26 +172,22 @@ export function createIntake(ctx) {
       item.answers = [...prior.answers, answer]
       item.rootId = prior.rootId ?? prior.id
       item.explicit = prior.explicit
+      item.unverified = prior.unverified
+      item.scope = prior.scope
       if (task) Object.assign(item, { state: 'routing', taskId: task.id, revision: task.revision })
       return { pending: replace(session, item, 'answered') }
     }
+    if (task && !prior && proceed.test(text)) return {}
     if (prior && proceed.test(text)) {
       if (prior.state === 'proposed' || prior.state === 'routing') return { pending: prior }
       Object.assign(prior, { checked: false, state: 'received' })
       save(record)
       return { pending: prior }
     }
-    if ((intent === 'consultation' && !route) || intent === 'unknown') {
-      if (prior) replace(session, undefined)
-      if (request) recent.set(session, { messageId, text: request, key: record.key, taskId: task?.id })
-      return {}
-    }
-    if (route && route !== 'aidlc' && request && !task && !readonly) {
-      if (prior) replace(session, undefined)
-      return { command: { route, request } }
-    }
-    const item = fresh(request, messageId, intent === 'description' ? 'development' : intent, route === 'aidlc' ? undefined : route)
+    const item = fresh(request, messageId, intent === 'description' ? 'candidate' : intent, route === 'aidlc' ? undefined : route)
     item.explicit = Boolean(route)
+    item.compose = route === 'aidlc' && /^compose(?:\s|$)/u.test(request)
+    item.scope = scope
     if (!request) Object.assign(item, { state: 'needs-info', question: '请描述要开发的功能或待修复的现象。' })
     else if (task && !readonly) Object.assign(item, { state: 'routing', taskId: task.id, revision: task.revision })
     return { pending: replace(session, item) }
@@ -204,8 +204,8 @@ export function createIntake(ctx) {
       if (record.past.some(item => item.messageId === messageId)) return
       const text = message.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim()
       if (!text || text.startsWith('/') && !direct.test(text)) return
-      const { request, readonly } = classifyMessage(text)
-      if (request) return { text: request, messageId, readonly, key: record.key }
+      const { request, readonly, route, scope } = classifyMessage(text)
+      if (request) return { text: request, messageId, readonly, route, scope, key: record.key }
       return
     }
   }
@@ -221,7 +221,8 @@ export function createIntake(ctx) {
     }
     if (!record.open && last && !last.taskId && last.key === record.key) {
       recent.delete(session)
-      return replace(session, fresh(last.text, last.messageId, last.readonly ? 'consultation' : 'candidate'))
+      return replace(session, { ...fresh(last.text, last.messageId, last.readonly ? 'consultation' : 'candidate',
+        last.route === 'aidlc' ? undefined : last.route), scope: last.scope, explicit: !!last.route, unverified: true })
     }
     if (!record.open && supplied) return replace(session, fresh(supplied, null, readOnly.test(supplied) ? 'consultation' : 'candidate'))
     return record.open
@@ -277,7 +278,7 @@ export function assertCurrent(book, session, item) {
   if (!item || book.get(session) !== item) throw new WorkflowError('分流请求已过期，请重新调用 next。')
 }
 
-export async function resolveIntake({ book, args, current, exec, ask, required, validateQueue, validateTriage }) {
+export async function resolveIntake({ workspace, book, args, current, exec, ask, required, validateQueue, validateTriage }) {
   const session = exec.agent.session
   const item = book.get(session)
   if (!item || item.id !== args.requestId) throw new WorkflowError('分流请求已过期，请重新调用 next。')
@@ -288,8 +289,8 @@ export async function resolveIntake({ book, args, current, exec, ask, required, 
     if (resolution !== 'relate' || !['current', 'reshape', 'separate', 'unsure', 'consultation'].includes(relation)) {
       throw new WorkflowError('请先确认这条消息与当前任务的归属。')
     }
-    let choice = relation
-    if (relation === 'separate' || relation === 'unsure' || item.explicit && relation !== 'consultation') {
+    let choice = item.compose ? 'reshape' : relation
+    if (!item.compose && (relation === 'separate' || relation === 'unsure' || item.explicit && relation !== 'consultation')) {
       const answer = await ask(exec, '这条请求如何处理？', [
         ['继续当前任务', '作为当前任务的补充，沿用原审批。'], ['调整计划', '保留原任务，核对是否需要修订或回退。'],
         ['独立任务', '暂存新请求，当前任务完成或暂停后再独立分流。'],
@@ -309,7 +310,7 @@ export async function resolveIntake({ book, args, current, exec, ask, required, 
     }
     book.finish(session, choice)
     if (choice === 'consultation') return { kind: 'answered', notice: '直接回答，不推进任务。' }
-    return { kind: 'related', relation: choice, request: item.text, nextCall: { action: 'next' },
+    return { kind: 'related', relation: choice, request: item.text, ...(item.compose && { command: 'compose' }), nextCall: { action: 'next' },
       notice: choice === 'reshape' ? '按当前阶段核对需求和计划，按需使用 rewind 或 amend_plan，不能沿用已失效的授权。' : '按当前任务处理补充信息。' }
   }
   if (resolution === 'close') {
@@ -325,7 +326,7 @@ export async function resolveIntake({ book, args, current, exec, ask, required, 
     Object.assign(item, { state: 'needs-info', question })
   } else if (resolution === 'compose') {
     const reason = required(args.reason, '组合方案理由', 1600)
-    validateQueue(args.queue)
+    validateQueue(args.queue, item.scope ?? item.route)
     if (item.route && args.queue[0].route !== item.route) throw new WorkflowError('组合方案首项须保留指定路线。')
     item.proposal = { reason, queue: structuredClone(args.queue), routes: routeChoices() }
     item.state = 'proposed'
@@ -340,11 +341,13 @@ export async function resolveIntake({ book, args, current, exec, ask, required, 
     } else {
       const profile = routeChoices().find(option => option.route === args.route)
       if (!profile || item.route && item.route !== args.route) throw new WorkflowError('没有匹配路线，请使用 clarifyCall 补问或 composeCall 组合独立目标。')
-      if (!item.route && (args.route === 'bugfix') !== (triage.category === 'bug')) {
+      if ((args.route === 'bugfix') !== (triage.category === 'bug')) {
         throw new WorkflowError('缺陷类别与路线不一致，请核对预期行为和现有证据，必要时使用 clarifyCall。')
       }
       const title = required(args.title, '任务标题', 100)
-      item.proposal = { route: args.route, title, triage, profile }
+      if ((args.route === 'refactor') !== (triage.category === 'refactor')) throw new WorkflowError('纯重构使用 refactor，行为变化请先澄清。')
+      const plan = compose(args.route, args.assessment, { workspace, presets: loadPresets(workspace), named: item.scope ?? item.route })
+      item.proposal = { route: args.route, title, triage, profile, assessment: args.assessment, plan }
       item.state = 'proposed'
     }
   } else throw new WorkflowError('请选择指令提供的分流动作。')

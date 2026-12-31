@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { interviewFile } from './requirements-interview.js'
 import { structuredArtifacts } from './artifact-rules.js'
 import { stageInstructions } from './stage-playbooks.js'
-import { reproductionBlock, routes, stageOf } from './workflow.js'
+import { reproductionBlock, routes, stagesFor, stageOf } from './workflow.js'
 import { digest, WorkflowError } from './store.js'
 
 const markdown = readFileSync(new URL('./skills/td-aidlc/SKILL.md', import.meta.url), 'utf8')
@@ -120,7 +120,7 @@ export function submissionCorrection(task, args) {
   const report = task.stageCalls.report
   if (!report) return
   const nextCall = { ...report }
-  for (const field of ['summary', 'implementation', 'test', 'release']) {
+  for (const field of ['summary', 'implementation', 'test', 'release', 'fulfillments']) {
     if (args[field] !== undefined) nextCall[field] = args[field]
   }
   const notice = `提交缺少 ${missingFields.join('、')}。当前阶段为 ${task.stage.id}，当前修订号为 ${task.revision}。请核对内容后使用 nextCall 重报。`
@@ -147,6 +147,15 @@ export function directive(snapshot, args, holds = {}, recovery) {
     artifactDirectory, readyUnits, repair, implementation, nextActions, learnings, qualityChecks,
     upstreamIssue, testEvidence, units, unitWave, artifacts, priorRequirements, requirementsInterview, projectKnowledge } = task
   const header = { taskId, title, stage: stage.id, revision, ...(stage.lightweight && { lightweight: true, route: task.route }) }
+  if (task.scopeChange) header.scopeChange = task.scopeChange
+  if (task.excludedPaths) header.excludedPaths = task.excludedPaths
+  if (task.recoveryChange) return { ...header, kind: 'recovery', change: task.recoveryChange, artifacts,
+    notice: task.planBlock ?? '核对变化影响，复核证据或移除失效来源，列出撤回的路径。批准后定向补做。',
+    nextCall: stageCalls.recover_change }
+  if (task.reassessment) return pageDirective({ ...header, kind: 'recompose', change: task.reassessment,
+    workflow: task.plan, artifacts, decisions: task.decisions, nextCall: stageCalls.recompose,
+    instruction: '核对实际产物、审批、退回和修订，逐维重新评分。只提出后续阶段的必要差异，逐项说明证据和影响。' }, args, header)
+  if (task.planBlock) return { ...header, kind: 'waiting', reason: 'risk', notice: task.planBlock }
   if (task.queue) {
     header.queueId = task.queueId
     header.position = task.queue.items.find(item => item.taskId === taskId).number
@@ -169,7 +178,7 @@ export function directive(snapshot, args, holds = {}, recovery) {
     return { ...header, kind: 'waiting', reason: 'reproduction_unavailable', reproduction,
       notice: reproduction.detail + '请核对目录或修订计划后重新运行复现检查。', tools }
   }
-  const preferredCall = tools.record_diagnosis ?? tools.begin_fix ?? task.retestCall ?? (reproduction?.outcome === 'unverified' ? nextActions?.[0]?.read
+  const preferredCall = task.baselineRequired ? tools.run_verification : tools.record_diagnosis ?? tools.begin_fix ?? task.retestCall ?? (reproduction?.outcome === 'unverified' ? nextActions?.[0]?.read
     : reproduction?.outcome === 'pending' ? tools.run_verification
     : unitWave?.landed && nextActions?.length ? nextActions[0].read
     : tools.complete_unit ?? tools.integrate_units ?? tools.dispatch_units ?? tools.discover_practices)
@@ -178,8 +187,9 @@ export function directive(snapshot, args, holds = {}, recovery) {
   const feedback = ['1.6', '2.5'].includes(stage.id) && task.decisions.findLast(item =>
     item.type === '回退阶段' || (item.stage === stage.id && ['要求修改', '阶段完成'].includes(item.type)))
   const revisionFeedback = feedback?.stage === stage.id && (feedback.comment || feedback.reason)
-  const step = { ...header, ...feedbackFields, kind: 'run_stage', triage: task.triage, reverseReport: task.reverseReport,
-    name: stage.name, rule: stage.rule, playbook, expressContext: task.expressContext,
+  const step = { ...header, ...feedbackFields, kind: 'run_stage', route: task.route,
+    workflow: { stages: task.plan.stages, fold: task.plan.fold, reuse: task.plan.reuse, depth: task.plan.depth, total: task.plan.total, high: task.plan.high, gates: task.plan.gates }, triage: task.triage, reverseReport: task.reverseReport,
+    name: stage.name, rule: stage.rule, playbook, ...(task.baselineRequired && { baselineRequired: true }), expressContext: task.expressContext,
     ...(stage.lightweight && { preparation: task.preparation, fixEvidence: task.fixEvidence, risk: task.risk, codingFeedback: task.codingFeedback }),
     request: task.request, automaticRepair: task.automaticRepair,
     writing, expectedTraceability, artifactDirectory, readyUnits, units, unitWave, repair, nextActions, reproduction, diagnosis: task.diagnosis,
@@ -198,7 +208,7 @@ export function directive(snapshot, args, holds = {}, recovery) {
     templates: writing.filter(file => file.required).map(({ name }) => ({ name, content: artifactTemplate(name, task) })),
     ...(writing.some(file => file.name === 'traceability.json') && stage.id !== '1.3' && {
       coverageRules: { OK: '填写本次产物名或支持的编号', 'N/A': '填写不适用原因',
-        Deferred: routes[task.route].slice(routes[task.route].findIndex(item => item.id === stage.id) + 1).map(item => item.id) },
+        Deferred: stagesFor(task).slice(stagesFor(task).findIndex(item => item.id === stage.id) + 1).map(item => item.id) },
     }),
     ...(Object.keys(holds).length && { holds }),
     ...(recovery && { recovery }),

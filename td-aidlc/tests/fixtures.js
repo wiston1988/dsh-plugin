@@ -81,3 +81,11 @@ export function domainMap(...ids) {
   const domains = ids.map(id => ({ id, name: ({ ordering: '订单', refund: '退款', login: '登录', marketing: '营销' })[id] ?? id, description: '管理对应业务' }))
   return ['# 领域地图', '```json', JSON.stringify({ domains }), '```'].join('\n')
 }
+
+export function assessment(route, authorization = '') {
+  const score = route === 'feature' ? 0.65 : 0.1
+  const keys = ['iae','csu','ve','r','ua']
+  return { project: 'brownfield', rationale: '已核对查询范围、调用方和回归命令。', authorization,
+    scores: Object.fromEntries(keys.map(key => [key, score])),
+    evidence: Object.fromEntries(keys.map(key => [key, '已核对订单接口和测试 ' + key])) }
+}

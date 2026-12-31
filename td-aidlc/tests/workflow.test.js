@@ -1,6 +1,10 @@
+import { compose } from '../composer.js'
+import { newTask } from '../task-queue.js'
+
+import { assessment } from './fixtures.js'
 import assert from 'node:assert/strict'
 import { appendFileSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtemp, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -172,12 +176,33 @@ async function harness(t, subagents = { getProvider: () => true, resolveMaxDepth
     })
     return result.isError ? { error: result.error.message } : result.value
   }
-  return { tools, run, full, send, guard, fileTool, answers, questions, logs, first, agent, verify, workspace, profileDir, restart: () => apply(context) }
+  // 阶段用例从一份已确认的任务快照开始。入口协议另用 send 和真实工具调用验证。
+  async function begin(command) {
+    const [, route, request] = /^\/(\w+) (.+)$/su.exec(command)
+    const store = createIntentStore(profileDir, context.logger)
+    const state = store.load(workspace)
+    const task = newTask({ title: Array.from(request).slice(0,48).join(''), request, route, plan: compose(route, assessment(route)) }, first.session.id)
+    task.revision = 1
+    task.history.push({ type: '启动任务', at: new Date().toISOString(), session: task.owner, source: '测试准备' })
+    store.commit(state, task)
+    return hooks.get('agent/pre-step')({ agent: first, messages: [], signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [] }))
+  }
+  return { tools, run, full, send, begin, guard, fileTool, answers, questions, logs, first, agent, verify, workspace, profileDir, restart: () => apply(context) }
 }
 
 function triageInput(call, mode = 'light', extra = {}) {
-  return { ...call, triage: { ...call.triage, mode, existing: '已核对入口与测试，现有实现未覆盖需求。',
+  return { ...call, ...(call.route && { assessment: assessment(call.route, call.request) }), triage: { ...call.triage, mode, existing: '已核对入口与测试，现有实现未覆盖需求。',
     precedent: '未发现冲突的领域决定。', summary: '按请求范围实施并验证。', ...extra } }
+}
+
+async function consult(h, text) {
+  await h.send(text)
+  const pending = (await h.run({ action: 'status' })).intake
+  if (pending) {
+    const closed = await h.run({ action: 'intake', requestId: pending.requestId, resolution: 'close', reason: '用户仅咨询' })
+    assert.equal(closed.kind, 'answered', text)
+  }
+  assert.equal((await h.run({ action: 'status' })).active, null)
 }
 
 async function triage(h, mode = 'light', task, owner) {
@@ -256,7 +281,7 @@ test('路线仅包含公司约定的阶段', () => {
     '2.1', '2.2', '2.3', '2.4', '2.5', '2.6', '2.7', '3.1',
   ])
   for (const route of Object.values(routes)) {
-    assert.deepEqual(route.flatMap(stage => stage.gate ?? []), route === routes.feature ? ['需求确认', '编码计划确认', '测试结果验收'] : [])
+    assert.deepEqual(route.flatMap(stage => stage.gate ?? []), [routes.feature, routes.refactor].includes(route) ? ['需求确认', '编码计划确认', '测试结果验收'] : [])
   }
 })
 
@@ -264,7 +289,7 @@ test('快速路线支持确认启动和斜杠启动，并按小型功能的验�
   const events = []
   const h = await redGreenHarness(t, events)
   const request = '给订单列表增加状态筛选'
-  const payload = { action: 'start', route: 'express', title: request, request }
+  const payload = { action: 'start', assessment: assessment('express'), route: 'express', title: request, request }
   assert.equal((await h.run(payload)).active, null)
   assert.equal(h.questions.at(-1).question, `启动快速路线：${request}？`)
   h.answers.push('开始')
@@ -278,12 +303,14 @@ test('快速路线支持确认启动和斜杠启动，并按小型功能的验�
   await h.send('/express ' + request, { source: 'user-question-reply' })
   assert.equal((await h.run({ action: 'status' })).active, null)
   await h.send('/express ' + request)
+  const preview = await h.run((await h.run({ action: 'next' })).triageCall)
+  const offered = await h.run(triageInput({ ...preview.proposeCall, route: 'express', title: request, request }, 'light', { category: 'enhancement' }))
+  await h.run(offered.nextCall)
   let task = (await h.run({ action: 'status' })).active
   assert.equal(task.route, 'express')
   assert.equal(task.request, request)
   assert.equal(task.decisions[0].source, '用户斜杠命令')
   assert.equal(h.questions.length, 3)
-  task = await skip(h, task)
   assert.equal(task.stage.id, '2.5')
   assert.equal(task.stage.gate, null)
   assert.match(h.guard({ name: 'write', arguments: { file_path: 'orders.js' } }), /当前阶段/)
@@ -303,7 +330,7 @@ test('快速路线支持确认启动和斜杠启动，并按小型功能的验�
 
 test('跳过非适用扫描，区分计划与编码，人工接受未验证后生成发布计划', async t => {
   const h = await harness(t)
-  const payload = { action: 'start', route: 'feature', title: '修复订单超时', request: '修复订单超时并验证回归。' }
+  const payload = { action: 'start', assessment: assessment('feature'), route: 'feature', title: '修复订单超时', request: '修复订单超时并验证回归。' }
   const unconfirmed = await h.run(payload)
   assert.equal(unconfirmed.active, null)
   assert.equal(unconfirmed.tasks.length, 0)
@@ -392,7 +419,7 @@ test('团队模板和需求编号校验通过后才登记产物并请求确认',
   const path = join(h.workspace, 'aidlc/memory/templates/requirements.md')
   await mkdir(dirname(path), { recursive: true })
   await writeFile(path, '# 公司需求模板\n\n## 业务目标\n\n## 验收条件\n')
-  await h.send('/feature 修复订单查询')
+  await h.begin('/feature 修复订单查询')
   const task = await toRequirements(h, (await h.run({ action: 'status' })).active)
   const status = (await h.run({ action: 'status' })).active
   assert.deepEqual(status.writing.find(rule => rule.name === 'requirements.md').headings, ['业务目标', '验收条件'])
@@ -411,7 +438,7 @@ test('团队模板和需求编号校验通过后才登记产物并请求确认',
 test('只读 Bash 允许查询当前分支和省略描述，逐段拒绝写入及提权', async t => {
   const h = await harness(t)
   h.answers.push('开始')
-  await h.run({ action: 'start', route: 'feature', title: '拆分服务', request: '拆分运营服务。' })
+  await h.run({ action: 'start', assessment: assessment('feature'), route: 'feature', title: '拆分服务', request: '拆分运营服务。' })
   const guard = args => h.guard({ name: 'bash', token: Symbol(), arguments: args })
   const repo = { command: `cd ${h.workspace}/source-service; ls -a; echo ===AGENTS===; head -80 AGENTS.md 2>/dev/null; echo ===CI===; cat .gitlab-ci.yml 2>/dev/null | head -60; echo ===build.sh===; cat build.sh; echo ===VERSION===; cat VERSION; echo ===branch===; git branch --show-current; git log --oneline -3; echo ===Makefile/scripts===; ls scripts; cat Dockerfile | head -30`, description: '盘点仓库' }
   const memory = { command: `ls ${h.workspace}/aidlc/memory 2>/dev/null; echo ===; head -60 ${h.workspace}/aidlc/memory/GLOSSARY-MAP.md 2>/dev/null; echo ===ADR===; ls ${h.workspace}/aidlc/memory/adr 2>/dev/null`, workdir: h.workspace }
@@ -431,7 +458,7 @@ test('只读 Bash 允许查询当前分支和省略描述，逐段拒绝写入�
 test('阶段结果提供当前修订和产物入口，产物经过正式提交校验', async t => {
   const h = await harness(t)
   h.answers.push('开始')
-  await h.run({ action: 'start', route: 'feature', title: '调整订单查询', request: '调整订单查询。' })
+  await h.run({ action: 'start', assessment: assessment('feature'), route: 'feature', title: '调整订单查询', request: '调整订单查询。' })
   const scan = await triage(h, 'full')
   assert.deepEqual(scan.readTools, ['grep', 'glob', 'read', 'readonly_bash'])
   assert.match(h.guard({ name: 'subagent' }), /analyze_reverse.*readonly_bash/)
@@ -477,7 +504,7 @@ test('阶段结果提供当前修订和产物入口，产物经过正式提交�
 
 test('阶段调用骨架随阶段和修订更新，格式问题一次退回且不触发审批', async t => {
   const h = await harness(t)
-  await h.send('/feature 调整订单查询')
+  await h.begin('/feature 调整订单查询')
   const pendingScan = await triage(h, 'full')
   const scan = await h.run({ ...pendingScan.stageCalls.analyze_reverse, scan: { reposPath: '.', paths: ['.'] } })
   assert.deepEqual(scan.writing.filter(file => file.required).map(file => file.name), scan.stage.files)
@@ -523,7 +550,7 @@ test('阶段调用骨架随阶段和修订更新，格式问题一次退回且�
 
 test('编码计划确认后仅接受当前修订的验证调用', async t => {
   const h = await harness(t)
-  await h.send('/feature 调整订单查询')
+  await h.begin('/feature 调整订单查询')
   const plan = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   assert.deepEqual(plan.writing.filter(file => file.required).map(file => file.name), plan.stage.files)
   assert.ok(plan.stageCalls.submit.implementation)
@@ -540,7 +567,7 @@ test('编码计划确认后仅接受当前修订的验证调用', async t => {
 
 test('领域设计一次报告无效追溯目标和缺少的上游功能需求，修正后可直接重提', async t => {
   const h = await harness(t)
-  await h.send('/feature 新增订单查询')
+  await h.begin('/feature 新增订单查询')
   const requirements = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.3')
   const requirementDocs = fixtureDocuments(requirements.stage)
   const requirementDoc = requirementDocs.find(file => file.name === 'requirements.md')
@@ -599,7 +626,7 @@ test('独立评审先阻止有明确问题的提交，再记录通过修改的�
       return { result: Promise.resolve({ stopReason: 'completed', structured: { findings: responses.shift() } }) }
     }),
   })
-  await h.send('/feature 修复订单查询')
+  await h.begin('/feature 修复订单查询')
   const task = await toRequirements(h, (await h.run({ action: 'status' })).active)
   const step = await h.run({ action: 'next' })
   const call = { ...step.nextCall, summary: '核对需求', artifacts: fixtureDocuments(task.stage) }
@@ -618,7 +645,7 @@ test('独立评审先阻止有明确问题的提交，再记录通过修改的�
 
 test('任务暂停后可恢复待确认状态并回退', async t => {
   const h = await harness(t)
-  await h.send('/feature 新增导出')
+  await h.begin('/feature 新增导出')
   let firstTask = await toRequirements(h, (await h.run({ action: 'status' })).active)
   assert.equal(firstTask.stage.id, '1.3')
   firstTask = await submit(h, firstTask)
@@ -627,7 +654,7 @@ test('任务暂停后可恢复待确认状态并回退', async t => {
   h.answers.push('暂停')
   await h.run({ action: 'pause' })
   h.answers.push('开始')
-  const second = await h.run({ action: 'start', route: 'feature', title: '登录修复', request: '修复登录问题。' })
+  const second = await h.run({ action: 'start', assessment: assessment('feature'), route: 'feature', title: '登录修复', request: '修复登录问题。' })
   assert.match((await h.run({ action: 'resume', taskId: firstTask.id })).error, /先暂停/)
   assert.notEqual(second.id, firstTask.id)
   h.answers.push('暂停')
@@ -653,7 +680,7 @@ test('任务暂停后可恢复待确认状态并回退', async t => {
 
 test('暂停确认服务失败时，只有当前对话的真人斜杠指令可以直接暂停', async t => {
   const h = await harness(t)
-  await h.send('/feature 修复订单过滤')
+  await h.begin('/feature 修复订单过滤')
   const task = (await h.run({ action: 'status' })).active
   h.answers.push(new Error('问答服务暂不可用'))
   assert.match((await h.run({ action: 'pause', taskId: task.id })).error, /发送 \/pause/)
@@ -674,7 +701,7 @@ test('暂停确认服务失败时，只有当前对话的真人斜杠指令可�
 test('同日同名的新任务使用不同目录并各自保留任务编号', async t => {
   const h = await harness(t)
   const command = '/feature 给订单列表增加状态筛选'
-  await h.send(command)
+  await h.begin(command)
   const first = (await h.run({ action: 'status' })).active
   assert.match(first.intentDirectory, /^\d{6}-给订单列表增加状态筛选$/)
   h.answers.push('暂停')
@@ -683,7 +710,7 @@ test('同日同名的新任务使用不同目录并各自保留任务编号', as
   const occupied = join(folder, `${first.intentDirectory}-2`)
   await mkdir(occupied)
   await writeFile(join(occupied, 'notes.md'), '已有文件')
-  await h.send(command)
+  await h.begin(command)
   const status = await h.run({ action: 'status' })
   assert.equal(status.active.intentDirectory, `${first.intentDirectory}-3`)
   assert.notEqual(status.active.id, first.id)
@@ -697,7 +724,7 @@ test('同日同名的新任务使用不同目录并各自保留任务编号', as
 
 test('新版状态按任务中记载的目录恢复和写入产物', async t => {
   const h = await harness(t)
-  await h.send('/feature 修复订单查询')
+  await h.begin('/feature 修复订单查询')
   const task = (await h.run({ action: 'status' })).active
   h.answers.push('暂停')
   await h.run({ action: 'pause' })
@@ -721,7 +748,7 @@ test('新版状态按任务中记载的目录恢复和写入产物', async t => 
 test('改动待审批产物会使旧审批失效', async t => {
   const h = await harness(t)
   h.answers.push('开始')
-  let task = await h.run({ action: 'start', route: 'feature', title: '修复请求', request: '修复请求。' })
+  let task = await h.run({ action: 'start', assessment: assessment('feature'), route: 'feature', title: '修复请求', request: '修复请求。' })
   task = await toRequirements(h, task)
   task = await submit(h, task)
   await writeFile(join(h.workspace, task.pending.files[0]), '未经审批的变更')
@@ -736,7 +763,7 @@ test('从 Git 检出接续已确认任务，保留审计并校验阶段产物', 
   const first = await harness(t)
   const second = await harness(t)
   git(first, 'init', '-q')
-  await first.send('/feature 修复订单导出')
+  await first.begin('/feature 修复订单导出')
   const requirements = await toRequirements(first, (await first.run({ action: 'status' })).active)
   first.answers.push('确认并继续')
   const plan = await advanceTo(first, await submit(first, requirements), '2.5')
@@ -771,7 +798,7 @@ test('从 Git 检出接续已确认任务，保留审计并校验阶段产物', 
 
 test('当前副本从已提交状态补写缺失的审计分片', async t => {
   const h = await harness(t)
-  await h.send('/feature 修复订单导出')
+  await h.begin('/feature 修复订单导出')
   const first = (await h.run({ action: 'status' })).active
   const audit = join(h.workspace, 'aidlc', 'intents', first.intentDirectory, 'audit')
   const [shard] = await readdir(audit)
@@ -793,7 +820,7 @@ test('子仓库编码计划在审批前校验文件，并提示如何留在流�
   const added = 'portal/core/test/orders.test.js'
   await projectFile(h, 'portal/' + modified, '原实现\n')
   await projectFile(h, 'portal/' + deleted, '旧文件\n')
-  await h.send('/feature 修复订单查询')
+  await h.begin('/feature 修复订单查询')
   const scan = await toRequirements(h, (await h.run({ action: 'status' })).active)
   const task = await advanceTo(h, scan, '2.5')
   const { checks } = fixtureImplementation(task)
@@ -841,7 +868,7 @@ test('未能复用知识库时仍用扫描仓库提示路径，并支持显式�
   git(h, '-C', 'portal', 'add', path)
   git(h, '-C', 'portal', 'commit', '-qm', '提交原实现')
   await projectFile(h, 'portal/' + path, '本地改动\n')
-  await h.send('/feature 修复订单查询')
+  await h.begin('/feature 修复订单查询')
   const start = await triage(h, 'full')
   const scan = await h.run({ action: 'check_codekb', revision: start.revision, scan: { reposPath: 'portal', paths: [path] } })
   const task = await advanceTo(h, scan, '2.5')
@@ -861,7 +888,7 @@ test('仓库知识库在代码与范围吻合时自动复用，其他范围和�
   git(h, 'add', 'orders', 'auth')
   git(h, 'commit', '-qm', '添加源码')
   const check = (task, paths) => h.run({ action: 'check_codekb', revision: task.revision, scan: { reposPath: '.', paths } })
-  await h.send('/feature 增加订单过滤')
+  await h.begin('/feature 增加订单过滤')
   const first = await check(await triage(h, 'full'), ['orders'])
   assert.match(first.notice, /analyze_reverse/)
   const scanned = await submit(h, first)
@@ -872,7 +899,7 @@ test('仓库知识库在代码与范围吻合时自动复用，其他范围和�
   git(h, 'commit', '-qm', '保存逆向分析')
   h.answers.push('暂停')
   await h.run({ action: 'pause' })
-  await h.send('/feature 修复角色权限')
+  await h.begin('/feature 修复角色权限')
   const unmatched = await check(await triage(h, 'full'), ['auth'])
   assert.equal(unmatched.stage.id, '1.1')
   await projectFile(h, 'orders/list.js', 'export const orders = [1]\n')
@@ -900,7 +927,7 @@ test('插件只在专属配置目录写入本机身份，并忽略旧快照', as
   await writeFile(oldSnapshot, '旧快照无需解析')
   await writeFile(join(legacy, 'profile-id'), '旧身份')
   assert.deepEqual((await h.run({ action: 'status' })).tasks, [])
-  await h.send('/express 增加订单状态筛选')
+  await h.begin('/express 增加订单状态筛选')
   const { active } = await h.run({ action: 'status' })
   assert.equal(active.route, 'express')
   const config = join(h.profileDir, 'td-aidlc')
@@ -911,8 +938,8 @@ test('插件只在专属配置目录写入本机身份，并忽略旧快照', as
 })
 
 test('同一修订只能提交一次任务状态', async t => {
-  const { profileDir, workspace, send, run } = await harness(t)
-  await send('/feature 增加订单状态筛选')
+  const { profileDir, workspace, begin, run } = await harness(t)
+  await begin('/feature 增加订单状态筛选')
   const { active } = await run({ action: 'status' })
   const store = createIntentStore(profileDir, { warn: () => {} })
   const first = store.load(workspace)
@@ -927,7 +954,7 @@ test('同一修订只能提交一次任务状态', async t => {
 test('feature 逐阶段通过，真实前台证据可提交为通过', async t => {
   const h = await harness(t)
   h.answers.push('开始')
-  let task = await h.run({ action: 'start', route: 'feature', title: '新增导出', request: '按权限导出订单。' })
+  let task = await h.run({ action: 'start', assessment: assessment('feature'), route: 'feature', title: '新增导出', request: '按权限导出订单。' })
   const completed = []
   async function withInteractionCoverage(stage, target) {
     const id = 'UX1.1.1'
@@ -998,31 +1025,32 @@ test('feature 逐阶段通过，真实前台证据可提交为通过', async t =
     path === join(intentRoot, 'inception', 'reverse-engineering', 'business-overview.md')))
 })
 
-test('只有真人发送路线和任务才直接启动，启动后需求仍须确认', async t => {
+test('指定路线仍经真人原文、五维评估和启动授权，重复消息不重启', async t => {
   const h = await harness(t)
-  await h.send('/feature')
-  await h.send('/feature 给订单增加导出', { source: 'user-question-reply' })
-  await h.send('/feature 给订单增加导出', { admit: false })
+  const text = '/feature 给订单增加导出'
+  await h.send(text, { source: 'user-question-reply' })
+  await h.send(text, { admit: false })
+  assert.equal((await h.run({ action: 'status' })).intake, undefined)
+  await h.send(text, { id: 'feature-1' })
   assert.equal((await h.run({ action: 'status' })).active, null)
-  await h.send('/feature 给订单增加导出', { id: 'feature-1' })
-  let task = (await h.run({ action: 'status' })).active
-  assert.equal(task.route, 'feature')
+  const preview = await h.run((await h.run({ action: 'next' })).triageCall)
+  assert.equal(preview.requestedRoute, 'feature')
+  const call = triageInput({ ...preview.proposeCall, title: '订单', route: 'feature' }, 'light', { category: 'enhancement' })
+  assert.match((await h.run({ ...call, assessment: undefined })).error, /五维/)
+  const proposal = await h.run(call)
+  h.answers.push('开始')
+  let task = await h.run(proposal.nextCall)
   assert.equal(task.request, '给订单增加导出')
   assert.equal(task.decisions[0].source, '用户斜杠命令')
-  assert.equal(h.questions.length, 0)
-  await h.send('/feature 修登录超时')
+  assert.equal(task.stage.id, '1.1')
+  assert.equal(task.stage.optional, false)
+  assert.equal(h.questions.length, 1)
+  await h.send(text, { id: 'feature-1' })
   assert.equal((await h.run({ action: 'status' })).active.id, task.id)
-  h.answers.push('暂停')
-  await h.run({ action: 'pause' })
-  await h.send('/feature 给订单增加导出', { id: 'feature-1' })
-  assert.equal((await h.run({ action: 'status' })).active, null)
-  await h.send('/feature 修登录超时')
-  task = (await h.run({ action: 'status' })).active
-  assert.equal(task.route, 'feature')
-  task = await toRequirements(h, task)
+  task = await submit(h, task)
+  task = await submit(h, task)
   task = await submit(h, task)
   assert.equal(task.stage.id, '1.3')
-  assert.equal(h.questions.length, 2)
   assert.ok(task.pending)
 })
 
@@ -1032,7 +1060,7 @@ test('编码门禁校验原生写入、PTC 子调用和计划摘要', async t =>
   const edit = { name: 'edit', arguments: { file_path: target } }
   const patch = { name: 'apply_patch', arguments: { input: `*** Begin Patch\n*** Add File: ${target}\n+修复\n*** End Patch` } }
   assert.equal(h.guard(patch), undefined)
-  await h.send('/feature 修复订单')
+  await h.begin('/feature 修复订单')
   let task = await toRequirements(h, (await h.run({ action: 'status' })).active)
   task = await advanceTo(h, task, '2.5')
   task = await submit(h, task, { implementation: { ...fixtureImplementation(task), paths: [target] } })
@@ -1087,7 +1115,7 @@ test('阶段检查在审批前执行，阻断报告留存且警告不妨碍通�
     await projectFile(h, `aidlc/sensors/aidlc-${id}.md`,
       ['---', ...Object.entries(manifest).map(([key, value]) => `${key}: ${JSON.stringify(value)}`), '---', ''].join('\n'))
   }
-  await h.send('/feature 修复订单')
+  await h.begin('/feature 修复订单')
   let task = await toRequirements(h, (await h.run({ action: 'status' })).active)
   for (const [checkState, outcome] of [['failed', '失败'], ['unavailable', '未验证']]) {
     state = checkState
@@ -1117,7 +1145,7 @@ test('阶段引用独立 Sensor，写入检查只提示，门禁检查可阻断'
   await projectFile(h, binding, '---\nsensors:\n  - write-note\n  - gate-check\n  - other-file\n---\n')
   await projectFile(h, 'aidlc/sensors/aidlc-write-note.md', manifest('write-note', 'write', '*.md'))
   await projectFile(h, 'aidlc/sensors/aidlc-other-file.md', manifest('other-file', 'gate', '*.json'))
-  await h.send('/feature 修复订单')
+  await h.begin('/feature 修复订单')
   const practices = await triage(h)
   const discovered = await h.run(practices.stageCalls.discover_practices)
   const receipt = await h.run({ ...discovered.stageCalls.report, summary: '已核对实践。', artifacts: fixtureDocuments(discovered.stage) })
@@ -1136,7 +1164,7 @@ test('阶段引用独立 Sensor，写入检查只提示，门禁检查可阻断'
 
 test('阶段观察随产物保留，可复用纠正在重新审批前单独确认', async t => {
   const h = await harness(t)
-  await h.send('/feature 修复订单')
+  await h.begin('/feature 修复订单')
   let task = await toRequirements(h, (await h.run({ action: 'status' })).active)
   const diary = join(h.workspace, task.memoryPath)
   assert.match(await readFile(diary, 'utf8'), /## 取舍/)
@@ -1180,7 +1208,7 @@ test('独立记录经验无需研发任务，已有任务的状态也保持原�
   const contents = await readFile(project, 'utf8')
   assert.match(contents, /^## 测试约定\n\n<!-- td-aidlc-learning: [\dTZ:.\-]+ -->\n- 订单查询要覆盖多租户隔离。\n$/)
 
-  await h.send('/feature 支持按条件导出')
+  await h.begin('/feature 支持按条件导出')
   const before = (await h.run({ action: 'status' })).active
   assert.equal(before.learnings[0].text, learning.text)
   const teamRule = { topic: '通用约定', text: '导出任务共用批量处理组件。' }
@@ -1208,7 +1236,7 @@ test('手写 Markdown 经验可复用，新经验追加到对应话题', async t
   const result = await h.run({ action: 'remember', learning })
   assert.match(result.notice, /aidlc\/memory\/project\.md/)
   assert.match(await readFile(project, 'utf8'), /```\n\n<!-- td-aidlc-learning: [\dTZ:.\-]+ -->\n- 覆盖退款场景。\n    包括部分退款。\n\n## 禁止事项/)
-  await h.send('/feature 支持按条件导出')
+  await h.begin('/feature 支持按条件导出')
   const { learnings } = (await h.run({ action: 'status' })).active
   assert.deepEqual(new Set(learnings.map(item => item.text)), new Set([
     '优先使用共享测试数据。', '禁止提交真实客户数据。', learning.text,
@@ -1217,7 +1245,7 @@ test('手写 Markdown 经验可复用，新经验追加到对应话题', async t
 
 test('确认的长期做法供新任务读取，拒绝的经验不会写入', async t => {
   const h = await harness(t)
-  await h.send('/feature 修复订单')
+  await h.begin('/feature 修复订单')
   let task = await toRequirements(h, (await h.run({ action: 'status' })).active)
   h.answers.push({ choice: '要求修改', comment: '订单相关验收统一补一条多租户回归。' })
   task = await submit(h, task)
@@ -1236,7 +1264,7 @@ test('确认的长期做法供新任务读取，拒绝的经验不会写入', as
   h.answers.push('暂停')
   await h.run({ action: 'pause' })
   h.restart()
-  await h.send('/feature 支持按条件导出')
+  await h.begin('/feature 支持按条件导出')
   const next = (await h.run({ action: 'status' })).active
   assert.equal(next.learnings.length, 1)
   assert.equal(next.learnings[0].scope, 'team')
@@ -1281,7 +1309,7 @@ test('并行子 Agent 在第一批同时运行，按批准范围合入后才放�
   git(h, 'init', '-q')
   git(h, 'add', 'service-a/first.txt')
   git(h, 'commit', '-qm', '初始化工作树基线')
-  await h.send('/feature 新增订单')
+  await h.begin('/feature 新增订单')
   let task = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.6')
   const unitArtifacts = sliceDocuments(task.stage, [fixtureUnit('U1'), fixtureUnit('U2'), fixtureUnit('U3', ['U1', 'U2'])])
   task = await submit(h, task, { artifacts: unitArtifacts })
@@ -1357,7 +1385,7 @@ test('并行子 Agent 在第一批同时运行，按批准范围合入后才放�
 
 test('自动回退用真实失败证据、复用编码计划并保留三次回退记录', async t => {
   const h = await harness(t)
-  await h.send('/feature 修复订单')
+  await h.begin('/feature 修复订单')
   let task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.7')
   const failure = { category: 'code', diagnosis: '过滤分支错误。', fix: '修复分支。', impact: '订单查询。' }
   assert.match((await submit(h, task, { test: { outcome: 'failed', failure } })).error, /未验证/)
@@ -1390,7 +1418,7 @@ test('自动回退用真实失败证据、复用编码计划并保留三次回�
 test('验证失败不能被其他目标覆盖，代码变更会使待验收和发布依据失效', async t => {
   const h = await harness(t)
   const source = await projectFile(h, 'src/orders.js', '旧代码\n')
-  await h.send('/feature 修复订单')
+  await h.begin('/feature 修复订单')
   let task = await toRequirements(h, (await h.run({ action: 'status' })).active)
   task = await advanceTo(h, task, '2.5')
   const implementation = fixtureImplementation(task)
@@ -1439,7 +1467,7 @@ test('验证失败不能被其他目标覆盖，代码变更会使待验收和�
 
 test('关闭自动修复后业务代码故障需要真人明确同意定向回退', async t => {
   const h = await harness(t)
-  await h.send('/feature 修复订单')
+  await h.begin('/feature 修复订单')
   let task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.7')
   h.answers.push('恢复逐次确认')
   task = await h.run({ action: 'set_repair_mode', automatic: false, revision: task.revision })
@@ -1460,7 +1488,7 @@ test('原阶段修订只重新授权差异并保留其他检查的通过证据',
   const h = await harness(t)
   await projectFile(h, 'src/new_test.go', '测试源码\n')
   const oldFile = await projectFile(h, 'src/old_handler.go', '原服务\n')
-  await h.send('/feature 修复订单')
+  await h.begin('/feature 修复订单')
   let task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   const implementation = fixtureImplementation(task)
   implementation.paths.push('src/old_handler.go')
@@ -1500,7 +1528,7 @@ test('环境阻塞停留在当前阶段，单个诊断最多自动重跑两次',
     return { results: [{ result: { isError: false, value: { kind: 'foreground', cwd: workdir, exitCode: environmentBlocked ? 1 : 0,
       stderr: { text: environmentBlocked ? 'No compiler is provided in this environment' : '' } } } }] }
   })
-  await h.send('/feature 修复订单')
+  await h.begin('/feature 修复订单')
   let task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.7')
   environmentBlocked = true
   task = await h.verify(task, 1, 'regression')
@@ -1547,7 +1575,7 @@ test('验证只在沙箱明确拒绝后对原命令和目录申请单次提权',
           stderr: { text: 'cache: permission denied' } } } }] }
       })
       await projectFile(h, 'backend/main.js', '原始内容')
-      await h.send('/feature 修复订单')
+      await h.begin('/feature 修复订单')
       const planning = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
       const implementation = fixtureImplementation(planning)
       const check = implementation.checks.find(check => check.id === 'regression')
@@ -1578,7 +1606,7 @@ test('验证只在沙箱明确拒绝后对原命令和目录申请单次提权',
 
 test('真实失败经两次人工决定后仍以失败状态进入发布计划', async t => {
   const h = await harness(t)
-  await h.send('/feature 修复订单')
+  await h.begin('/feature 修复订单')
   let task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.7')
   task = await h.verify(task, 1, 'regression')
   const failedCall = task.verification[0].callId
@@ -1604,7 +1632,7 @@ test('长验证回执保留可解析的阶段和修订，完整回执可分页�
       stdout: { text: '完整验证输出\n'.repeat(1200) },
       stderr: { text: '完整错误流\n'.repeat(1200) } } } }] }
   })
-  await h.send('/feature 修复订单')
+  await h.begin('/feature 修复订单')
   let task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   const implementation = fixtureImplementation(task)
   for (let i = 0; i < 13; i++) implementation.checks.push({ id: 'check-' + i, target: '回执检查', command: 'npm test' })
@@ -1621,7 +1649,7 @@ test('长验证回执保留可解析的阶段和修订，完整回执可分页�
 
 test('审批等待超时后保留原计划并可重新打开确认卡', async t => {
   const h = await harness(t)
-  await h.send('/feature 修复订单')
+  await h.begin('/feature 修复订单')
   let task = await toRequirements(h, (await h.run({ action: 'status' })).active)
   task = await advanceTo(h, task, '2.5')
   h.answers.push(Object.assign(new Error('审批等待超时'), { code: 'ASK_TIMED_OUT' }))
@@ -1641,10 +1669,12 @@ test('审批等待超时后保留原计划并可重新打开确认卡', async t 
 
 test('研发指引随会话恢复，长模板分段读取，重复提交不会重复审批', async t => {
   const h = await harness(t)
-  assert.equal((await h.send('你好')).messages.length, 1)
+  await consult(h, '你好')
   assert.equal((await h.send('请修复登录问题')).messages.at(-1).source.name, 'td-aidlc')
   assert.equal((await h.run({ action: 'next' })).kind, 'start')
-  await h.send('/feature 修复登录')
+  const preview = await h.run((await h.run({ action: 'next' })).triageCall)
+  await h.run({ ...preview.closeCall, reason: '先不实施' })
+  await h.begin('/feature 修复登录')
   await triage(h, 'full')
   const first = await h.run({ action: 'next' })
   assert.deepEqual(await h.run({ action: 'next' }), first)
@@ -1693,7 +1723,7 @@ test('研发指引随会话恢复，长模板分段读取，重复提交不会�
 test('功能开发按工作单元提交实施范围，获批后可自行补充文件并保留变更基线', async t => {
   const h = await harness(t)
   await projectFile(h, 'shared/config.js', '原配置')
-  await h.send('/feature 迁移运营服务')
+  await h.begin('/feature 迁移运营服务')
   const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   const plan = await h.run({ action: 'next' })
   assert.equal(plan.stage, '2.5')
@@ -1731,7 +1761,7 @@ test('功能开发按工作单元提交实施范围，获批后可自行补充�
 
 test('需求访谈直接写入文件，恢复后沿用原答并回退到已审批的需求', async t => {
   const h = await harness(t)
-  await h.send('/feature 支持部分取消')
+  await h.begin('/feature 支持部分取消')
   const original = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.3')
   const next = () => h.run({ action: 'next' })
   let step = await next()
@@ -1808,7 +1838,7 @@ test('需求访谈直接写入文件，恢复后沿用原答并回退到已审�
   assert.match(await readFile(join(h.workspace, adr.path), 'utf8'), /取消按商品记录/)
 
   await h.send('/pause')
-  await h.send('/feature 更新退款说明')
+  await h.begin('/feature 更新退款说明')
   const secondTask = (await h.run({ action: 'status' })).active
   assert.notEqual(secondTask.id, original.id)
   await toRequirements(h, secondTask)
@@ -1834,7 +1864,7 @@ test('需求事实使用独立只读子代理，其他阶段不能调用访谈�
     }),
   }
   h = await harness(t, subagents)
-  await h.send('/feature 修改订单状态显示')
+  await h.begin('/feature 修改订单状态显示')
   const scan = (await h.run({ action: 'status' })).active
   assert.match((await h.run({ action: 'research_requirements', taskId: scan.id, revision: scan.revision,
     fact: '允许已发货订单取消吗' })).error, /当前 1.3/)
@@ -1860,7 +1890,7 @@ test('逆向协作先扫描再综合，两个子代理使用同一工作区的�
     },
   }
   h = await harness(t, provider)
-  await h.send('/feature 抽取模块')
+  await h.begin('/feature 抽取模块')
   await triage(h, 'full')
   const before = await h.run({ action: 'next' })
   const call = { ...before.tools.analyze_reverse, scan: { reposPath: '.', paths: ['.'] } }
@@ -1874,7 +1904,7 @@ test('逆向协作先扫描再综合，两个子代理使用同一工作区的�
 
 test('编码计划预检一次列出历史范围、目录和命令问题且不触发审批', async t => {
   const h = await harness(t)
-  await h.send('/feature 修复验证配置')
+  await h.begin('/feature 修复验证配置')
   const plan = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   await projectFile(h, 'source-service/internal/handler.go', 'package internal')
   const step = await h.run({ action: 'next' })
@@ -1892,7 +1922,7 @@ test('编码计划预检一次列出历史范围、目录和命令问题且不�
 
 test('细化原型按当前会话和显式阶段跳过，参数纠错不计入拒绝次数', async t => {
   const h = await harness(t)
-  await h.send('/feature 拆分运营服务')
+  await h.begin('/feature 拆分运营服务')
   const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.4')
   const step = await h.run({ action: 'next' })
   const skip = { action: 'report', outcome: 'skip', stage: '1.4', reason: '未改变界面或接口交互。' }
@@ -1924,7 +1954,7 @@ test('细化原型按当前会话和显式阶段跳过，参数纠错不计入�
 
 test('提交和跳过独立计数，查询不重置，第二次拒绝停止且只有真人能放弃本次尝试', async t => {
   const h = await harness(t)
-  await h.send('/feature 修复登录')
+  await h.begin('/feature 修复登录')
   await triage(h, 'full')
   const step = await h.run({ action: 'next' })
   const bad = { ...step.nextCall, artifacts: [], summary: '缺少产物' }
@@ -1954,7 +1984,7 @@ test('提交和跳过独立计数，查询不重置，第二次拒绝停止且�
 
 test('审批挂起后重报只返回审批入口，不重新评审或消耗拒绝次数', async t => {
   const h = await harness(t)
-  await h.send('/feature 修复登录')
+  await h.begin('/feature 修复登录')
   const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.3')
   const step = await h.run({ action: 'next' })
   const call = { ...step.nextCall, summary: '确认需求', artifacts: fixtureDocuments(task.stage) }
@@ -1974,7 +2004,7 @@ test('审批挂起后重报只返回审批入口，不重新评审或消耗拒�
 
 test('审批打开后外部编辑会触发重新评审，旧回答不能批准新内容', async t => {
   const h = await harness(t)
-  await h.send('/feature 修复查询')
+  await h.begin('/feature 修复查询')
   const task = await toRequirements(h, (await h.run({ action: 'status' })).active)
   const path = join(h.workspace, task.artifactDirectory, 'requirements.md')
   h.answers.push(question => {
@@ -1996,7 +2026,7 @@ test('审批打开后外部编辑会触发重新评审，旧回答不能批准�
 
 test('2.5 按问题连续计数并同时检查多个验证字段', async t => {
   const h = await harness(t)
-  await h.send('/feature 更新接口')
+  await h.begin('/feature 更新接口')
   const plan = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   const step = await h.run({ action: 'next' })
   for (const doc of fixtureDocuments(plan.stage)) await projectFile(h, join(step.artifactDirectory, doc.name), doc.content)
@@ -2015,7 +2045,7 @@ test('2.5 按问题连续计数并同时检查多个验证字段', async t => {
 
 test('2.5 超过十二个文件仍可派发且验证目标必须有效', async t => {
   const h = await harness(t)
-  await h.send('/feature 服务迁移')
+  await h.begin('/feature 服务迁移')
   const plan = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   const step = await h.run({ action: 'next' })
   const unit = { id: 'U1', assignment: '迁移', paths: Array.from({ length: 17 }, (_, i) => 'src/' + i + '.go') }
@@ -2033,14 +2063,14 @@ test('2.5 超过十二个文件仍可派发且验证目标必须有效', async t
 
 test('旧格式进行中任务保留原文件且不占用新工作区', async t => {
   const h = await harness(t)
-  await h.send('/feature 旧任务')
+  await h.begin('/feature 旧任务')
   const task = (await h.run({ action: 'status' })).active
   const path = join(h.workspace, 'aidlc/intents', task.intentDirectory, 'aidlc-state.md')
-  const old = (await readFile(path, 'utf8')).replace('td-aidlc-state:2', 'td-aidlc-state:1')
+  const old = (await readFile(path, 'utf8')).replace('td-aidlc-state:3', 'td-aidlc-state:1')
   await writeFile(path, old)
   h.restart()
   assert.equal((await h.run({ action: 'next' })).kind, 'start')
-  await h.send('/feature 新任务')
+  await h.begin('/feature 新任务')
   const next = (await h.run({ action: 'status' })).active
   assert.notEqual(next.id, task.id)
   assert.equal(await readFile(path, 'utf8'), old)
@@ -2050,7 +2080,7 @@ test('同批次大范围迁移单元保留完整派发范围', async t => {
   const h = await harness(t)
   git(h, 'init', '-q')
   git(h, 'commit', '--allow-empty', '-qm', '初始版本')
-  await h.send('/feature 拆分服务')
+  await h.begin('/feature 拆分服务')
   let task = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.6')
   const artifacts = sliceDocuments(task.stage, [fixtureUnit('U1'), fixtureUnit('U2'), fixtureUnit('U3')])
   task = await advanceTo(h, await submit(h, task, { artifacts }), '2.5')
@@ -2071,7 +2101,7 @@ test('同批次大范围迁移单元保留完整派发范围', async t => {
 
 test('文件门禁拒绝未决题、空白分析、无依据的免访谈和重复编号', async t => {
   const h = await harness(t)
-  await h.send('/feature 调整订单取消规则')
+  await h.begin('/feature 调整订单取消规则')
   const task = await toRequirements(h, (await h.run({ action: 'status' })).active)
   const docs = fixtureDocuments(task.stage)
   const file = docs.find(doc => doc.name.endsWith('-questions.md'))
@@ -2105,7 +2135,7 @@ test('文件门禁拒绝未决题、空白分析、无依据的免访谈和重�
 
 test('审批退回后仍可直接改写澄清文件，重新确认前拒绝旧的未决结论', async t => {
   const h = await harness(t)
-  await h.send('/feature 调整订单取消规则')
+  await h.begin('/feature 调整订单取消规则')
   const task = await toRequirements(h, (await h.run({ action: 'status' })).active)
   h.answers.push({ choice: '要求修改', comment: '改为允许部分取消。' })
   await submit(h, task)
@@ -2125,7 +2155,7 @@ test('已启用的独立需求评审失败时不发起审批', async t => {
     getProvider: () => true, resolveMaxDepth: () => 1,
     startActivation: withPractices(async () => ({ result: Promise.resolve({ stopReason: 'failed' }) })),
   })
-  await h.send('/feature 调整订单取消规则')
+  await h.begin('/feature 调整订单取消规则')
   const task = await toRequirements(h, (await h.run({ action: 'status' })).active)
   assert.match((await submit(h, task)).error, /独立评审未取得有效结果/)
   assert.equal(h.questions.length, 1)
@@ -2135,7 +2165,7 @@ test('已启用的独立需求评审失败时不发起审批', async t => {
 
 test('缺少轮次和依赖的访谈文件不得绕过原生问答与提交校验', async t => {
   const h = await harness(t)
-  await h.send('/feature 取消订单')
+  await h.begin('/feature 取消订单')
   const task = await toRequirements(h, (await h.run({ action: 'status' })).active)
   const step = await h.run({ action: 'next' })
   const docs = fixtureDocuments(task.stage)
@@ -2155,7 +2185,7 @@ test('自定义访谈模板保留文件检查章节，超长材料仍交付独�
       return { result: Promise.resolve({ stopReason: 'completed', structured: { findings: [] } }) }
     }),
   })
-  await h.send('/feature 修改查询')
+  await h.begin('/feature 修改查询')
   const task = await toRequirements(h, (await h.run({ action: 'status' })).active)
   const name = 'requirements-analysis-questions.md'
   await projectFile(h, 'aidlc/memory/templates/' + name, '## 渠道约束\n')
@@ -2207,7 +2237,7 @@ test('混合并行直接写入原工作区和独立工作树，保留暂存区�
   await projectFile(h, 'aidlc/memory/domains/ordering/adr/0001-a.md', '# 仅订单可见的约束')
   await projectFile(h, 'aidlc/memory/domains/refund/adr/0001-a.md', '# 仅退款可见的约束')
   await projectFile(h, 'aidlc/memory/adr/0001-a.md', '# 全局约束正文')
-  await h.send('/feature 拆分项目')
+  await h.begin('/feature 拆分项目')
   let task = await advanceTo(h, await triage(h, 'full'), '1.6')
   assert.deepEqual(calls.slice(0, 7), ['逆向开发扫描', '逆向架构综合', '发布工程实践发现', '质量实践核查', '开发实践核查', '安全实践核查', '发布工程实践综合'])
   const artifacts = sliceDocuments(task.stage, [fixtureUnit('U1', [], ['ordering']), fixtureUnit('U2', [], ['refund'])])
@@ -2254,7 +2284,7 @@ test('子代理调用失败只重试一次，真人授权接管后才开放写�
     attempts++
     throw new Error('模拟调用故障')
   } })
-  await h.send('/feature 修复入口')
+  await h.begin('/feature 修复入口')
   let task = await advanceTo(h, await toRequirements(h, (await h.run({ action: 'status' })).active), '2.6')
   const edit = { name: 'write', arguments: { file_path: 'entry.js' } }
   assert.match(h.guard(edit), /接管授权/)
@@ -2297,7 +2327,7 @@ test('未完成评审保留版本与接受风险记录，发布评审能从源�
     }
     return fixtureAgent(args)
   } })
-  await h.send('/feature 迁移配置')
+  await h.begin('/feature 迁移配置')
   h.answers.push('接受未评审风险继续')
   let task = await h.full(await advanceTo(h, await toRequirements(h, (await h.run({ action: 'status' })).active), '2.6'))
   assert.equal(attempts, 2)
@@ -2325,7 +2355,7 @@ test('明确的编码失败等待用户决定，选择重试后保留原工作�
     assert.equal(await readFile(join(args.cwd, 'partial.txt'), 'utf8'), '已经完成的部分')
     return fixtureAgent(args)
   } })
-  await h.send('/feature 重试编码')
+  await h.begin('/feature 重试编码')
   let task = await advanceTo(h, await toRequirements(h, (await h.run({ action: 'status' })).active), '2.6')
   task = await h.run(task.stageCalls.dispatch_units)
   assert.equal(task.kind, 'waiting')
@@ -2344,7 +2374,7 @@ test('批次验证失败时重复合入不会重新评审或重跑，恢复成�
     return { results: [{ result: { isError: false, value: { kind: 'foreground', cwd: args.workdir,
       exitCode: ++commands === 1 ? 1 : 0 } } }] }
   })
-  await h.send('/feature 验证批次恢复')
+  await h.begin('/feature 验证批次恢复')
   let task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.6')
   task = await h.run(task.stageCalls.dispatch_units)
   task = await h.run(task.stageCalls.integrate_units)
@@ -2369,7 +2399,7 @@ test('超长发布计划交付可读快照，独立评审暂停时不会生成�
     attempts.push(path)
     throw new Error('发布评审服务不可用')
   } })
-  await h.send('/feature 核对长发布计划')
+  await h.begin('/feature 核对长发布计划')
   let task = await advanceTo(h, await toRequirements(h, (await h.run({ action: 'status' })).active), '2.7')
   task = await h.verify(task)
   h.answers.push('确认并继续')
@@ -2391,7 +2421,7 @@ test('超长发布计划交付可读快照，独立评审暂停时不会生成�
 
 test('会话回归：需求提交修复旧问题后出现新问题不暂停', async t => {
   const h = await harness(t)
-  await h.send('/feature 修复登录')
+  await h.begin('/feature 修复登录')
   const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.3')
   const step = await h.run({ action: 'next' })
   const report = artifacts => h.run({ ...step.nextCall, artifacts, summary: '确认需求' })
@@ -2407,7 +2437,7 @@ test('会话回归：需求提交修复旧问题后出现新问题不暂停', as
 
 test('会话回归：真人继续提交一次解除暂停，保留校验', async t => {
   const h = await harness(t)
-  await h.send('/feature 修复登录')
+  await h.begin('/feature 修复登录')
   await triage(h, 'full')
   const step = await h.run({ action: 'next' })
   const bad = { ...step.nextCall, artifacts: [], summary: '缺少产物' }
@@ -2430,7 +2460,7 @@ test('会话回归：写入范围报错指出目录及验证入口', async () =>
 
 test('会话回归：只读搜索允许引号内的正则分支，原地改产物指向文件工具', async t => {
   const h = await harness(t)
-  await h.send('/feature 修复登录')
+  await h.begin('/feature 修复登录')
   await triage(h, 'full')
   const step = await h.run({ action: 'next' })
   const guard = command => h.guard({ name: 'bash', token: Symbol(), arguments: { command } })
@@ -2443,7 +2473,7 @@ test('会话回归：只读搜索允许引号内的正则分支，原地改产�
 
 test('计划预检提供可重报的参数，保留原验证和审批，禁止改动非重复命令', async t => {
   const h = await harness(t)
-  await h.send('/feature 修复查询')
+  await h.begin('/feature 修复查询')
   const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   const step = await h.run({ action: 'next' })
   const checks = [{ id: 'build', command: 'go build ./...', target: '构建' }, { id: 'test', unitId: 'U1', acceptance: observable, command: 'go test ./...', target: '测试' }]
@@ -2465,7 +2495,7 @@ test('计划预检提供可重报的参数，保留原验证和审批，禁止�
 
 test('相同文档问题按内容识别，换摘要和改无关文档不重置，重启保留暂停', async t => {
   const h = await harness(t)
-  await h.send('/feature 修复查询')
+  await h.begin('/feature 修复查询')
   const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.3')
   const step = await h.run({ action: 'next' })
   const docs = fixtureDocuments(task.stage)
@@ -2487,7 +2517,7 @@ test('相同文档问题按内容识别，换摘要和改无关文档不重置�
 
 test('阶段命令拒绝越界、链接、提权及复合脚本，允许字面量文件替换', async t => {
   const h = await harness(t)
-  await h.send('/feature 修复查询')
+  await h.begin('/feature 修复查询')
   await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   const { artifactDirectory: workdir } = await h.run({ action: 'next' })
   const name = 'code-generation-plan.md'
@@ -2511,7 +2541,7 @@ test('阶段命令拒绝越界、链接、提权及复合脚本，允许字面�
 
 test('非重复写入命令不被自动移除，不同工作目录中的同名检查也不能替代它', async t => {
   const h = await harness(t)
-  await h.send('/feature 修复查询')
+  await h.begin('/feature 修复查询')
   const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   const step = await h.run({ action: 'next' })
   const implementation = { ...fixtureImplementation(task), scope: '查询模块', checks: [{ id: 'test', unitId: 'U1', acceptance: observable, command: 'go test ./...', target: '测试' }],
@@ -2531,7 +2561,7 @@ test('预检暂时挡住评审时仍保留同一目标计数，评审措辞变�
       { severity: 'blocking', artifact: 'requirements.md', finding: '验收条件不完整，第' + ++reviews + '次', remedy: '补齐验收条件' },
     ] } }) })),
   })
-  await h.send('/feature 修复查询')
+  await h.begin('/feature 修复查询')
   const task = await toRequirements(h, (await h.run({ action: 'status' })).active)
   const step = await h.run({ action: 'next' })
   const call = { ...step.nextCall, summary: '核对需求', artifacts: fixtureDocuments(task.stage) }
@@ -2548,7 +2578,7 @@ test('预检暂时挡住评审时仍保留同一目标计数，评审措辞变�
 
 test('发布计划缺少阶段和修订时保留内容并返回可直接重报的入口，禁止手工写入', async t => {
   const h = await harness(t)
-  await h.send('/feature 修复订单查询')
+  await h.begin('/feature 修复订单查询')
   const testing = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.7')
   const verified = await h.verify(testing)
   h.answers.push('确认并继续')
@@ -2598,7 +2628,7 @@ test('全部阶段和子代理只消费共享词表与 ADR，重试和独立评�
   await projectFile(h, mapPath, domainMap('ordering'))
   await projectFile(h, orderGlossary, '**订单行**：一次购买中的单种商品。')
   await projectFile(h, 'aidlc/memory/adr/0001-row.md', '# 订单行独立履约')
-  await h.send('/feature 查询订单')
+  await h.begin('/feature 查询订单')
   let task = await triage(h, 'full')
   for (const stage of routes.feature) {
     assert.equal(task.stage.id, stage.id)
@@ -2648,7 +2678,7 @@ test('主对话直接创建 ADR 须批准，拒绝或审批中资料变化不落
   const old = 'aidlc/memory/adr/0001-cache.md'
   const path = 'aidlc/memory/adr/0002-live.md'
   const source = await projectFile(h, old, '# 使用权限快照')
-  await h.send('/feature 修改鉴权策略')
+  await h.begin('/feature 修改鉴权策略')
   const design = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.5')
   const decisions = await projectFile(h, join(design.artifactDirectory, 'decisions.md'), '实时鉴权')
   const record = (file_path = path, prior = old) => h.fileTool('write', {
@@ -2689,7 +2719,7 @@ test('领域知识在审批时改变会撤销旧审批，评审证实的 ADR 冲
         severity: 'blocking', artifact: 'requirements.md', finding: '违反 ADR-0001 禁止双写', remedy: '撤销双写或重议决定',
       }] } }) }
     } })
-  await h.send('/feature 变更订单存储')
+  await h.begin('/feature 变更订单存储')
   const task = await toRequirements(h, (await h.run({ action: 'status' })).active)
   const path = await projectFile(h, 'aidlc/memory/adr/0001-store.md', '# 存储策略')
   h.answers.push(({ id }) => { appendFileSync(path, '\n禁止双写'); return { id, selected: ['确认并继续'] } })
@@ -2714,7 +2744,7 @@ test('编码冲突暂停恢复后仍须裁决，重试将旧冲突与真人意�
       return fixtureAgent(args)
     } })
   await projectFile(h, 'aidlc/memory/adr/0001-cache.md', '# 保留本地快照')
-  await h.send('/feature 优化权限查询')
+  await h.begin('/feature 优化权限查询')
   const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.6')
   h.answers.push('暂停')
   const paused = await h.run(task.stageCalls.dispatch_units)
@@ -2733,7 +2763,7 @@ test('编码冲突暂停恢复后仍须裁决，重试将旧冲突与真人意�
 
 test('原生访谈一次问齐就绪题，拒绝提前追问、重复题号和缺少建议', async t => {
   const h = await harness(t)
-  await h.send('/feature 确认取消规则')
+  await h.begin('/feature 确认取消规则')
   await toRequirements(h, (await h.run({ action: 'status' })).active)
   const step = await h.run({ action: 'next' })
   const ask = (...ids) => h.guard({ name: 'ask_user_question', arguments: { questions: ids.map(id => ({ id })) } })
@@ -2752,7 +2782,7 @@ test('原生访谈一次问齐就绪题，拒绝提前追问、重复题号和�
 
 test('访谈中词表自动写入和复核，改口重启后拒绝保留 ADR 不解除阻断', async t => {
   const h = await harness(t)
-  await h.send('/feature 订单支持部分取消')
+  await h.begin('/feature 订单支持部分取消')
   const task = await toRequirements(h, (await h.run({ action: 'status' })).active)
   const next = () => h.run({ action: 'next' })
   let step = await next()
@@ -2813,7 +2843,7 @@ test('访谈中词表自动写入和复核，改口重启后拒绝保留 ADR 不
 
 test('编码计划阶段用原生文件工具维护词表，失败不审计，新增、修订和删除不额外审批', async t => {
   const h = await harness(t)
-  await h.send('/feature 明确订单状态含义')
+  await h.begin('/feature 明确订单状态含义')
   const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   await projectFile(h, mapPath, domainMap('ordering'))
   const file_path = orderGlossary
@@ -2834,7 +2864,7 @@ test('编码计划阶段用原生文件工具维护词表，失败不审计，�
 
 test('当轮登记地图与同名词，逐词复核，失效题可撤回原词但不能删除其他题仍引用的词', async t => {
   const h = await harness(t)
-  await h.send('/feature 核对订单和退款状态')
+  await h.begin('/feature 核对订单和退款状态')
   const task = await toRequirements(h, (await h.run({ action: 'status' })).active)
   const next = () => h.run({ action: 'next' })
   const step = await next()
@@ -2881,7 +2911,7 @@ test('当轮登记地图与同名词，逐词复核，失效题可撤回原词�
 
 test('免提问时使用原始请求，首次漏写阻断提交，拒绝 ADR 留痕并在重启后结清', async t => {
   const h = await harness(t)
-  await h.send('/feature 订单状态指履约进度')
+  await h.begin('/feature 订单状态指履约进度')
   const task = await toRequirements(h, (await h.run({ action: 'status' })).active)
   const docs = fixtureDocuments(task.stage)
   const transcript = docs.find(doc => doc.name.endsWith('-questions.md'))
@@ -2910,7 +2940,7 @@ test('免提问时使用原始请求，首次漏写阻断提交，拒绝 ADR 留
 
 test('地图校验领域和路径，独立编号，禁止跨域替代，识别未引用资料在审批期间发生的变化', async t => {
   const h = await harness(t)
-  await h.send('/feature 只处理订单')
+  await h.begin('/feature 只处理订单')
   await toRequirements(h, (await h.run({ action: 'status' })).active)
   const write = (file_path, content) => h.fileTool('write', { file_path, content })
   for (const map of [domainMap('global'), domainMap('ordering', 'ordering'), domainMap('../invalid'),
@@ -2938,7 +2968,7 @@ test('地图校验领域和路径，独立编号，禁止跨域替代，识别�
 
 test('需求、访谈与单元提交拒绝无效领域引用', async t => {
   const h = await harness(t)
-  await h.send('/feature 管理订单')
+  await h.begin('/feature 管理订单')
   let task = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.3')
   const docs = fixtureDocuments(task.stage)
   const trace = docs.find(doc => doc.name === 'traceability.json')
@@ -2965,7 +2995,7 @@ test('跳过前置单元只阻塞依赖链，重启后仍阻塞，回退重做�
       }
       return fixtureAgent(args)
     } })
-  await h.send('/feature 生成和使用凭据')
+  await h.begin('/feature 生成和使用凭据')
   let task = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.6')
   const artifacts = fixtureDocuments(task.stage)
   const graph = artifacts.find(file => file.name === 'unit-of-work-dependency.md')
@@ -3008,7 +3038,7 @@ function beginFix(h, task) {
 
 test('缺陷修复先运行指定的复现检查，拒绝直接修复、无关检查和过期证据', async t => {
   const h = await harness(t, null)
-  await h.send('/bugfix 重复取消导致重复返券')
+  await h.begin('/bugfix 重复取消导致重复返券')
   const plan = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   const implementation = fixtureImplementation(plan)
   implementation.checks.unshift({ id: 'build', target: '构建', command: 'npm run build' })
@@ -3050,7 +3080,7 @@ test('修复前遇到环境阻塞须先恢复，首个可执行检查通过也�
     return { results: [{ result: { isError: false, value: { kind: 'foreground', cwd: workdir,
       exitCode: blocked ? 1 : 0, stderr: { text: blocked ? 'No compiler is provided in this environment' : '' } } } }] }
   })
-  await h.send('/bugfix 修复订单查询超时')
+  await h.begin('/bugfix 修复订单查询超时')
   const plan = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   const implementation = fixtureImplementation(plan)
   implementation.checks.unshift({ id: 'manual', acceptance: observable, target: '人工联调' })
@@ -3075,7 +3105,7 @@ test('修复前遇到环境阻塞须先恢复，首个可执行检查通过也�
 
 test('复现目录不可用时停止自动修复和重复尝试，目录恢复后可复验', async t => {
   const h = await harness(t)
-  await h.send('/bugfix 修复订单导出')
+  await h.begin('/bugfix 修复订单导出')
   const plan = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   const implementation = fixtureImplementation(plan)
   implementation.checks[0].cwd = 'orders'
@@ -3094,7 +3124,7 @@ test('复现目录不可用时停止自动修复和重复尝试，目录恢复�
 
 test('缺陷复现编号必须指向可执行检查，仅人工验证的计划仍可登记现场证据', async t => {
   const h = await harness(t)
-  await h.send('/bugfix 修复需要现场核对的显示异常')
+  await h.begin('/bugfix 修复需要现场核对的显示异常')
   const plan = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   const implementation = { ...testGaps, scope: '现场显示', paths: ['orders.js'], checks: [{ id: 'manual', acceptance: observable, target: '现场复核' }] }
   const invalid = await submit(h, plan, { implementation: { ...implementation, reproductionCheckId: 'manual' } })
@@ -3106,7 +3136,7 @@ test('缺陷复现编号必须指向可执行检查，仅人工验证的计划�
 })
 
 async function diagnosticTask(h, kind = 'functional') {
-  await h.send('/bugfix 排查重复取消导致重复返券')
+  await h.begin('/bugfix 排查重复取消导致重复返券')
   const plan = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   const implementation = fixtureImplementation(plan)
   implementation.checks.push({ id: 'original', target: '双端取消后只能返一张券', command: 'npm run replay' })
@@ -3269,7 +3299,7 @@ test('只读分流沿用领域证据，不建任务，明确启动时复用分�
 
 test('分流补问在重启后保留，拒绝跨任务、过期和跳过分流，轻量路线不创建逆向目录', async t => {
   const h = await harness(t)
-  await h.send('/bugfix 修复登录超时')
+  await h.begin('/bugfix 修复登录超时')
   const step = await h.run({ action: 'next' })
   assert.equal(step.kind, 'triage')
   assert.equal(step.nextCall.triage.category, 'bug')
@@ -3306,7 +3336,7 @@ test('已有实现、明确否决和需人工实施分别留痕并释放工作�
   const h = await harness(t)
   for (const extra of [{ state: 'wontfix', disposition: 'implemented' }, { state: 'wontfix', disposition: 'rejected' },
     { state: 'ready-for-human' }]) {
-    await h.send('/express 支持订单行筛选')
+    await h.begin('/express 支持订单行筛选')
     const step = await h.run({ action: 'next' })
     assert.equal((await h.run(triageInput(step.nextCall, 'light', { state: 'wontfix' }))).committed, false)
     const result = await h.run(triageInput(step.nextCall, 'light', extra))
@@ -3324,7 +3354,7 @@ test('已有实现、明确否决和需人工实施分别留痕并释放工作�
 
 test('专项逆向只生成一份报告，后续补查不改写上游或强制建立知识库', async t => {
   const h = await harness(t)
-  await h.send('/feature 调整订单筛选')
+  await h.begin('/feature 调整订单筛选')
   const task = await triage(h, 'focused')
   assert.deepEqual(task.stage.files, ['reverse-engineering.md'])
   const step = await h.run({ action: 'next' })
@@ -3353,7 +3383,7 @@ test('专项逆向只生成一份报告，后续补查不改写上游或强制�
 test('轻量分流后可在需求、领域设计和编码计划补做专项逆向，随当前阶段校验和冻结', async t => {
   for (const id of ['1.3', '1.5', '2.5']) await t.test(id, async t => {
     const h = await harness(t)
-    await h.send('/feature 调整订单链路')
+    await h.begin('/feature 调整订单链路')
     const task = await advanceTo(h, (await h.run({ action: 'status' })).active, id)
     const call = { ...task.stageCalls.analyze_reverse, scan: { reposPath: '.', paths: ['.'] } }
     assert.match((await h.run(call)).error, /专项逆向问题/)
@@ -3406,7 +3436,7 @@ test('完整逆向改换已检查范围后不会以旧范围发布快照', async
   await projectFile(h, 'auth/check.js', 'export const check = true')
   git(h, 'add', 'orders', 'auth')
   git(h, 'commit', '-qm', '添加源码')
-  await h.send('/feature 系统盘点')
+  await h.begin('/feature 系统盘点')
   const task = await triage(h, 'full')
   const scope = { reposPath: '.', paths: ['orders'] }
   const checked = await h.run({ ...task.stageCalls.check_codekb, scan: scope })
@@ -3425,7 +3455,7 @@ test('新任务逐阶段校验测试入口、模块深度、单元交付和计�
       prompts.set(args.label, args.prompt[0].text)
       return fixtureAgent(args)
     } })
-  await h.send('/feature 运营按订单编号查询')
+  await h.begin('/feature 运营按订单编号查询')
   let task = (await h.run({ action: 'status' })).active
   const cases = [
     ['1.3', 'requirements.md', '测试入口：订单查询接口', '测试入口：待定', /测试入口/],
@@ -3477,7 +3507,7 @@ function sliceDocuments(stage, units) {
 
 test('工作单元拒绝缺少验收或阻塞依据的拆分，合并拆分意见可回退修订', async t => {
   const h = await harness(t)
-  await h.send('/feature 订单查询与导出')
+  await h.begin('/feature 订单查询与导出')
   const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.6')
   const propose = units => submit(h, task, { artifacts: sliceDocuments(task.stage, units) })
   const base = { ...fixtureUnit('U1'), slice: 'prefactor', delivery: '提取共用鉴权逻辑' }
@@ -3505,7 +3535,7 @@ test('工作单元拒绝缺少验收或阻塞依据的拆分，合并拆分意�
 
 test('兼容迁移组必须先扩展再迁移，清理单元直接依赖所有批次', async t => {
   const h = await harness(t)
-  await h.send('/feature 迁移订单字段')
+  await h.begin('/feature 迁移订单字段')
   const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.6')
   const unit = (id, slice, deps) => ({ ...fixtureUnit(id, deps), slice, migration: '订单字段' })
   const propose = units => submit(h, task, { artifacts: sliceDocuments(task.stage, units) })
@@ -3538,7 +3568,7 @@ test('接口探索并行使用三个独立只读视角，部分失败保留有�
         return { stopReason: 'completed', structured: { evidence: args.label + ' 已核对' } }
       }) }
     } })
-  await h.send('/feature 设计查询接口')
+  await h.begin('/feature 设计查询接口')
   const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.5')
   const call = { ...(await h.run({ action: 'next' })).tools.explore_interfaces, fact: '订单查询调用方需保留权限检查' }
   assert.match((await h.run({ ...call, revision: task.revision - 1 })).error, /当前 1.5/)
@@ -3564,7 +3594,7 @@ test('声明行为类型仍需经过独立评审，按技术层拆单的阻断�
         { artifact: 'unit-of-work-dependency.md', severity: 'blocking', finding: '仅建表无法独立查询订单', remedy: '先贯通最小查询路径' },
       ] } }) }
     } })
-  await h.send('/feature 增加订单查询')
+  await h.begin('/feature 增加订单查询')
   const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.6')
   const artifacts = sliceDocuments(task.stage, [{ ...fixtureUnit('U1'), delivery: '仅新增数据库表', acceptance: ['表存在'] },
     { ...fixtureUnit('U2', ['U1']), delivery: '仅新增接口' }, { ...fixtureUnit('U3', ['U2']), delivery: '仅新增页面' }])
@@ -3587,7 +3617,7 @@ function behaviorPlan(task) {
 
 test('计划要求 TDD 时，遗漏验收、混用入口或缺失独立预期均不能进入审批', async t => {
   const h = await harness(t)
-  await h.send('/feature 按 TDD 实现查询')
+  await h.begin('/feature 按 TDD 实现查询')
   const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   const count = h.questions.length
   const reject = async (change, pattern) => {
@@ -3641,7 +3671,7 @@ async function redGreenHarness(t, events = []) {
 test('TDD 逐项先红后绿，保持测试不变，按项检查类型，最终单独跑全量回归', async t => {
   const events = []
   const h = await redGreenHarness(t, events)
-  await h.send('/feature 按 TDD 实现订单查询')
+  await h.begin('/feature 按 TDD 实现订单查询')
   let task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   h.answers.push('确认并继续')
   task = await submit(h, task, { implementation: behaviorPlan(task) })
@@ -3694,7 +3724,7 @@ for (const fail of [false, true]) test(fail ? '提前合入验证失败不会派
   })
   git(h, 'init', '-q')
   git(h, 'commit', '--allow-empty', '-qm', '初始基线')
-  await h.send('/feature 订单查询和导出')
+  await h.begin('/feature 订单查询和导出')
   let task = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.6')
   const units = [fixtureUnit('U1'), fixtureUnit('U2'), fixtureUnit('U3', ['U1'])]
   task = await advanceTo(h, await submit(h, task, { artifacts: sliceDocuments(task.stage, units) }), '2.5')
@@ -3731,7 +3761,7 @@ for (const fail of [false, true]) test(fail ? '提前合入验证失败不会派
 
 test('非 TDD 也须覆盖每条验收，计划正文指定 TDD 时不能省略循环', async t => {
   const h = await harness(t)
-  await h.send('/feature 按编号查询订单')
+  await h.begin('/feature 按编号查询订单')
   const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   const implementation = fixtureImplementation(task)
   implementation.checks[1].acceptance.pop()
@@ -3757,7 +3787,7 @@ test('TDD 零退出、非断言故障和错误标记均不能进入绿灯，拒�
           return fixtureAgent(args)
         } }, async ({ calls }) => ({ results: [{ result: { value: { kind: 'foreground',
           cwd: JSON.parse(calls[0].arguments).workdir, exitCode, stderr: { text } } } }] }))
-      await h.send('/feature 使用 TDD 查询')
+      await h.begin('/feature 使用 TDD 查询')
       let task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
       h.answers.push('确认并继续')
       task = await submit(h, task, { implementation: behaviorPlan(task) })
@@ -3772,14 +3802,14 @@ test('TDD 零退出、非断言故障和错误标记均不能进入绿灯，拒�
 
 test('需求确认的每项可观察结果必须有单元承接，快速路线需要明确验收目标', async t => {
   const h = await harness(t)
-  await h.send('/feature 订单查询')
+  await h.begin('/feature 订单查询')
   const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '1.6')
   const unit = fixtureUnit('U1')
   unit.acceptance.pop()
   const incomplete = await submit(h, task, { artifacts: sliceDocuments(task.stage, [unit]) })
   assert.match(incomplete.error ?? '', /无权拒绝查询/)
   const quick = await harness(t)
-  await quick.send('/express 订单查询')
+  await quick.begin('/express 订单查询')
   const plan = await advanceTo(quick, (await quick.run({ action: 'status' })).active, '2.5')
   const implementation = fixtureImplementation(plan)
   implementation.checks[0].acceptance = []
@@ -3803,7 +3833,7 @@ test('绿灯失败重启后只重做当前实现，类型检查通过前不启�
     return { results: [{ result: { value: { kind: 'foreground', cwd: workdir, exitCode,
       stderr: { text: exitCode ? 'AssertionError: 订单断言失败' + command.at(-1) : '' } } } }] }
   })
-  await h.send('/feature 使用 TDD 做订单查询')
+  await h.begin('/feature 使用 TDD 做订单查询')
   let task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   h.answers.push('确认并继续')
   task = await submit(h, task, { implementation: behaviorPlan(task) })
@@ -3847,7 +3877,7 @@ test('滚动调度遇到在途读取、写入冲突或未知范围时保留原�
 
 test('选择 TDD 的工作单元不得将测试放在另一个单元的写入范围内', async t => {
   const h = await harness(t)
-  await h.send('/feature 按 TDD 开发查询')
+  await h.begin('/feature 按 TDD 开发查询')
   const task = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   const implementation = behaviorPlan(task)
   implementation.unitPaths = [{ id: 'U1', paths: ['src'] }]
@@ -3890,7 +3920,7 @@ test('架构体检从近期提交找出热点和共同变更，限定主对话�
   assert.equal(git(h, 'status', '--porcelain'), '')
   await assert.rejects(stat(join(h.workspace, 'aidlc')), { code: 'ENOENT' })
   assert.equal(h.questions.length, 0)
-  await h.send('讨论定价')
+  await consult(h, '讨论定价')
   assert.equal(h.guard({ name: 'write' }), undefined)
 })
 
@@ -3908,10 +3938,10 @@ test('架构体检按收益和成本排序，选中后只带入对应证据并�
     architectureItem(),
   ] })
   assert.deepEqual(report.candidates.map(row => row.title), ['集中订单定价', '替换适配器', '整理别名', '缺少测试依据'])
-  assert.deepEqual(report.candidates.map(row => row.route), ['feature', 'feature', 'express', undefined])
+  assert.deepEqual(report.candidates.map(row => row.route), ['refactor', 'refactor', 'refactor', undefined])
   assert.equal(report.recommendation, 'A1')
   assert.equal(report.candidates[3].startCall, undefined)
-  const call = report.candidates[0].startCall
+  const call = { ...report.candidates[0].startCall, assessment: assessment('refactor') }
   assert.match((await h.run(call, h.agent('other'))).error, /不属于当前对话/)
   assert.match((await h.run({ ...call, candidateId: 'A4' })).error, /证据充分/)
   await h.send('实施 A1')
@@ -3919,40 +3949,40 @@ test('架构体检按收益和成本排序，选中后只带入对应证据并�
   assert.match((await h.run(call)).notice, /尚未启动/)
   assert.equal((await h.run({ action: 'status' })).active, null)
   const task = await h.run({ ...call, route: 'express', request: '错误描述', title: '错误标题' })
-  assert.equal(task.route, 'feature')
+  assert.equal(task.route, 'refactor')
   assert.equal(task.title, '集中订单定价')
   assert.match(task.request, /订单 查询.js:1/)
   assert.match(task.request, /优惠金额/)
   assert.doesNotMatch(task.request, /整理别名|错误描述/)
   assert.equal((await h.run({ action: 'next' })).kind, 'triage')
-  assert.equal((await triage(h)).stage.id, '1.2')
+  assert.equal((await triage(h)).stage.id, '1.1')
   assert.equal(h.questions.length, 2)
 })
 
-test('架构体检按最新实施范围分流，高收益的低成本局部重构确认后进入快速路线', async t => {
+test('架构体检按最新实施范围分流，高收益的低成本局部重构确认后进入重构路线', async t => {
   const h = await harness(t, null)
   await projectFile(h, '订单 查询.js', 'price()')
   await h.send('/architecture 定价')
   const preview = await h.run({ action: 'architecture', request: '定价' })
   const initial = await h.run({ ...preview.nextCall, candidates: [architectureItem({ cost: 'high' })] })
-  assert.equal(initial.candidates[0].route, 'feature')
+  assert.equal(initial.candidates[0].route, 'refactor')
   await h.send('只提取模块内部的重复计算，保持接口不变，实施 A1')
   const report = await h.run({ ...preview.nextCall, candidates: [
     architectureItem({ cost: 'low', change: '只提取模块内部的重复计算', risk: '保持接口不变' }),
   ] })
   const [item] = (await h.run(report.refreshCall)).candidates
-  assert.equal(item.route, 'express')
+  assert.equal(item.route, 'refactor')
   assert.equal(item.strength, '强烈推荐')
   h.answers.push('开始')
-  const task = await h.run({ ...item.startCall, route: 'feature', cost: 'high' })
-  assert.match(h.questions[0].question, /快速路线/)
-  assert.equal(task.route, 'express')
+  const task = await h.run({ ...item.startCall, assessment: assessment('refactor'), route: 'feature', cost: 'high' })
+  assert.match(h.questions[0].question, /代码重构/)
+  assert.equal(task.route, 'refactor')
   assert.match(task.request, /只提取模块内部的重复计算/)
   assert.equal((await h.run({ action: 'next' })).kind, 'triage')
   const plan = await triage(h)
-  assert.equal(plan.stage.id, '2.5')
-  assert.equal(plan.stage.lightweight, true)
-  assert.equal(plan.stageCalls.upgrade_route.action, 'upgrade_route')
+  assert.equal(plan.stage.id, '1.1')
+  assert.equal(plan.plan.depth, 'minimal')
+  assert.ok(plan.stageCalls.analyze_reverse)
   assert.equal(h.questions.length, 1)
 })
 
@@ -3978,10 +4008,10 @@ test('架构体检校验领域及全局有效 ADR，冲突降级且仅允许显�
   assert.equal(report.recommendation, undefined)
   assert.equal(report.candidates[0].strength, '值得探索')
   h.answers.push('开始', '重议并开始')
-  assert.match((await h.run(report.candidates[0].startCall)).notice, /尚未启动/)
+  assert.match((await h.run({ ...report.candidates[0].startCall, assessment: assessment('refactor') })).notice, /尚未启动/)
   assert.match(h.questions[0].detail, /互斥规则/)
-  const task = await h.run(report.candidates[0].startCall)
-  assert.equal(task.route, 'feature')
+  const task = await h.run({ ...report.candidates[0].startCall, assessment: assessment('refactor') })
+  assert.equal(task.route, 'refactor')
   assert.match(task.request, /原决定仍有效/)
   assert.equal(await readFile(join(h.workspace, current), 'utf8'), '替代决定：' + old + '\n禁止拆分')
 })
@@ -3999,7 +4029,7 @@ test('架构体检拒绝越界、失效和变更的证据，确认期间再次�
   assert.match((await rank('订单 查询.js')).error, /范围内/)
   assert.match((await rank('src/a.js', 3)).error, /行号/)
   const report = await rank('src/a.js')
-  const call = report.candidates[0].startCall
+  const call = { ...report.candidates[0].startCall, assessment: assessment('refactor') }
   await projectFile(h, 'src/a.js', 'new')
   assert.match((await h.run(call)).error, /证据已变化/)
   assert.equal(h.questions.length, 0)
@@ -4017,7 +4047,7 @@ test('架构体检拒绝越界、失效和变更的证据，确认期间再次�
 
 test('架构体检在非 Git 工作区可降级，已有任务不推进也不提供启动调用', async t => {
   const h = await harness(t, null)
-  await h.send('/bugfix 修复登录')
+  await h.begin('/bugfix 修复登录')
   const before = (await h.run({ action: 'status' })).active
   await h.send('/architecture')
   await projectFile(h, '订单 查询.js', 'price()')
@@ -4071,7 +4101,7 @@ test('架构体检只读复用与范围和源码吻合的 CodeKB', async t => {
   await projectFile(h, 'orders/list.js', 'list()')
   git(h, 'add', '.')
   git(h, 'commit', '-qm', '订单列表')
-  await h.send('/feature 增加筛选')
+  await h.begin('/feature 增加筛选')
   const task = await triage(h, 'full')
   const scan = { reposPath: '.', paths: ['orders'] }
   const scanned = await submit(h, await h.run({ ...task.stageCalls.check_codekb, scan }))
@@ -4090,7 +4120,7 @@ const lightweightRelease = {
 }
 async function prepareChange(h, route, override = {}) {
   await projectFile(h, 'orders.js', '旧实现')
-  const decision = await h.send(route === 'express' ? '/express 整理订单状态筛选实现，保持行为不变' : '/bugfix 订单状态筛选')
+  const decision = await h.begin(route === 'express' ? '/express 整理订单状态筛选实现，保持行为不变' : '/bugfix 订单状态筛选')
   const instructions = decision.messages.at(-1).content[0].text
   assert.match(instructions, /主对话用文件工具/)
   assert.doesNotMatch(instructions, /其余情况禁止主代理直接编码/)
@@ -4193,6 +4223,7 @@ test('轻量人工补验项须明确风险，独立发布计划不能声称已�
   const verify = await h.run({ ...step.nextCall, summary: '现场环境不可用。' })
   const call = { ...verify.nextCall, summary: '现场未验证。', release: lightweightRelease }
   assert.equal((await h.run(call)).kind, 'correct')
+  h.answers.push('接受未验证风险并继续')
   const done = await h.run({ ...call, test: { followUp: '发布前用预发订单核对状态' } })
   assert.equal(done.kind, 'done', JSON.stringify(done))
   assert.equal(done.outcome, 'unverified')
@@ -4202,7 +4233,7 @@ test('轻量人工补验项须明确风险，独立发布计划不能声称已�
     assert.match(content, /发布前用预发订单核对状态/)
     assert.doesNotMatch(content, /已接受的未验证/)
   }
-  assert.equal(h.questions.length, 0)
+  assert.equal(h.questions.length, 1)
 })
 
 test('轻量风险改动只在实施时独立评审，源码变化使交付失效', async t => {
@@ -4224,21 +4255,22 @@ test('轻量风险改动只在实施时独立评审，源码变化使交付失�
   assert.equal(h.questions.length, 0)
 })
 
-test('轻量自然语言请求与真人原文匹配且分流就绪时直接进入准备阶段', async t => {
+test('轻量自然语言请求即使完整复述真人原文仍须确认一次', async t => {
   const h = await harness(t, null)
   const request = '给订单列表新增状态筛选'
   await h.send(request)
   const preview = await h.run({ action: 'next', request })
   const call = triageInput({ ...preview.nextCall, route: 'express', title: '订单筛选' }, 'light', { category: 'enhancement' })
+  h.answers.push('开始')
   const task = await h.run(call)
   assert.equal(task.stage.id, '2.5')
-  assert.equal(task.decisions[0].source, '自然语言研发请求')
-  assert.equal(h.questions.length, 0)
+  assert.equal(task.decisions[0].source, '对话确认')
+  assert.equal(h.questions.length, 1)
   await h.send('/pause')
   await h.send('/aidlc 只评估，' + request)
   assert.equal((await h.run(call)).replayed, true)
   assert.equal((await h.run({ action: 'status' })).active, null)
-  assert.equal(h.questions.length, 0)
+  assert.equal(h.questions.length, 1)
 })
 
 test('轻量修复拒绝过期的基线，修复前后不能混用检查', async t => {
@@ -4290,7 +4322,7 @@ test('轻量各阶段的质量检查互不覆盖，交付检查能读取独立�
 })
 
 async function expressPlanning(h, request = '订单导出') {
-  await h.send('/express ' + request)
+  await h.begin('/express ' + request)
   await triage(h)
   return h.run({ action: 'next' })
 }
@@ -4525,7 +4557,7 @@ for (const stage of ['2.6', '2.7']) test('从 ' + stage + ' 升级保留代码�
 
 test('未分流和缺陷任务不能升级', async t => {
   const h = await harness(t)
-  await h.send('/bugfix 修复订单')
+  await h.begin('/bugfix 修复订单')
   const call = { action: 'upgrade_route', reason: '需要扩大范围' }
   for (const task of [(await h.run({ action: 'status' })).active, await triage(h)]) {
     assert.equal(task.stageCalls.upgrade_route, undefined)
@@ -4536,7 +4568,7 @@ test('未分流和缺陷任务不能升级', async t => {
 
 test('完整盘点升级取消时不提交，确认后进入完整逆向', async t => {
   const h = await harness(t)
-  await h.send('/express 核对订单导出')
+  await h.begin('/express 核对订单导出')
   const intake = await h.run({ action: 'next' })
   const reason = '接手陌生系统，需要完整盘点'
   const premature = await h.run({ action: 'upgrade_route', taskId: intake.taskId, revision: intake.revision, reason })
@@ -4561,7 +4593,7 @@ const mixedQueue = [
   { title: '修复筛选', request: '修复筛选异常', route: 'bugfix', dependsOn: [] },
   { title: '新增导出', request: '导出当前筛选结果', route: 'feature', dependsOn: [1] },
   { title: '调整样式', request: '调整列表样式', route: 'express', dependsOn: [] },
-]
+].map(row => ({ ...row, assessment: assessment(row.route) }))
 
 async function startMixed(h, queue = mixedQueue) {
   await h.send(mixedRequest)
@@ -4597,7 +4629,7 @@ test('混合需求拒绝无效依赖，预览和拒绝确认都不留任务', as
 
 test('混合需求斜杠命令复用首项，阻塞跳过依赖，暂停后跨会话恢复', async t => {
   const h = await harness(t)
-  await h.send('/bugfix ' + mixedRequest)
+  await h.begin('/bugfix ' + mixedRequest)
   const initial = await h.run({ action: 'next' })
   const call = { ...initial.queueCall, queue: mixedQueue }
   assert.match((await h.run({ ...call, queue: [mixedQueue[2], mixedQueue[0]] })).error, /首项/)
@@ -4701,7 +4733,7 @@ test('混合需求交付自动解锁功能开发，重复报告不再起单', as
 test('混合需求多前置和间接依赖均等待，切换中断后按原顺序恢复', async t => {
   const h = await harness(t)
   const first = await startMixed(h, [...mixedQueue,
-    { title: '新增汇总', route: 'feature', request: '汇总导出记录', dependsOn: [2, 3] }])
+    { title: '新增汇总', assessment: assessment('feature'), route: 'feature', request: '汇总导出记录', dependsOn: [2, 3] }])
   // 模拟阻塞已提交，下一项尚未创建时进程退出。
   const store = createIntentStore(h.profileDir, { warn: assert.fail })
   const state = store.load(h.workspace)
@@ -4758,7 +4790,7 @@ test('混合需求快速路线升级后仍保留队列关系，审批中不能�
   await triage(h)
   const step = await h.run({ action: 'next' })
   h.answers.push('升级')
-  const updated = await h.run({ ...step.tools.upgrade_route, reason: '需要重新设计跨系统接口' })
+  const updated = await h.run({ ...step.tools.upgrade_route, assessment: assessment('feature'), reason: '需要重新设计跨系统接口' })
   assert.equal(updated.queueId, first.id)
   const requirements = await advanceTo(h, updated, '1.3')
   const pending = await submit(h, requirements)
@@ -4774,16 +4806,16 @@ test('自然语言改动必须先查 next，分流前不能直接写入、执行
   const decision = await h.send(menuRequest)
   assert.equal(decision.messages.at(-1).source.name, 'td-aidlc')
   const write = { name: 'write', arguments: { file_path: 'src/App.tsx' } }
-  assert.match(h.guard({ name: 'grep' }), /next/)
+  assert.equal(h.guard({ name: 'grep' }), undefined)
   assert.match(h.guard(write), /next/)
   assert.equal(h.guard({ name: 'td_aidlc', arguments: { action: 'next' } }), undefined)
-  assert.match((await h.run({ action: 'start', route: 'express', title: '菜单', request: menuRequest })).error, /next/)
+  assert.match((await h.run({ action: 'start', assessment: assessment('express'), route: 'express', title: '菜单', request: menuRequest })).error, /next/)
   assert.equal(h.questions.length, 0)
   await h.run({ action: 'status' })
   assert.match(h.guard(write), /next/)
   const first = await h.run({ action: 'next' })
   assert.equal(first.triageCall.request, menuRequest)
-  assert.match((await h.run({ action: 'start', route: 'express', title: '菜单', request: menuRequest })).error, /triageCall/)
+  assert.match((await h.run({ action: 'start', assessment: assessment('express'), route: 'express', title: '菜单', request: menuRequest })).error, /triageCall/)
   for (const name of ['read', 'grep', 'glob', 'readonly_bash', 'ask_user_question']) assert.equal(h.guard({ name }), undefined)
   for (const name of ['bash', 'edit', 'write', 'apply_patch', 'subagent', 'cua_run_code', 'plugin_manager']) {
     assert.match(h.guard({ name, arguments: { command: 'cp logo.png src/' }, parent: {} }), /分流/)
@@ -4816,7 +4848,7 @@ test('界面改动识别覆盖独立短句，问答、纯分析和未接收消�
   }
   for (const text of ['只分析怎么实现展开菜单，不要改代码', '如何修复登录问题？', '解释一下这个实现', '这个功能已经实现了吗？', '这个菜单是怎么实现的？',
     '帮我看看这个修复有哪些问题', '先讨论一下重构方案', '查看历史对话', '打开菜单', '点击菜单会发生什么？', '你好']) {
-    assert.equal((await h.send(text)).messages.length, 1, text)
+    await consult(h, text)
     assert.equal(h.guard({ name: 'read' }), undefined)
   }
   await h.send(menuRequest, { admit: false })
@@ -4828,21 +4860,21 @@ test('隔离历史状态异常并报告原因，不影响其他任务和新提�
   const h = await harness(t)
   const dir = '261229-历史任务'
   const path = 'aidlc/intents/' + dir + '/aidlc-state.md'
-  const data = { id: '11111111-1111-1111-1111-111111111111', intentDirectory: dir, route: 'express',
+  const data = { id: '11111111-1111-1111-1111-111111111111', intentDirectory: dir, route: 'express', plan: compose('express',assessment('express')),
     index: 6, revision: 20, status: 'completed', history: [], artifacts: {} }
-  const text = '# 研发任务状态\n<!-- td-aidlc-state:2\n' + JSON.stringify(data) + '\n-->\n'
+  const text = '# 研发任务状态\n<!-- td-aidlc-state:3\n' + JSON.stringify(data) + '\n-->\n'
   await projectFile(h, path, text)
-  await projectFile(h, 'aidlc/intents/261229-截断/aidlc-state.md', '# 研发任务状态\n<!-- td-aidlc-state:2\n{')
+  await projectFile(h, 'aidlc/intents/261229-截断/aidlc-state.md', '# 研发任务状态\n<!-- td-aidlc-state:3\n{')
   const status = await h.run({ action: 'status' })
   assert.deepEqual(status.tasks, [])
   assert.equal(status.isolatedTasks.length, 2)
-  assert.match(JSON.stringify(status.isolatedTasks), /index.*6.*4/)
+  assert.match(JSON.stringify(status.isolatedTasks), /index.*6.*3/)
   assert.ok(h.logs.some(log => /at readTask/.test(log)))
   assert.equal((await h.run({ action: 'next' })).isolatedTasks.length, 2)
   assert.equal(h.guard({ name: 'bash', arguments: { command: 'echo ok' } }), undefined)
   assert.equal(h.guard({ name: 'write', arguments: { file_path: 'src/test.js' } }), undefined)
   assert.match(h.guard({ name: 'edit', arguments: { file_path: path } }), /隔离/)
-  await h.send('/express 修改菜单')
+  await h.begin('/express 修改菜单')
   const task = (await h.run({ action: 'status' })).active
   assert.equal((await triage(h, 'light', task)).stage.id, '2.5')
   assert.equal(await readFile(join(h.workspace, path), 'utf8'), text)
@@ -4850,11 +4882,11 @@ test('隔离历史状态异常并报告原因，不影响其他任务和新提�
 
 test('当前任务状态被截断后保留所属会话门禁，修复后自动恢复', async t => {
   const h = await harness(t)
-  await h.send('/express 菜单')
+  await h.begin('/express 菜单')
   const task = (await h.run({ action: 'status' })).active
   const path = join(h.workspace, 'aidlc/intents', task.intentDirectory, 'aidlc-state.md')
   const original = await readFile(path, 'utf8')
-  await writeFile(path, original.split('<!-- td-aidlc-state:2')[0] + '<!-- td-aidlc-state:2\n{')
+  await writeFile(path, original.split('<!-- td-aidlc-state:3')[0] + '<!-- td-aidlc-state:3\n{')
   assert.match(h.guard({ name: 'write' }), /隔离/)
   assert.equal(h.guard({ name: 'write', agent: h.agent('other') }), undefined)
   assert.equal((await h.run({ action: 'next' })).kind, 'error')
@@ -4872,7 +4904,7 @@ test('重启后损坏的队列成员不会被重复启动，独立会话仍可�
   const member = (await h.run({ action: 'status' })).active
   const path = join(h.workspace, 'aidlc/intents', member.intentDirectory, 'aidlc-state.md')
   const original = await readFile(path, 'utf8')
-  await writeFile(path, original.split('<!-- td-aidlc-state:2')[0] + '<!-- td-aidlc-state:2\n{')
+  await writeFile(path, original.split('<!-- td-aidlc-state:3')[0] + '<!-- td-aidlc-state:3\n{')
   h.restart()
   const other = h.agent('other')
   const status = await h.run({ action: 'status' }, other)
@@ -4881,7 +4913,7 @@ test('重启后损坏的队列成员不会被重复启动，独立会话仍可�
   assert.equal(status.queues, undefined)
   assert.match((await h.run({ action: 'resume', taskId: member.id }, other)).error, /没有对应/)
   h.answers.push('开始')
-  const healthy = await h.run({ action: 'start', title: '独立任务', request: '调整菜单', route: 'express' }, other)
+  const healthy = await h.run({ action: 'start', assessment: assessment('express'), title: '独立任务', request: '调整菜单', route: 'express' }, other)
   assert.equal(healthy.status, 'active')
   assert.equal((await readdir(join(h.workspace, 'aidlc/intents'))).length, 3)
 })
@@ -4898,7 +4930,7 @@ test('统一入口由宿主保管原文，重复查询不变，重启后凭编�
   assert.deepEqual(preview.routes.map(item => item.route), Object.keys(routes))
   assert.equal(preview.routes.find(item => item.route === 'feature').stageCount, routes.feature.length)
   assert.equal(preview.routes.find(item => item.route === 'bugfix').gates.length, 0)
-  const suggested = await h.run(triageInput({ ...preview.proposeCall, title: '保留筛选条件', route: 'express' }, 'light', { category: 'enhancement' }))
+  const suggested = await h.run(triageInput({ ...preview.proposeCall, request: preview.request, title: '保留筛选条件', route: 'express' }, 'light', { category: 'enhancement' }))
   assert.equal(suggested.kind, 'proposal')
   assert.equal((await h.run({ action: 'status' })).active, null)
   assert.match((await h.run({ ...suggested.nextCall, request: '调包' })).error, /原文/)
@@ -4931,7 +4963,7 @@ test('无路线时先澄清，原答关联同一需求，过期提案拒绝启�
 
 test('已有任务识别新工作，保留原任务，暂停后再分流独立请求', async t => {
   const h = await harness(t)
-  await h.send('/feature 订单导出')
+  await h.begin('/feature 订单导出')
   const old = (await h.run({ action: 'status' })).active
   await h.send('顺便把登录白屏的问题处理一下')
   const routing = await h.run({ action: 'next' })
@@ -4952,7 +4984,7 @@ test('候选缺陷和未知输入写入兜底不能免确认，用户只问问�
   const h = await harness(t)
   const write = { name: 'write', arguments: { file_path: 'src/App.tsx' } }
   for (const text of ['上次修复涉及哪些文件？', '这个优化有什么风险？', '只分析登录异常，不改代码']) {
-    assert.equal((await h.send(text)).messages.length, 1)
+    await consult(h, text)
     assert.equal(h.guard({ name: 'grep' }), undefined)
   }
   await h.send('订单那里弄一下')
@@ -4962,6 +4994,7 @@ test('候选缺陷和未知输入写入兜底不能免确认，用户只问问�
   const preview = await h.run(first.triageCall)
   assert.equal(preview.intent, 'candidate')
   const start = triageInput({ ...preview.nextCall, title: '登录白屏', route: 'bugfix' }, 'light', { category: 'bug' })
+  start.assessment.authorization = ''
   const result = await h.run(start)
   assert.equal(result.active, null)
   assert.equal(h.questions.length, 1)
@@ -4972,7 +5005,7 @@ test('统一入口按语义区分改动、症状和咨询，保留显式命令�
   for (const text of ['订单列表支持按手机号筛选', '导出时默认带上筛选条件', '把这个空指针处理掉',
     '看看为什么登录失败并修复', '点击保存没反应，帮忙处理一下', '能不能帮我修复登录超时？', '/aidlc: 修复登录超时', '/aidlc\n调整菜单']) {
     await h.send(text)
-    assert.equal((await h.run({ action: 'next' })).intent, 'development', text)
+    assert.equal((await h.run({ action: 'next' })).intent, 'candidate', text)
   }
   for (const text of ['登录后偶发 500，刷新才能进去', '以前可以导出，现在不行了', '点击保存没反应']) {
     await h.send(text)
@@ -4980,7 +5013,7 @@ test('统一入口按语义区分改动、症状和咨询，保留显式命令�
   }
   for (const text of ['上次修复涉及哪些文件？', '这个优化有什么风险？', '怎么实现订单导出？', '帮我排查登录失败，先不要修改',
     'AWS 是怎么更好识别到研发需求或者 bug 修复需求，走 aidlc 的？', '只讨论怎么修复登录', '/triage 修复登录']) {
-    assert.equal((await h.send(text)).messages.length, 1, text)
+    await consult(h, text)
     assert.equal((await h.run({ action: 'status' })).intake, undefined, text)
   }
   assert.equal(h.questions.length, 0)
@@ -5010,7 +5043,7 @@ test('组合提案重启后保留，拒绝循环依赖、旧提案和重复启�
 
 test('已有任务补充、调整计划和咨询分别处理，重启不丢失本阶段的调整原话', async t => {
   const h = await harness(t)
-  await h.send('/feature 订单导出')
+  await h.begin('/feature 订单导出')
   const task = (await h.run({ action: 'status' })).active
   for (const [text, relation] of [['增加导出时间字段', 'current'], ['改成异步下载', 'reshape']]) {
     await h.send(text)
@@ -5070,7 +5103,8 @@ test('只读请求、显式入口重放和活动任务期间的独立命令均�
   const first = await h.run({ action: 'next' })
   await h.send('/aidlc 修复登录白屏', { id: 'repeat' })
   assert.deepEqual(await h.run({ action: 'next' }), first)
-  await h.send('/feature 订单导出')
+  await h.run({ ...(await h.run(first.triageCall)).closeCall, reason: '关闭预览' })
+  await h.begin('/feature 订单导出')
   await h.send('/bugfix 另一项缺陷')
   assert.equal((await h.run({ action: 'next' })).kind, 'routing')
   assert.equal((await h.run({ action: 'status' })).tasks.length, 1)
@@ -5115,7 +5149,7 @@ test('工作区与会话隔离，损坏的入口记录保留堆栈，回退到�
 
 test('活动任务内模型发现未命中词表的新目标，必须绑定本轮真人原文', async t => {
   const h = await harness(t)
-  await h.send('/feature 订单导出')
+  await h.begin('/feature 订单导出')
   const request = '另外账单那块也弄一弄'
   await h.send(request)
   const wrong = await h.run({ action: 'next', request: '模型临时编造的目标' })
@@ -5131,7 +5165,7 @@ test('活动任务内模型发现未命中词表的新目标，必须绑定本�
 test('只排查与修复分开处理，分类和推荐冲突时保留补问入口', async t => {
   const h = await harness(t)
   for (const text of ['排查登录失败，先别修复登录', '解释上次的修复，涉及哪些文件？', '帮我看看这个优化，风险是什么？']) {
-    assert.equal((await h.send(text)).messages.length, 1, text)
+    await consult(h, text)
   }
   await h.send('/aidlc 修复登录超时')
   const preview = await h.run((await h.run({ action: 'next' })).triageCall)
@@ -5139,4 +5173,324 @@ test('只排查与修复分开处理，分类和推荐冲突时保留补问入�
   assert.match((await h.run(invalid)).error, /类别与路线/)
   assert.equal((await h.run({ ...preview.clarifyCall, question: '原来的超时约定是什么？' })).kind, 'waiting')
   assert.equal((await h.run({ action: 'status' })).active, null)
+})
+
+test('纯重构从入口到交付必须先建立通过的行为基线，重启后仍禁止修改断言', async t => {
+  const runs = []
+  const h = await harness(t, {
+    getProvider: () => true, resolveMaxDepth: () => 1,
+    async startActivation(args) {
+      if (args.label.startsWith('编码')) {
+        await projectFile(h, 'orders.js', 'const value = () => 1; module.exports = () => value()')
+      }
+      return fixtureAgent(args)
+    },
+  }, async ({ calls }) => {
+    const { workdir: cwd, command } = JSON.parse(calls[0].arguments)
+    assert.equal(command, 'node orders.test.js')
+    const result = spawnSync(process.execPath, ['orders.test.js'], {
+      cwd, env: { ...process.env, ORDER_READY: runs.length ? '1' : '0' },
+    })
+    if (result.error) throw result.error
+    runs.push(result.status)
+    return { results: [{ result: { isError: false, value: { kind: 'foreground', cwd, exitCode: result.status } } }] }
+  })
+  const assertions = "const assert = require('node:assert/strict'); assert.equal(process.env.ORDER_READY, '1'); assert.equal(require('./orders')(), 1)"
+  await projectFile(h, 'orders.test.js', assertions)
+  await projectFile(h, 'orders.js', 'module.exports = () => 1')
+  await h.send('/refactor 提取订单查询职责，保持原行为')
+  const p = await h.run((await h.run({ action: 'next' })).triageCall)
+  const proposal = await h.run(triageInput({ ...p.proposeCall, request: p.request, title: '重构订单查询', route: 'refactor' }, 'full', { category: 'refactor' }))
+  assert.equal(proposal.error, undefined)
+  let task = await h.full(await h.run(proposal.nextCall))
+  for (const id of ['1.1','1.3','2.1']) {
+    assert.equal(task.stage?.id, id, task.error)
+    task = await h.full(await submit(h, task))
+  }
+  assert.equal(task.stage?.id, '2.5', task.error)
+  const implementation = fixtureImplementation(task)
+  implementation.paths = ['orders.js']
+  implementation.checks[0].testPath = 'orders.test.js'
+  implementation.checks[0].command = 'node orders.test.js'
+  task = await h.full(await submit(h, task, { implementation }))
+  assert.equal(task.stage?.id, '2.6', task.error)
+  assert.ok(task.baselineRequired)
+  assert.ok((await h.run({ action: 'dispatch_units', revision: task.revision })).error)
+  task = await h.full(await h.verify(task, 1))
+  assert.ok(task.baselineRequired, task.error)
+  task = await h.full(await h.verify(task))
+  assert.equal(task.baselineRequired, false, task.error)
+  h.restart()
+  assert.ok(h.guard({ name: 'edit', arguments: { file_path: 'orders.test.js' } }))
+  task = await h.full(await submit(h, task))
+  assert.equal(task.stage?.id, '2.7', task.error)
+  assert.match(await readFile(join(h.workspace, 'orders.js'), 'utf8'), /value/)
+  assert.ok((await submit(h, task)).error)
+  await projectFile(h, 'orders.test.js', 'true')
+  assert.match((await h.verify(task)).error, /基线测试发生变化/)
+  await projectFile(h, 'orders.test.js', assertions)
+  task = await h.full(await h.verify(task))
+  task = await h.full(await submit(h, task))
+  assert.equal(task.status, 'completed', task.error)
+  assert.deepEqual(runs, [1, 0, 0])
+  assert.equal(h.questions.length, 0)
+})
+
+test('显式快速预设仍落实单项风险，批准时可保存项目预设并恢复计划', async t => {
+  const h = await harness(t)
+  await h.send('/express 修改订单权限')
+  const p = await h.run((await h.run({ action: 'next' })).triageCall)
+  const input = triageInput({ ...p.proposeCall, request: p.request, route: 'express', title: '调整权限' }, 'light', { category: 'enhancement' })
+  input.assessment.scores.r = .8
+  const proposal = await h.run(input)
+  assert.equal(proposal.error, undefined)
+  assert.equal(proposal.plan.manual, true)
+  h.answers.push('批准并保存为预设', { choice: '使用填写的名称', comment: 'project-auth' })
+  let task = await h.full(await h.run(proposal.nextCall))
+  assert.equal(task.stage?.id, '1.3', task.error)
+  assert.ok(task.plan.total < 40 && task.plan.gates['1.3'])
+  assert.ok(!(await readFile(join(h.workspace, 'aidlc/scopes/project-auth.md'), 'utf8')).includes('修改订单权限'))
+  h.restart()
+  const restored = (await h.full(await h.run({ action: 'status' }))).active
+  assert.deepEqual(restored.plan, task.plan)
+  assert.equal(restored.stageCalls.skip, undefined)
+})
+
+test('执行中新增跨系统契约需批准，补做前置阶段并保留代码和修订', async t => {
+  const h = await harness(t)
+  await h.begin('/express 更新订单')
+  const task = await triage(h)
+  await projectFile(h, 'orders.js', '已有实现')
+  assert.equal(task.stageCalls.recompose, undefined)
+  const { nextCall: call } = await h.run({ ...task.stageCalls.signal_change, change: 'dependency', reason: '新增跨系统依赖' })
+  h.answers.push('批准')
+  const updated = await h.full(await h.run(call))
+  assert.equal(updated.stage?.id, '1.3', updated.error)
+  assert.deepEqual(updated.plan.stages, ['1.3','1.7','2.5','2.6','2.7'])
+  assert.equal(await readFile(join(h.workspace, 'orders.js'), 'utf8'), '已有实现')
+  h.restart()
+  assert.equal((await h.run({ action: 'next' })).stage, '1.3')
+  assert.ok((await h.run(call)).error)
+})
+
+test('重启保留变更阻断，拒绝恢复不放行，风险事件不启动五维重评', async t => {
+  const h = await harness(t)
+  await h.begin('/express 更新订单')
+  const task = await triage(h)
+  const signal = await h.run({ ...task.stageCalls.signal_change, change: 'risk', reason: '订单额影响结算' })
+  assert.equal(signal.kind, 'recovery', signal.error)
+  h.restart()
+  const step = await h.run({ action: 'next' })
+  assert.equal(step.kind, 'recovery')
+  assert.equal(step.nextCall.assessment, undefined)
+  assert.ok((await h.run({ action: 'submit', revision: step.revision, stage: '2.5' })).error)
+  h.answers.push('拒绝')
+  const blocked = await h.full(await h.run(step.nextCall))
+  assert.ok(blocked.planBlock, blocked.error)
+  assert.deepEqual(blocked.plan.stages, ['2.5','2.6','2.7'])
+  h.answers.push('批准')
+  const resumed = await h.full(await h.run((await h.run({ action: 'next' })).nextCall))
+  assert.equal(resumed.stage?.id, '1.3', resumed.error)
+  assert.equal(resumed.planBlock, undefined)
+})
+
+async function reshape(h, text, change) {
+  await h.send(text)
+  const routing = await h.run({ action: 'next' })
+  assert.equal(routing.kind, 'routing')
+  return h.run({ ...routing.nextCall, relation: 'reshape', change })
+}
+
+test('仅用户发起重评，单纯评分变化不审批、不重新初筛', async t => {
+  const h = await harness(t)
+  await h.begin('/express 更新订单')
+  const task = await triage(h)
+  assert.match((await h.run({ action: 'recompose', taskId: task.id, revision: task.revision,
+    reason: '自行重评', assessment: assessment('express') })).error, /用户/)
+  await reshape(h, '/aidlc compose')
+  const step = await h.run({ action: 'next' })
+  assert.equal(step.kind, 'recompose')
+  assert.ok(step.decisions.length)
+  step.nextCall.assessment.scores.csu = .55
+  const unchanged = await h.run(step.nextCall)
+  assert.equal(unchanged.stage?.id, '2.5', unchanged.error)
+  assert.equal(h.questions.length, 0)
+  h.restart()
+  assert.deepEqual((await h.run({ action: 'next' })).workflow.stages, ['2.5','2.6','2.7'])
+})
+
+test('点名的后续阶段直接调整并给出撤销方法，禁止调整历史和必选阶段', async t => {
+  const h = await harness(t)
+  await h.begin('/express 更新订单')
+  await triage(h)
+  const reply = await reshape(h, '/aidlc compose --add 3.1')
+  assert.match(reply.notice, /--skip 3.1/)
+  assert.ok((await h.run({ action: 'next' })).workflow.stages.includes('3.1'))
+  await reshape(h, '跳过 3.1')
+  assert.ok(!(await h.run({ action: 'next' })).workflow.stages.includes('3.1'))
+  assert.ok((await reshape(h, '跳过 2.6')).error)
+  assert.ok((await reshape(h, '增加 1.4')).error)
+  assert.equal(h.questions.length, 0)
+})
+
+test('缩小范围立即撤销写授权，相同评分也要归档并重新批准编码计划', async t => {
+  const h = await harness(t)
+  await prepareChange(h, 'express')
+  await reshape(h, '范围调整为只更新备注，禁止修改 orders.js', 'narrow')
+  const step = await h.run({ action: 'next' })
+  assert.equal(step.kind, 'recovery')
+  assert.match((await h.fileTool('edit', { file_path: 'orders.js' })).error, /暂停/)
+  h.restart()
+  h.answers.push('批准')
+  const updated = await h.full(await h.run({ ...step.nextCall, excludedPaths: ['orders.js'] }))
+  assert.equal(updated.stage?.id, '2.5', updated.error)
+  assert.equal(updated.implementation, null)
+  assert.equal(updated.plan.gates['2.5'], true)
+  const files = updated.decisions.at(-1).archive
+  assert.ok(files.length)
+  assert.ok(await readFile(join(h.workspace, files[0].path), 'utf8'))
+  assert.equal(await readFile(join(h.workspace, 'orders.js'), 'utf8'), '旧实现')
+  const next = await h.run({ action: 'next' })
+  const attempt = await h.run({ ...next.nextCall, summary: '旧计划', implementation: {
+    scope: '旧计划', tdd: false, nonBehaviorReason: '整理代码', paths: ['orders.js'],
+    checks: [{ id: 'filter', target: '只返回匹配的订单', command: 'npm test' }] } })
+  assert.match(attempt.error ?? JSON.stringify(attempt), /排除/)
+})
+
+test('复用项目级预设重新计算风险，跳过需求分析仍可在编码计划登记验收', async t => {
+  const h = await harness(t)
+  await projectFile(h, 'aidlc/scopes/project-check.md', '# 项目流程\n\n```json\n' +
+    JSON.stringify({ route: 'feature', stages: ['1.2','2.5','2.6','2.7'], depth: 'standard' }) + '\n```\n')
+  await h.send('/aidlc --scope project-check 调整订单列表')
+  const p = await h.run((await h.run({ action: 'next' })).triageCall)
+  assert.equal(p.requestedScope, 'project-check')
+  const input = triageInput({ ...p.proposeCall, title: '调整列表', route: 'feature' }, 'light', { category: 'enhancement' })
+  input.assessment = assessment('express', p.request)
+  const proposal = await h.run(input)
+  assert.equal(proposal.plan?.name, 'project-check', proposal.error)
+  assert.equal(proposal.plan.total, 10)
+  h.answers.push('开始')
+  let task = await h.full(await h.run(proposal.nextCall))
+  assert.equal(task.stage?.id, '1.2', task.error)
+  task = await h.full(await submit(h, task))
+  assert.equal(task.stage?.id, '2.5', task.error)
+  const implementation = fixtureImplementation(task)
+  implementation.paths = ['orders.js']
+  delete implementation.checks[0].acceptance
+  task = await h.full(await submit(h, task, { implementation }))
+  assert.equal(task.stage?.id, '2.6', task.error)
+  assert.equal(h.questions.length, 1)
+})
+
+test('同为三个核心阶段，全面深度要求跨系统影响和异常验证依据', async t => {
+  const h = await harness(t)
+  h.answers.push('开始')
+  const task = await h.run({ action: 'start', route: 'bugfix', title: '校验订单',
+    request: '修复订单校验', assessment: { ...assessment('bugfix'), depth: 'comprehensive' } })
+  assert.equal(task.plan?.depth, 'comprehensive', task.error)
+  await triage(h)
+  const step = await h.run({ action: 'next' })
+  assert.equal(step.stage, '2.5')
+  assert.ok(!step.lightweight)
+  const template = step.templates.find(file => file.name === 'code-generation-plan.md')
+  assert.match(template.content, /## 跨系统影响/)
+  assert.match(template.content, /## 异常分支与验证依据/)
+})
+
+test('指定预设拒绝裁剪时保留原矩阵，轻量分流不能跳过逆向', async t => {
+  const h = await harness(t)
+  await h.send('/feature 修改订单标题')
+  const preview = await h.run((await h.run({ action: 'next' })).triageCall)
+  const input = triageInput({ ...preview.proposeCall, route: 'feature', title: '订单标题' }, 'light', { category: 'enhancement' })
+  input.assessment.applicability = [{ stage: '1.1', applies: false, reason: '已查明入口' }]
+  const proposal = await h.run(input)
+  assert.deepEqual(proposal.plan.trimmed, ['1.1'])
+  h.answers.push('保留原预设')
+  const active = await h.run(proposal.nextCall)
+  assert.equal(active.stage.id,'1.1')
+  assert.equal(active.stageCalls.skip, undefined)
+  assert.equal(active.plan.stages.length,15)
+})
+
+test('重评只改变后续计划，模型建议先确认，拒绝后保持原样', async t => {
+  const h = await harness(t)
+  await h.begin('/express 修改订单')
+  await triage(h)
+  for (const choice of ['拒绝','批准']) {
+    await reshape(h, '重新评估剩余计划', 'replan')
+    const step = await h.run({ action: 'next' })
+    assert.equal(step.kind,'recompose')
+    h.answers.push(choice)
+    const task = await h.full(await h.run({ ...step.nextCall, assessment: { ...step.nextCall.assessment, add: ['3.1'] } }))
+    assert.equal(task.stage?.id, '2.5', task.error)
+    assert.equal(task.plan.stages.includes('3.1'), choice === '批准')
+    assert.ok(task.stage.lightweight)
+  }
+  assert.equal(h.questions.length,2)
+})
+
+test('折叠后缺少承接内容不得提交，逐项引用写入冻结产物', async t => {
+  const h = await harness(t)
+  await projectFile(h, 'orders.js', '已有查询')
+  await h.send('/express 调整订单备注')
+  const preview = await h.run((await h.run({ action: 'next' })).triageCall)
+  const input = triageInput({ ...preview.proposeCall, route: 'express', title: '订单备注' }, 'light', { category: 'enhancement' })
+  input.assessment.fold = [{ from: '1.3', into: '2.5', obligations: preview.outputs['1.3'], reason: '仅改变备注展示' }]
+  const proposal = await h.run(input)
+  h.answers.push('开始')
+  await h.run(proposal.nextCall)
+  const step = await h.run({ action: 'next' })
+  const call = { ...step.nextCall, summary: '只整理备注逻辑，空备注展示不变', implementation: {
+    tdd: false, nonBehaviorReason: '仅整理备注逻辑', scope: '订单查询', paths: ['orders.js'],
+    checks: [{ id: 'remark', target: '空备注展示不变', command: 'npm test' }] } }
+  assert.equal(call.fulfillments.length,2)
+  const missing = await h.run(call)
+  assert.match(JSON.stringify(missing),/承接产出/)
+  const done = await h.run({ ...call, fulfillments: call.fulfillments.map((row,index) => ({
+    ...row, detail: index ? '空备注展示不变' : '只整理备注逻辑' })) })
+  assert.equal(done.stage,'2.6',JSON.stringify(done))
+  const active = (await h.full(await h.run({ action: 'status' }))).active
+  const file = active.artifacts['2.5'].find(item => item.path.endsWith('承接产出.md'))
+  assert.match(await readFile(join(h.workspace,file.path),'utf8'), /空备注展示不变/)
+})
+
+test('复用证据重启后变更会阻断实施，移除失效来源后补做', async t => {
+  const h = await harness(t)
+  await projectFile(h,'api.md','订单字段及兼容性依据')
+  await h.send('/express 调整订单备注')
+  const preview = await h.run((await h.run({ action: 'next' })).triageCall)
+  const input = triageInput({ ...preview.proposeCall, route: 'express', title: '订单备注' }, 'light', { category: 'enhancement' })
+  input.assessment.reuse = [{ from: '1.7', obligations: preview.outputs['1.7'], reason: '已提供兼容性约束', scope: '备注', path: 'api.md' }]
+  const proposal = await h.run(input)
+  h.answers.push('开始')
+  await h.run(proposal.nextCall)
+  const original = await h.run({ action: 'next' })
+  await projectFile(h,'api.md','契约已更新')
+  h.restart()
+  const step = await h.run({ action: 'next' })
+  assert.equal(step.kind,'recovery')
+  assert.match(JSON.stringify(await h.run(original.nextCall)),/证据/)
+  h.answers.push('批准')
+  const active = await h.full(await h.run({ ...step.nextCall, reuse: [] }))
+  assert.equal(active.stage?.id, '1.3', active.error)
+  assert.ok(active.plan.stages.includes('1.7'))
+  assert.equal(active.plan.reuse, undefined)
+})
+
+test('重评发现已越过的强制逆向时不改写原计划，单独恢复并保留新评分', async t => {
+  const h = await harness(t)
+  await h.begin('/express 调整订单')
+  await triage(h)
+  await reshape(h, '/aidlc compose')
+  const step = await h.run({ action: 'next' })
+  step.nextCall.assessment.scores.csu = .8
+  const gap = await h.run(step.nextCall)
+  assert.equal(gap.kind,'recovery')
+  assert.deepEqual((await h.run({ action: 'status' })).active.plan.stages,['2.5','2.6','2.7'])
+  h.restart()
+  h.answers.push('批准')
+  const updated = await h.full(await h.run((await h.run({ action: 'next' })).nextCall))
+  assert.equal(updated.stage?.id,'1.1',updated.error)
+  assert.equal(updated.plan.assessment.scores.csu,.8)
+  assert.ok(updated.plan.gates['2.5'])
 })

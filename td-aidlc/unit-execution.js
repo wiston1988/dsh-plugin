@@ -14,7 +14,7 @@ const outputSchema = {
   properties: { summary: { type: 'string' }, domainSuggestions: { type: 'string' }, outcome: { type: 'string', enum: ['completed', 'failed', 'conflict'] } },
 }
 const safe = path => isProjectPath(path) && !/(^|\/)(\.aidlc|\.dsh)(\/|$)/iu.test(path)
-const overlaps = (left, right) => left.some(a => right.some(b => {
+export const overlaps = (left, right) => left.some(a => right.some(b => {
   const x = a.toLowerCase() + '/'
   const y = b.toLowerCase() + '/'
   return x.startsWith(y) || y.startsWith(x)
@@ -114,11 +114,11 @@ export function createUnitExecution(ctx, targetFor, destinations) {
   function denial(execution) {
     const worker = workers.get(execution.agent?.session.id)
     if (!worker) return
-    const { cwd, conflicts, isolated, cycle } = worker
+    const { cwd, conflicts, isolated, cycle, frozenTests, excludedPaths } = worker
     if (execution.host !== undefined) return '编码仅允许在本单元的本地工作区执行。'
     if (readTools.has(execution.name)) return
     try {
-      if (!conflicts && !cycle && execution.name === 'bash') {
+      if (!conflicts && !cycle && !frozenTests && !excludedPaths?.length && execution.name === 'bash') {
         const args = execution.arguments
         const dir = resolve(cwd, args.workdir ?? '.')
         const policy = ctx.get('sandboxPolicy')?.resolve({ session: execution.agent.session })
@@ -133,6 +133,8 @@ export function createUnitExecution(ctx, targetFor, destinations) {
         return '当前目录与派发目录不一致，请使用本单元工作区的绝对路径。'
       }
       const paths = files.map(file => relative(cwd, resolve(cwd, file)))
+      if (excludedPaths?.length && (!paths.length || overlaps(paths, excludedPaths))) return '请用文件工具，仅修改用户排除范围以外的路径。'
+      if (frozenTests && (!paths.length || paths.some(path => frozenTests.includes(path)))) return '重构实施期间只允许文件工具，禁止改动已冻结的测试。'
       if (cycle && (!paths.length || paths.some(path => cycle.phase === 'red'
         ? path !== cycle.check.testPath : cycle.tests.includes(path)))) {
         return cycle.phase === 'red' ? '红灯阶段只可写指定测试文件。' : '绿灯阶段禁止改动测试文件，请只改最小实现。'
@@ -156,7 +158,7 @@ export function createUnitExecution(ctx, targetFor, destinations) {
         exec.signal.throwIfAborted()
         if (!runtime?.getProvider('spawn')) throw new WorkflowError('没有开发子代理服务。')
         if (tree) await validateTree(workspace, tree, exec.signal)
-        workers.set(childId, { cwd, cycle: context.cycle, isolated: Boolean(tree), conflicts: conflicts?.map(item => item.file) })
+        workers.set(childId, { cwd, excludedPaths: task.excludedPaths, frozenTests: task.refactorBaseline?.tests.map(t => t.path), cycle: context.cycle, isolated: Boolean(tree), conflicts: conflicts?.map(item => item.file) })
         const { domainSnapshot, cycle, ...shared } = context
         const projectKnowledge = taskKnowledge(domainSnapshot, task, scope.id, { paths: [...scope.paths, ...scope.reads] })
         const domainInput = { domains: projectKnowledge.index.selectedDomains,
@@ -177,8 +179,9 @@ export function createUnitExecution(ctx, targetFor, destinations) {
           '核对已有改动再继续，避免重复操作。用 structured_output 返回 outcome 和中文 summary，说明变更、测试和未完成事项，禁止返回文件全文。无法完成填 failed，业务意图冲突填 conflict。',
           cycle ? '' : context.diagnosis ? '核对 context.diagnosis 的根因、预测和观察，先在真实调用边界确认回归用例失败再修复。缺少合适测试边界时说明原因和建议。临时日志只用其中的 probeTag，结束前清理标记及临时脚本，重跑最小回归和原场景，回执附脱敏前后证据。'
             : context.reproduction ? '按 context.reproduction 核对修复前检查。失败时确认症状与报告一致，通过时先补最小复现用例。若仍无法复现，说明证据和缺口。修复后重跑同一检查，在回执中说明前后差异。' : '',
+          task.refactorBaseline ? '纯重构保持行为不变，只改实现，禁止改动基线测试或放宽断言。' : '',
           conflicts ? '只处理列出的冲突文件，读取原工作区当前内容，保留双方意图，在独立工作树合并。意图不兼容时停止。' : '',
-          JSON.stringify({ task: task.request, cycle, unit: scope.id, testDecisions: task.testDecisions,
+          JSON.stringify({ task: task.request, scopeChange: task.scopeChange, excludedPaths: task.excludedPaths, cycle, unit: scope.id, testDecisions: task.testDecisions,
             delivery: unit?.delivery, acceptance: cycle?.check.acceptance ?? unit?.acceptance, requirements: unit?.requirements, assignment: scope.assignment, cwd, workspace, reads: scope.reads, conflicts,
             files: (tree?.files ?? scope.paths).map(path => ({ path })), checks: cycle ? [cycle.check] : task.implementation.checks.filter(c => !c.unitId || c.unitId === scope.id),
             context: { ...shared, projectKnowledge } }),

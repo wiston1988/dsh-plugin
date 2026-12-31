@@ -1,3 +1,4 @@
+import { obligationsFor } from './stage-inputs.js'
 import { expressInterview } from './express-decisions.js'
 import { isLightweight, directCoding, lightweightStages, lightweightPlaybook, needsFixEvidence } from './lightweight.js'
 import { needsTriage, reverseFile, reverseStages, triageTemplate, triageRule } from './triage.js'
@@ -47,19 +48,22 @@ const stagesById = new Map(stages.map(stage => [stage.id, stage]))
 export const reverseStage = stagesById.get('1.1')
 // 阶段、适用范围和展示名称同源。提供给模型的成本随阶段增删同步变化。
 const profiles = {
+  refactor: { stages: stages.filter(s => ['1.1','1.3','2.1','2.5','2.6','2.7'].includes(s.id)),
+    label: '代码重构', description: '保持可观察行为和对外契约，改善内部结构。',
+    hints: ['提取职责', '简化代码', '消除重复'], excludes: '修复行为偏差或引入新行为' },
   bugfix: { stages: lightweightStages, label: '缺陷修复', description: '恢复已有行为，查证偏差并验证回归。',
     hints: ['异常现场', '历史回归', '复现证据'], excludes: '预期行为本身改变' },
   feature: { stages, label: '功能开发', description: '需要需求分析、设计、分解和交付的完整功能。',
     hints: ['新系统', '复杂改造', '跨模块契约'], excludes: '仅咨询或只读分析' },
   express: { stages: lightweightStages, label: '快速路线', description: '范围清晰、可局部验证的功能或行为改动。',
-    hints: ['界面', '小功能', '局部重构'], excludes: '系统盘点或跨系统契约' },
+    hints: ['界面', '小功能', '行为调整'], excludes: '系统盘点或跨系统契约' },
 }
 export const routes = Object.fromEntries(Object.entries(profiles).map(([route, profile]) => [route, profile.stages]))
 export const routeLabels = Object.fromEntries(Object.entries(profiles).map(([route, profile]) => [route, profile.label]))
 
 export function routeChoices() {
   return Object.entries(profiles).map(([route, { stages, ...profile }]) => ({
-    route, ...profile, stageCount: stages.length, optionalCount: stages.filter(stage => stage.optional).length,
+    route, ...profile, stageCount: stages.filter(s => s.name !== '需求分流').length, optionalCount: stages.filter(stage => stage.optional).length,
     gates: stages.filter(stage => stage.gate).map(stage => stage.gate), units: stages.some(stage => stage.id === '1.6'),
   }))
 }
@@ -67,17 +71,30 @@ export function routeChoices() {
 // 升级前的阶段编号和完整路线重叠，历史名称必须沿用当时的路线。
 export function historyStageName(task, index, stage) {
   const route = task.routeUpgrade && index <= task.routeUpgrade.historyIndex ? 'express' : task.route
-  return routes[route].find(step => step.id === stage)?.name
+  return routes[route].find(step => step.id === stage)?.name ?? stagesById.get(stage)?.name
 }
 
 export function canUpgradeRoute(task) {
-  return task.route === 'express' && task.status === 'active' && task.triage?.state === 'ready-for-agent'
+  return task.route === 'express' && isLightweight(task) && !task.planBlock && !task.recoveryChange && !task.reassessment && task.status === 'active' && task.triage?.state === 'ready-for-agent'
     && !task.pending && !task.unitWave && !task.takeover
 }
 
+export function stagesFor(task) {
+  return task.plan.stages.map(id => {
+    const full = stagesById.get(id)
+    const light = isLightweight(task) && lightweightStages.find(s => s.id === id && id !== '1.1')
+    const gate = !light || task.plan.gates[id] || id === '2.7' && task.pending ? full.gate : undefined
+    const pinned = task.plan.named || task.plan.userAdded?.includes(id) || task.plan.fold?.some(row => row.into === id) ||
+      task.plan.assessment.applicability?.some(row => row.stage === id && row.applies)
+    const optional = full.optional && !pinned && task.route !== 'refactor' && !task.backfill?.includes(id) &&
+      !task.plan.mandatory.includes(id) && !(id === '2.2' && task.plan.stages.includes('2.3'))
+    return { ...(light || full), gate, depth: task.plan.depth, hasRequirements: task.plan.stages.includes('1.3'), optional }
+  })
+}
+
 export function stageOf(task) {
-  const stage = routes[task.route][task.index]
-  if (needsTriage(task)) return { ...stage, name: '需求分流', rule: triageRule, files: [], optional: false, intake: true }
+  const stage = stagesFor(task)[task.index]
+  if (needsTriage(task)) return { ...lightweightStages[0], lightweight: isLightweight(task), name: '需求分流', rule: triageRule, files: [], optional: false, intake: true }
   if (stage?.id === '1.1' && task.triage?.mode === 'focused') {
     return { ...stage, name: '专项逆向分析', files: [reverseFile] }
   }
@@ -139,14 +156,23 @@ export function reproductionBlock(reproduction) {
 }
 
 function stageCallsFor(task, stage, reproduction, dependencyBlock) {
+  const ref = { taskId: task.id, revision: task.revision }
+  if (task.recoveryChange) return { recover_change: { action: 'recover_change', ...ref, ...task.recoveryChange,
+    reuse: task.plan.assessment.reuse ?? [], excludedPaths: task.excludedPaths ?? [] } }
   if (task.pending) return { review: { action: 'review' } }
   const revision = task.revision
   if (stage.intake) return { triage: { action: 'triage', taskId: task.id, revision, triage: triageTemplate(task.route) } }
-  const calls = {}
-  if (canUpgradeRoute(task)) calls.upgrade_route = { action: 'upgrade_route', taskId: task.id, revision, reason: '' }
+  const calls = {
+    signal_change: { action: 'signal_change', taskId: task.id, revision, change: '', reason: '' },
+    ...(task.reassessment && { recompose: { action: 'recompose', ...ref, reason: task.reassessment.reason,
+      assessment: { ...task.plan.assessment, add: [], skip: [] } } }),
+    ...(!task.plan.fold && !task.plan.reuse && { save_scope: { action: 'save_scope', taskId: task.id, revision, scopeName: '' } }),
+  }
+  if (canUpgradeRoute(task)) calls.upgrade_route = { action: 'upgrade_route', taskId: task.id, revision, reason: '', assessment: { ...task.plan.assessment, depth: 'standard', scope: 'feature', skip: [], add: [] } }
   if (isVerificationStage(stage.id) && task.implementation?.checks.some(check => check.command)) {
     calls.run_verification = { action: 'run_verification', revision }
   }
+  if (stage.id === '2.6' && task.route === 'refactor' && !task.refactorBaseline) return calls
   if (stage.id === '2.6' && task.takeover) return { ...calls,
     complete_unit: { action: 'complete_unit', revision, unitId: task.takeover.id, summary: '' } }
   if (stage.id === '2.6' && task.unitWave) {
@@ -193,14 +219,16 @@ function stageCallsFor(task, stage, reproduction, dependencyBlock) {
     const interview = { taskId: task.id, revision: task.revision }
     calls.retain_requirement_doc = { ...interview, action: 'retain_requirement_doc', key: '', decisionId: '', reason: '' }
     calls.research_requirements = { ...interview, action: 'research_requirements', fact: '' }
-  } else if (task.artifacts['1.3'] && task.index > routes[task.route].findIndex(step => step.id === '1.3')) {
+  } else if (task.artifacts['1.3'] && task.index > stagesFor(task).findIndex(step => step.id === '1.3')) {
     calls.rewind_requirements = { taskId: task.id, action: 'rewind', stage: '1.3', reason: '' }
   }
   const submit = { action: 'submit', taskId: task.id, ...stageRevision, summary: '' }
+  const obligations = obligationsFor(task.plan, stage.id)
+  if (obligations.length) submit.fulfillments = obligations
   if (stage.id === '2.7' && task.diagnosis) {
     submit.test = { diagnosis: { cleanup: '', regression: '', prevention: '', ...measurementTemplate(task.implementation.diagnosis) } }
   }
-  if (stage.id === '3.1' || (stage.lightweight && stage.id === '2.7')) {
+  if (stage.id === '3.1' || (stage.id === '2.7' && (stage.lightweight && !task.plan.stages.includes('3.1') || obligations.some(row => row.from === '3.1')))) {
     submit.release = Object.fromEntries(Object.keys(releaseFields).map(field => [field, []]))
   }
   if (stage.id === '2.5') {
@@ -208,14 +236,17 @@ function stageCallsFor(task, stage, reproduction, dependencyBlock) {
     if (task.units?.length) calls.rewind_units = { taskId: task.id, action: 'rewind', stage: '1.6', reason: '' }
     const unitIds = (task.units ?? []).filter(unit => !unit.completion).map(unit => unit.id)
     submit.implementation = {
-      scope: '', ...(stage.lightweight && { paths: [] }), ...(task.route === 'express' && { tdd: true }),
+      scope: '', ...((!stage.hasRequirements || task.route === 'refactor') && { paths: [] }), ...(task.route === 'express' && { tdd: true }),
       checks: unitIds.length ? unitIds.map(unitId => ({ id: '', target: '', unitId, command: '',
         acceptance: task.units.find(unit => unit.id === unitId).acceptance }))
-        : [{ id: '', target: '', ...(!stage.lightweight && { acceptance: acceptanceFor(task) }) }],
+        : [{ id: '', target: '', ...(stage.hasRequirements && { acceptance: acceptanceFor(task) }) }],
       ...(task.repairInProgress && task.repairs?.at(-1)?.sourceRoots?.length
         ? { sourceRoots: task.repairs.at(-1).sourceRoots } : {}),
 
     }
+  }
+  if (task.route === 'refactor' && submit.implementation) {
+    for (const check of submit.implementation.checks) Object.assign(check, { testPath: '', command: '' })
   }
   calls.report = { ...submit, action: 'report', outcome: 'submit', reportId: [task.id, stage.id, revision, 'submit'].join(':') }
   calls.submit = submit
@@ -247,7 +278,12 @@ export function taskView(task, source) {
     ...(isLightweight(task) && {
       ...(task.fixEvidence && { fixEvidence: task.fixEvidence }), ...(task.risk && { risk: task.risk }),
       ...(task.codingFeedback && { codingFeedback: task.codingFeedback }), ...(task.preparation && { preparation: task.preparation }) }),
-    id: task.id, title: task.title, request: task.request, route: task.route, status: task.status, revision: task.revision,
+    id: task.id, title: task.title, request: task.request, route: task.route, plan: task.plan,
+    ...(task.recoveryChange && { recoveryChange: task.recoveryChange }),
+    ...(task.scopeChange && { scopeChange: task.scopeChange }), ...(task.excludedPaths && { excludedPaths: task.excludedPaths }),
+    ...(task.reassessment && { reassessment: task.reassessment }), ...(task.planBlock && { planBlock: task.planBlock }),
+    baselineRequired: task.route === 'refactor' && stage?.id === '2.6' && !task.refactorBaseline,
+    status: task.status, revision: task.revision,
     ...(task.queueId && { queueId: task.queueId }), ...(task.blockedReason && { blockedReason: task.blockedReason }),
     intentDirectory: task.intentDirectory ?? null,
     stage: task.status === 'completed' ? null : {

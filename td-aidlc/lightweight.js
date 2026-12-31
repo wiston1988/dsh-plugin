@@ -10,7 +10,9 @@ export const lightweightStages = [
 ].map(stage => ({ ...stage, directory: '', files: [], lightweight: true }))
 
 export function isLightweight(task) {
-  return task?.route === 'express' || task?.route === 'bugfix'
+  if (typeof task?.plan?.lightExecution === 'boolean') return task.plan.lightExecution
+  return (task?.route === 'express' || task?.route === 'bugfix') && (!task.plan || task.plan.depth === 'minimal')
+    && !task.plan?.stages.some(id => !['2.5','2.6','2.7'].includes(id))
 }
 
 export function usesTdd(task, input) {
@@ -39,7 +41,8 @@ export function lightweightPlaybook(task, stage, standard) {
       + '核对实际改动及风险后 report，summary 写明实现、自检和遗留风险。修复后重新验证。',
     '2.7': '用 run_verification 执行登记的检查，按当前版本的真实结果填写 summary。失败先诊断、修复并重跑，无法验证填写 test.followUp。交付时同时填写 release.applications、configReview、适用的 SQL、环境变量、SCM、发布、监控及回滚安排。插件自动生成测试报告和发布计划。禁止实际发布。',
   }
-  return { mode: directCoding(task) ? 'inline' : standard.mode, check: (bug ? '' :
+  if (task.plan.stages.includes('3.1')) checks['2.7'] = '用 run_verification 执行登记的检查，按当前版本提交真实结果。失败先诊断、修复并重跑，无法验证填写 test.followUp。发布计划在 3.1 单独提交。'
+  return { depth: standard.depth, mode: directCoding(task) ? 'inline' : standard.mode, check: (bug ? '' :
     '需要系统盘点、跨系统契约或大范围重构时，先用 tools.upgrade_route 填 reason 申请一次确认，获批后重新 next。') + checks[stage.id],
     testing: standard.testing, domain: standard.domain, ...(bug && { diagnosis: standard.diagnosis }) }
 }

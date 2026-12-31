@@ -143,6 +143,7 @@ export const playbooks = {
 }
 
 const testingStrategies = {
+  refactor: '保持外部行为。先在原实现上补齐特征测试并验证基线，再实施重构，使用相同命令复验，禁止放宽断言。',
   bugfix: '最简策略：按需求覆盖已知缺陷并验证回归。',
   express: '按验收条件验证本次改动，并检查受影响的既有行为。行为变更默认逐项 TDD，纯文档、样式等不改变行为的改动可注明理由豁免。',
   feature: '标准策略：执行单测与关键组件边界的集成测试。',
@@ -158,6 +159,11 @@ export function stageInstructions(stage, route) {
   if (stage.intake) return { mode: 'inline', roles: ['需求'], check: stage.rule, domain: domainRule }
   return {
     ...playbooks[stage.id],
+    depth: ({
+      minimal: '精简记录核心验收、关键异常、直接影响和追踪依据，合并重复说明。',
+      standard: '按标准模板覆盖完整验收条件、常规异常、上下游影响和需求追踪。',
+      comprehensive: '逐项分析跨系统影响、异常分支和验证依据，维护完整追踪矩阵。',
+    })[stage.depth],
     domain: domainRule + modelingRule + designRule,
     mode: stage.id === '1.1' ? 'pipeline' : ['1.2', '2.6'].includes(stage.id) ? 'subagent' : 'inline',
     collaborators: route === 'feature',
@@ -168,7 +174,7 @@ export function stageInstructions(stage, route) {
     testing: testingStrategies[route],
     ...(route === 'bugfix' && diagnosisGuidance[stage.id] && { diagnosis: diagnosisGuidance[stage.id] }),
     ...(routesAfterRequirements.has(stage.id) && {
-      requirements: '先读已审批的 1.3 需求及适用的澄清结论、词表和 ADR，引用相关 FR、NFR 与术语。若需修改已确认的业务规则、范围或验收条件，使用 rewind_requirements 请真人确认回退，回到 1.3 重开受影响的决策。',
+      requirements: stage.hasRequirements === false ? '以原始请求和分流证据为准，逐项登记可观察的验收目标。' : '先读已审批的 1.3 需求及适用的澄清结论、词表和 ADR，引用相关 FR、NFR 与术语。若需修改已确认的业务规则、范围或验收条件，使用 rewind_requirements 请真人确认回退，回到 1.3 重开受影响的决策。',
     }),
   }
 }
