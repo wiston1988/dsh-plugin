@@ -1,0 +1,1 @@
+- 2.7 run_verification 复测当前源码。失败先读输出，环境问题用 recover_verification 记录处理措施，业务或测试问题用 test.failure 提交 category、diagnosis、callId、fix、impact 以便定向修复，不能把失败降为未验证。无法验证写 test.followUp 和剩余风险。report 一并提交 summary、适用的 test 和 release。按应用核实配置入口、SQL、环境变量、SCM、发布顺序、观察和回滚，填写 applications、configReview 及适用明细。done 后列出返回的独立产物和真实结论，停止在发布计划，禁止实际发布。

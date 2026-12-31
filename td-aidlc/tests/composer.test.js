@@ -1,10 +1,10 @@
-import { outputs, obligationsFor, checkEvidence, fulfillmentDocument } from '../stage-inputs.js'
+import { outputs, obligationsFor, checkEvidence, fulfillmentDocument } from '../engine/stage-inputs.js'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { writeFileSync, mkdtempSync, rmSync, symlinkSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { assess, compose, core, applyRevision, recoverPlan, revisePlan, savePreset, loadPresets } from '../composer.js'
+import { assess, compose, core, applyRevision, recoverPlan, revisePlan, savePreset, loadPresets } from '../engine/composer.js'
 import { assessment } from './fixtures.js'
 
 function risk(scores = {}, extra = {}) {

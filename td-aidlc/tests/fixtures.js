@@ -1,4 +1,4 @@
-import { documentHeadings, structuredArtifacts } from '../artifact-rules.js'
+import { documentHeadings, structuredArtifacts } from '../engine/artifact-rules.js'
 
 export function fixtureUnit(id, depends_on = [], domains = []) {
   return { id, depends_on, kind: 'service', requirements: ['FR1'], domains, slice: 'behavior',

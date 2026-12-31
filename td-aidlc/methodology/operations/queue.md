@@ -1,0 +1,1 @@
+- 有 queueId 时仅处理当前项，按 next 查证和执行，不重新拆分。queue_next 表示已切换，报告上一项结果或阻塞原因，立即调用 nextCall。需要外部条件且本轮确实无法继续时，用当前 blockCall 填 reason，分流阶段直接提交真实的分流状态。审批、正常访谈、可修正错误和用户要求暂停不能当作阻塞。用户暂停用 pause，整个队列停止。parked 时报告剩余项及原因，用户要求恢复后根据 status 的 queues 使用 resumeCall 或指定受阻项的 taskId。只有队列所有项完成才汇总交付。

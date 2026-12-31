@@ -1,0 +1,2 @@
+当 next 或 report 返回 lightweight=true 时，遵循本节和 playbook。按 2.5、2.6、2.7 执行，审批以 workflow.gates 和引擎回执为准。查证已有规范、词表和 ADR，不预建空文档。根据信息缺口询问业务决定，避免重复确认。
+- 保留 reportId。continue 按 nextCall 取齐 text 后拼接解析。correct 依照 issues 和 recovery 修正，禁止原样重试。waiting 中 recheckable 为真时，修改对应字段或文件后用 recovery.retry 重报。其他 waiting、parked、occupied、error 停止推进。暂停用 pause，恢复用 resume，调整文件范围和命令用 amend_plan。命令输出和样本先脱敏，操作权限由 DSH 管理。未经用户要求不得提交或推送 Git。

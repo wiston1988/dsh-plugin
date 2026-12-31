@@ -617,7 +617,27 @@ try {
   assert.equal(switched.kind, 'queue_next')
   assert.equal((await run(switched.nextCall)).position, 2)
   assert.equal(answers.length, 0)
-  console.log(`DSH ${useProgram ? 'PTC' : '原生'} 工具管线、任务队列、只读架构体检、阶段目录直写、问答、经验读取、阶段检查、发布计划落盘与 TDD 逐项红绿验证通过`)
+  // 独立执行期间不暴露主队列调度，终止后也不自动恢复。
+  const stageInput = (id, text) => {
+    const message = { ...request, id, content: [{ type: 'text', text }] }
+    return ctx.waterfall(agent, 'agent/pre-step', { agent, signal, messages: [message] },
+      async () => ({ kind: 'enter', messages: [message] }))
+  }
+  const started = await stageInput('single', '/td-aidlc-requirements-analysis 重新确认订单状态')
+  assert.match(started.messages.at(-1).content[0].text, /single_started/)
+  const single = await run({ action: 'next' })
+  assert.equal(single.single.stage, '1.3')
+  assert.equal(single.blockCall, undefined)
+  const injected = await continueStep()
+  const instructions = injected.messages.at(-1).content[0].text
+  assert.match(instructions, /protocols\/interview/)
+  assert.doesNotMatch(instructions, /operations\/queue|protocols\/coding/)
+  const stopped = await stageInput('stop-single', '/pause')
+  assert.match(stopped.messages.at(-1).content[0].text, /"cancelled":true/)
+  const resumeGuide = await stageInput('resume-main', '继续主任务')
+  assert.ok(resumeGuide.messages.at(-1).content[0].text.includes(single.taskId))
+  assert.equal((await run({ action: 'status' })).active, null)
+  console.log(`DSH ${useProgram ? 'PTC' : '原生'} 工具管线、独立阶段与指引、任务队列、只读架构体检、阶段目录直写、问答、经验读取、阶段检查、发布计划落盘与 TDD 逐项红绿验证通过`)
 } finally {
   await ctx.fiber.dispose()
   await rm(dir, { recursive: true, force: true })

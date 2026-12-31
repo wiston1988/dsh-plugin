@@ -1,0 +1,1 @@
+- 需求追溯 ids 可选 domains、terms、adrs 数组。1.6 在依赖图每项写 requirements 和 domains 数组，填实际需求编号及所属领域标识。后续阶段从 approvedRequirements 读取已确认的需求、适用的澄清结论及关联文档。需要改业务规则、范围或验收条件时，使用 tools.rewind_requirements 发起回退确认。

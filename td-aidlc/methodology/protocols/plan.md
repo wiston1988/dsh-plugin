@@ -1,0 +1,1 @@
+- 2.5 在 implementation.scope 写项目、模块或目录，checks 给每个单元绑定可执行检查。构建、测试只填 checks，不要在 writeCommands 重复声明。多单元按 unit-execution-plan.json 写各单元的 assignment、写入范围 paths 和跨单元依赖的读取范围 reads，可填仓库、目录或文件。将未解决的共享读写冲突登记为依赖。无需逐文件列举。

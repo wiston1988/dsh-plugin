@@ -2,7 +2,7 @@ import { installAnchor } from './host.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { readDomainKnowledge, selectDomainKnowledge, validateDomainChange } from '../domain/index.js'
+import { readDomainKnowledge, selectDomainKnowledge, validateDomainChange } from '../engine/domain/index.js'
 import { mapPath, orderGlossary } from './fixtures.js'
 
 const parseYaml = createRequire(installAnchor)('js-yaml').load

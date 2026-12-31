@@ -1,0 +1,1 @@
+- 已启动的单项任务或已确认的队列成员按 nextCall 提交 triage。previous 中已有结论不重复查问。needs-info 收到 waiting 后用 ask_user_question 提问，保留原答，等用户补充后再 next 重新分流。未答不重复提问。parked 说明已有实现、否决依据或需人工原因后停止。ready-for-agent 后重新 next，不另行审批。

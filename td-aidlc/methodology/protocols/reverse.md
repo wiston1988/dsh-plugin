@@ -1,0 +1,1 @@
+- 默认 light，直接沿用 triage 查证结论，在 1.3 需求分析节写入依据。只有进入 1.1 逆向后才先 check_codekb。完整分析命中时自动推进。未命中或专项分析用 analyze_reverse，按返回的范围和 collaborators 调用。focused 只交 reverse-engineering.md，full 按清单建档。1.2 调用 discover_practices。leadDelivered 为真时核对已有文档，避免重复派发和覆盖，按最新修订 report。

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { glossaryTerms } from '../domain/glossary.js'
-import { decisionGraph, interviewIssues, questionDenial } from '../requirements-interview.js'
+import { glossaryTerms } from '../engine/domain/glossary.js'
+import { decisionGraph, interviewIssues, questionDenial } from '../engine/requirements-interview.js'
 
 function graph(...rows) {
   return decisionGraph('## 澄清记录\n' + rows.join('\n'))

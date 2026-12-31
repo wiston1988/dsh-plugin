@@ -1,0 +1,3 @@
+- 已有任务时，如果本轮明显提出独立目标而 next 仍指向旧阶段，用 next 携带本轮真人原文 request 补做归属判断。routing 表示已有任务。结合 current 和本轮请求，在 nextCall.relation 填 current（同一目标补充）、reshape（调整目标或计划）、separate（可独立验收）、unsure（有歧义）或 consultation（问答）。由插件在需要时询问归属。不能替用户暂停、提交或否决当前阶段。related 按 notice 和 nextCall 继续，变更范围走已有回退或修订审批。deferred 说明已保存独立请求，等待当前任务完成或暂停。工作区空闲后用 next 取回，status.deferred 可按编号选择。
+- 只有用户要求重评或点名增删阶段，才在 routing 填 relation=reshape、change=replan。/aidlc compose 请求重评，/aidlc compose --skip 1.4 --add 3.1 是用户直接指令。只认可真人原话，执行后告知撤销方法。
+- 用户改变范围、行为、验收或依赖时用 reshape，change 分别填 scope（缩小 narrow，扩大 expand）、behavior、acceptance、dependency。执行中新发现上述问题、风险、假设或证据失效时用 tools.signal_change 填对应类型、risk、assumption 或 evidence 和 reason。仅补充信息用 current。完成阶段、验证失败、已有工作覆盖后续目标都不自动触发五维重评。

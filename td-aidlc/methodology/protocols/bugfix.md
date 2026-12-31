@@ -1,0 +1,2 @@
+- 缺陷修复在 2.5 用 implementation.reproductionCheckId 指定最窄的复现检查，默认首个可执行检查。2.6 首次派发前按 preferredCall 执行检查，失败核实症状，通过记录未复现，环境阻塞先恢复。仅人工验证时记录复现依据和补验安排。修复后重跑同一检查，修复前的结果仅作对照。
+- 疑难、偶发或性能缺陷按 playbook.diagnosis 在 2.5 启用 implementation.diagnosis。2.6 先核对原场景和最小复现。用 record_diagnosis 先登记排序假设并展示预测，再逐项验证。未复现或症状不符时说明尝试和缺口，先补充脱敏样本或修订计划。2.7 按 preferredCall 复测两项，填 test.diagnosis。敏感参数用环境变量，记录和展示证据前用 <REDACTED> 替换密钥。

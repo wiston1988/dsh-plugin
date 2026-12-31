@@ -1,0 +1,1 @@
+- recovery 时停止使用旧授权。按 scopeChange 和原话核对变更，excludedPaths 列出排除的项目路径，复核每条 reuse 的适用范围和内容，无法复用则移除该来源并补做。按 nextCall 提交恢复方案，批准后按新计划执行。测试失败走原有诊断修复流程。

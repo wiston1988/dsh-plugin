@@ -1,0 +1,1 @@
+- 先读取失败输出。环境或配置问题修复后用 recover_verification 提交诊断和处理措施，同一问题最多重试两次。源码缺陷填写 test.failure 的 category、diagnosis、callId、fix、impact 和受影响 units。自动回退最多三轮。真实失败和未验证按实际记录，按需填 test.followUp。发布计划生成后结束，实际发布由人工执行。

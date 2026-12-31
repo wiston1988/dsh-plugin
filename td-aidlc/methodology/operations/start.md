@@ -1,0 +1,1 @@
+- start 表示工作区空闲。原样执行 triageCall，保留 requestId。只有宿主未取得原文且没有编号时才把真人原文填入 request，仍须启动确认。/feature、/bugfix、/express 带描述由宿主按指定路线启动。仅有命令名时补问目标。

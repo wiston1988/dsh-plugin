@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { isProjectPath, sourceSnapshot, sourceVersion, verificationSource } from '../verification.js'
+import { isProjectPath, sourceSnapshot, sourceVersion, verificationSource } from '../engine/verification.js'
 
 async function workspace(t) {
   const root = await mkdtemp(join(tmpdir(), 'td-aidlc-git-scope-'))

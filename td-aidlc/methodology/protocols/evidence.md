@@ -1,0 +1,1 @@
+- 1.3、1.5、2.5 遇到具体证据缺口先只读查证，可用 check_codekb 查询快照。跨模块证据不足时用 analyze_reverse 填 fact 和 scan，核对 reverseReport 后随当前阶段提交。已有专项报告则只补查事实，结论写入当前产物，不再生成报告或改写上游。
