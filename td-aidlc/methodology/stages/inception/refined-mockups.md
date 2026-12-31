@@ -4,10 +4,51 @@
   "name": "细化原型",
   "optional": true,
   "mode": "inline",
-  "roles": [
-    "设计",
-    "产品"
+  "lead": "design",
+  "support": [
+    "product"
   ],
+  "reviewer": {
+    "role": "product-lead",
+    "artifact": "mockups.md",
+    "type": "advisory",
+    "maxIterations": 1
+  },
+  "knowledge": {
+    "design": {
+      "minimal": [
+        "journey"
+      ],
+      "standard": [
+        "interaction"
+      ],
+      "comprehensive": [
+        "accessibility"
+      ]
+    },
+    "product": {
+      "minimal": [
+        "elicitation"
+      ],
+      "standard": [
+        "acceptance"
+      ],
+      "comprehensive": [
+        "exceptions"
+      ]
+    },
+    "product-lead": {
+      "minimal": [
+        "scope"
+      ],
+      "standard": [
+        "consistency"
+      ],
+      "comprehensive": [
+        "challenge"
+      ]
+    }
+  },
   "questions": [
     "哪些屏幕和关键状态会改变？",
     "组件复用、交互顺序和无障碍限制有哪些？"

@@ -221,11 +221,11 @@ export function directive(snapshot, args, holds = {}, recovery) {
   return pageDirective(step, args, header)
 }
 
-function pageDirective(step, args, header) {
+export function pageDirective(step, args, header, resume) {
   const body = JSON.stringify(step)
   if (!args.offset && Buffer.byteLength(body) <= 22000) return JSON.parse(body)
-  const read = !step.preview ? { action: 'next' } : step.requestId
-    ? { action: 'next', requestId: step.requestId } : { action: 'next', request: step.request }
+  const read = resume ?? (!step.preview ? { action: 'next' } : step.requestId
+    ? { action: 'next', requestId: step.requestId } : { action: 'next', request: step.request })
   const token = digest(body)
   const offset = args.offset ?? 0
   if (!Number.isSafeInteger(offset) || offset < 0 || offset >= body.length || offset % 3500 !== 0

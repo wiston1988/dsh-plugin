@@ -4,10 +4,51 @@
   "name": "契约设计",
   "optional": true,
   "mode": "inline",
-  "roles": [
-    "架构",
-    "架构评审"
+  "lead": "architect",
+  "support": [
+    "platform"
   ],
+  "reviewer": {
+    "role": "architecture-reviewer",
+    "artifact": "contract-summary.md",
+    "type": "advisory",
+    "maxIterations": 1
+  },
+  "knowledge": {
+    "architect": {
+      "minimal": [
+        "contract"
+      ],
+      "standard": [
+        "compatibility"
+      ],
+      "comprehensive": [
+        "migration"
+      ]
+    },
+    "platform": {
+      "minimal": [
+        "resources"
+      ],
+      "standard": [
+        "capacity"
+      ],
+      "comprehensive": [
+        "resilience"
+      ]
+    },
+    "architecture-reviewer": {
+      "minimal": [
+        "contract"
+      ],
+      "standard": [
+        "design"
+      ],
+      "comprehensive": [
+        "failure"
+      ]
+    }
+  },
   "questions": [
     "调用方、数据格式和异常语义是什么？",
     "新增字段、版本及迁移是否影响旧消费者？"

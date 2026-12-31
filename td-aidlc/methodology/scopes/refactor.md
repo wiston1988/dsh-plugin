@@ -2,6 +2,7 @@
 {
   "id": "refactor",
   "order": 1,
+  "reviewCap": "adversarial",
   "depth": "minimal",
   "label": "代码重构",
   "description": "保持可观察行为和对外契约，改善内部结构。",

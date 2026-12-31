@@ -4,10 +4,63 @@
   "name": "基础设施设计",
   "optional": true,
   "mode": "inline",
-  "roles": [
-    "平台",
-    "安全"
+  "lead": "platform",
+  "support": [
+    "devsecops",
+    "compliance"
   ],
+  "reviewer": {
+    "role": "architecture-reviewer",
+    "artifact": "infrastructure-specification.md",
+    "type": "adversarial",
+    "maxIterations": 2
+  },
+  "knowledge": {
+    "platform": {
+      "minimal": [
+        "resources"
+      ],
+      "standard": [
+        "capacity"
+      ],
+      "comprehensive": [
+        "resilience"
+      ]
+    },
+    "devsecops": {
+      "minimal": [
+        "trust"
+      ],
+      "standard": [
+        "threats"
+      ],
+      "comprehensive": [
+        "pipeline"
+      ]
+    },
+    "compliance": {
+      "minimal": [
+        "inventory"
+      ],
+      "standard": [
+        "controls"
+      ],
+      "comprehensive": [
+        "audit"
+      ]
+    },
+    "architecture-reviewer": {
+      "minimal": [
+        "contract"
+      ],
+      "standard": [
+        "design"
+      ],
+      "comprehensive": [
+        "failure"
+      ]
+    }
+  },
   "questions": [
     "各环境已有资源和网络限制是什么？",
     "有哪些配置、依赖、监控或备援变更？"

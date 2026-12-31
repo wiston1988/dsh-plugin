@@ -3,12 +3,58 @@
   "id": "1.2",
   "name": "团队实践发现",
   "mode": "subagent",
-  "roles": [
-    "发布工程",
-    "质量",
-    "开发",
-    "安全"
+  "lead": "pipeline-deploy",
+  "support": [
+    "quality",
+    "developer",
+    "devsecops"
   ],
+  "knowledge": {
+    "pipeline-deploy": {
+      "minimal": [
+        "discovery"
+      ],
+      "standard": [
+        "pipeline"
+      ],
+      "comprehensive": [
+        "provenance"
+      ]
+    },
+    "quality": {
+      "minimal": [
+        "strategy"
+      ],
+      "standard": [
+        "regression"
+      ],
+      "comprehensive": [
+        "reliability"
+      ]
+    },
+    "developer": {
+      "minimal": [
+        "scan"
+      ],
+      "standard": [
+        "structural-map"
+      ],
+      "comprehensive": [
+        "drift"
+      ]
+    },
+    "devsecops": {
+      "minimal": [
+        "trust"
+      ],
+      "standard": [
+        "threats"
+      ],
+      "comprehensive": [
+        "pipeline"
+      ]
+    }
+  },
   "questions": [
     "集成分支是什么，变更通过 PR 还是其他入口合并？",
     "先写还是后写测试，本次要求哪些层级和覆盖？",

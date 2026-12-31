@@ -3,10 +3,51 @@
   "id": "1.6",
   "name": "生成工作单元",
   "mode": "inline",
-  "roles": [
-    "架构",
-    "开发"
+  "lead": "architect",
+  "support": [
+    "delivery"
   ],
+  "reviewer": {
+    "role": "architecture-reviewer",
+    "artifact": "unit-of-work.md",
+    "type": "adversarial",
+    "maxIterations": 2
+  },
+  "knowledge": {
+    "architect": {
+      "minimal": [
+        "boundary"
+      ],
+      "standard": [
+        "dependency"
+      ],
+      "comprehensive": [
+        "migration"
+      ]
+    },
+    "delivery": {
+      "minimal": [
+        "slicing"
+      ],
+      "standard": [
+        "dependencies"
+      ],
+      "comprehensive": [
+        "coordination"
+      ]
+    },
+    "architecture-reviewer": {
+      "minimal": [
+        "contract"
+      ],
+      "standard": [
+        "design"
+      ],
+      "comprehensive": [
+        "failure"
+      ]
+    }
+  },
   "questions": [
     "哪个单元能最早打通可验证的端到端行为？",
     "哪个前置单元必须完成，后续单元才能开始？"

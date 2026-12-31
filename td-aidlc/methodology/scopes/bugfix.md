@@ -2,6 +2,7 @@
 {
   "id": "bugfix",
   "order": 2,
+  "reviewCap": "advisory",
   "depth": "minimal",
   "label": "缺陷修复",
   "description": "恢复已有行为，查证偏差并验证回归。",

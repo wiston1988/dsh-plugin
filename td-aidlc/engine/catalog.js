@@ -21,16 +21,46 @@ function documents(folder) {
     }).sort((a, b) => a.meta.id.localeCompare(b.meta.id, 'en', { numeric: true }))
 }
 
+export const depths = ['minimal', 'standard', 'comprehensive']
+export const personas = new Map()
+for (const file of readdirSync(join(root, 'agents'))) {
+  if (!file.endsWith('.md')) continue
+  const id = file.slice(0, -3)
+  const body = readFileSync(join(root, 'agents', file), 'utf8').trim()
+  const name = /^# (.+)$/m.exec(body)?.[1]
+  if (!/^[a-z-]+$/.test(id) || !name || [...personas.values()].some(role => role.name === name)) throw new Error('角色定义无效 ' + file)
+  personas.set(id, { name, body })
+}
+
+export function validateAssignment(meta) {
+  const { lead, support, reviewer, knowledge, mode } = meta
+  const invalid = () => { throw new Error('阶段分工或专题无效 ' + meta.id) }
+  if (!Array.isArray(support) || !['inline', 'pipeline', 'subagent'].includes(mode) ||
+      new Set([lead, ...support]).size !== support.length + 1) invalid()
+  if (reviewer && (!['advisory', 'adversarial'].includes(reviewer.type) || !Number.isSafeInteger(reviewer.maxIterations) ||
+      reviewer.maxIterations < 1 || !meta.artifacts.some(a => a.name === reviewer.artifact))) invalid()
+  const members = new Set([lead, ...support, ...(reviewer ? [reviewer.role] : [])])
+  if (Object.keys(knowledge ?? {}).length !== members.size) invalid()
+  for (const member of members) {
+    const topics = knowledge[member]
+    if (!personas.has(member) || !topics || Object.keys(topics).length !== depths.length ||
+        !depths.every(d => Array.isArray(topics[d]) && topics[d].every(t => typeof t === 'string' && /^[a-z-]+$/.test(t)))) invalid()
+    const all = depths.flatMap(d => topics[d])
+    if (all.length !== new Set(all).size) invalid()
+  }
+}
+
 export const definitions = documents('stages').map(({ meta, key, body }) => {
   const sections = Object.fromEntries(body.split(/^## /m).filter(Boolean).map(part => {
     const [title, ...lines] = part.split('\n')
     return [title, lines.join('\n').trim()]
   }))
   if (!/^\d+\.\d+$/.test(meta.id) || !/^[a-z-]+\/[a-z-]+$/.test(key) || !meta.name ||
-      !meta.roles?.length || !meta.artifacts?.length || !meta.outputs?.length ||
+      !meta.artifacts?.length || !meta.outputs?.length ||
       !sections['阶段要求'] || !sections['适用条件'] || !sections['执行方法']) {
     throw new Error('阶段定义不完整 ' + key)
   }
+  validateAssignment(meta)
   return { ...meta, directory: key, sections }
 })
 
@@ -59,7 +89,7 @@ export const stages = definitions.map(s => {
 
 export const scopes = Object.fromEntries(documents('scopes').sort((a, b) => a.meta.order - b.meta.order).map(({ meta, key, body }) => {
   const { id, stages: members } = meta
-  if (id !== key || !Number.isSafeInteger(meta.order) || !['minimal', 'standard', 'comprehensive'].includes(meta.depth) || members.some((item, i) => !stageIds.includes(item) ||
+  if (id !== key || !Number.isSafeInteger(meta.order) || !depths.includes(meta.depth) || !['none', 'advisory', 'adversarial'].includes(meta.reviewCap) || members.some((item, i) => !stageIds.includes(item) ||
       i && stageIds.indexOf(members[i - 1]) >= stageIds.indexOf(item)) || mandatory.some(item => !members.includes(item))) {
     throw new Error('路线阶段无效 ' + key)
   }
@@ -70,4 +100,26 @@ export const defaults = Object.fromEntries(Object.entries(scopes).map(([id, scop
 const artifacts = [...document('artifacts/common.md').meta.artifacts, ...definitions.flatMap(s => s.artifacts)]
 export function artifactFields(key) {
   return Object.fromEntries(artifacts.filter(a => a[key] !== undefined).map(a => [a.name, a[key]]))
+}
+
+export const stageById = new Map(definitions.map(stage => [stage.id, stage]))
+
+export function assignment(id, route, collaborators = scopes[route]?.collaborators) {
+  const { lead, support, reviewer, mode } = stageById.get(id)
+  const cap = scopes[route]?.reviewCap
+  const review = !reviewer || cap === 'none' ? null : cap === 'advisory'
+    ? { ...reviewer, type: 'advisory', maxIterations: 1 } : reviewer
+  return { lead, mode, support: collaborators ? support : [], reviewer: review }
+}
+
+// 轻量交付复用正式阶段，但提交的文件和实际评审时机不同。
+export function stageAssignment(stage, task) {
+  const result = assignment(stage.id, task.route)
+  if (stage.lightweight && result.reviewer) {
+    const folded = stage.id === '2.7' && task.plan.fold?.some(row => row.from === '3.1')
+    const artifact = folded ? 'test-results.md' : stage.id === '2.6'
+      ? task.route === 'bugfix' ? 'bugfix-report.md' : 'change-summary.md' : null
+    result.reviewer = artifact ? { ...result.reviewer, artifact } : null
+  }
+  return result
 }

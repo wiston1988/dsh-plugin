@@ -4,10 +4,40 @@
   "name": "构建与测试",
   "gate": "测试结果验收",
   "mode": "inline",
-  "roles": [
-    "质量",
-    "安全"
+  "lead": "quality",
+  "support": [
+    "devsecops"
   ],
+  "reviewer": {
+    "role": "quality",
+    "artifact": "build-instructions.md",
+    "type": "adversarial",
+    "maxIterations": 2
+  },
+  "knowledge": {
+    "quality": {
+      "minimal": [
+        "strategy"
+      ],
+      "standard": [
+        "regression"
+      ],
+      "comprehensive": [
+        "reliability"
+      ]
+    },
+    "devsecops": {
+      "minimal": [
+        "trust"
+      ],
+      "standard": [
+        "threats"
+      ],
+      "comprehensive": [
+        "pipeline"
+      ]
+    }
+  },
   "questions": [
     "哪些命令在哪个环境运行过？",
     "无法验证的是哪个验收条件，发布前由谁补验？"
@@ -130,6 +160,8 @@
 业务代码和适用用例已完成。
 
 ## 执行方法
+
+多单元合入后按共享契约逐条核实调用方、配置和数据流，执行集成验证，记录跨单元需求覆盖及未验证的风险。
 
 {{behaviorTests}} 按术语及有效 ADR 核对行为断言和回归边界。调用 run_verification 执行批准的构建、适用单元和集成命令，最后运行全量回归。对照每条验收查看当前版本的真实结果与调用编号。标准策略覆盖关键组件边界，缺陷修复聚焦原症状的回归。性能回归用与基线一致的负载和条件复测。按项目非功能目标补充适用的性能、安全、端到端或契约测试。 记录实际运行，区分失败与未验证。发现失败时先用已获批的最窄检查确认失败症状，再依据证据判断来自业务代码、测试、环境或暂未定位。业务代码需修复时引用当前版本实际失败的调用，说明诊断依据、修复方案和影响范围。 Host 根据验证记录计算测试结论。无法验证适用检查时在 test.followUp 说明发布前的补验安排，经真人接受风险后写入发布计划。提交失败诊断时在 test.failure 引用失败调用。
 

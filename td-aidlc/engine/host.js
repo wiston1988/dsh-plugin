@@ -1,5 +1,6 @@
 import { stageCommand, startSingle, finishSingle } from './single.js'
-import { scopes } from './catalog.js'
+import { createTeamKnowledge, knowledgeScope } from './team-knowledge.js'
+import { assignment, stageAssignment } from './catalog.js'
 import { guidanceContext, missingGuidance } from './disclosure.js'
 import { arrayOf, checkEvidence, fulfillmentDocument, outputs } from './stage-inputs.js'
 import { priorRiskGaps, recoverPlan, revisePlan, applyRevision, assessmentSchema, assessmentTemplate, compose, loadPresets, planText, savePreset } from './composer.js'
@@ -10,7 +11,7 @@ import { isLightweight, directCoding, needsFixEvidence, prepareLightweight, requ
 import { architectureParameters, createArchitecture } from './architecture.js'
 import { noTests, runCycles } from './red-green.js'
 import { acceptanceFor, coverageReport, requireCycles, testingSummary, requiresTdd } from './testing.js'
-import { artifactTemplate, directive, registerWorkflowSkills, stageSkill, reportCoordinates, reportKey, skill, submissionCorrection, workflowInstruction } from './orchestration.js'
+import { artifactTemplate, directive, pageDirective, registerWorkflowSkills, stageSkill, reportCoordinates, reportKey, skill, submissionCorrection, workflowInstruction } from './orchestration.js'
 import { randomUUID } from 'node:crypto'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
@@ -28,7 +29,7 @@ import { submissionFiles, writingFor } from './artifact-rules.js'
 import { headings, requiredCoverage, submissionDocumentIssues, workUnits } from './artifact-checks.js'
 import { approvalDetail, exploreInterfaces, readDecisions, validateSlices } from './engineering.js'
 import { createReviewer, renderReview } from './reviewer.js'
-import { createRequirementsResearch, interviewFile, decisionGraph, questionDenial } from './requirements-interview.js'
+import { createReadOnlyAgents, interviewFile, decisionGraph, questionDenial } from './requirements-interview.js'
 import { createUnitExecution, overlaps, localFile, runFrontier, skippedDependency, unitScopes } from './unit-execution.js'
 import { applicableChecks, describeChecks, evaluateChecks, qualityChecks, renderChecks } from './quality-checks.js'
 import { learningDraft, observationTopics, readLearnings, saveLearning, stageMemory, stageMemoryPath, topics } from './learnings.js'
@@ -56,7 +57,7 @@ const changeTypes = ['dependency','scope','narrow','expand','behavior','acceptan
 const actions = ['recover_change','signal_change', 'recompose', 'save_scope', 'next', 'intake', 'report', 'status', 'start', 'triage', 'block_task', 'architecture', 'rank_architecture', 'pause', 'resume', 'rewind', 'upgrade_route', 'submit', 'review', 'complete_unit',
   'dispatch_unit', 'dispatch_units', 'integrate_units', 'discard_unit_wave', 'discover_practices', 'note_memory', 'propose_learning', 'remember', 'check_codekb', 'analyze_reverse', 'run_verification',
   'read_verification_output', 'read_details', 'begin_fix', 'record_diagnosis', 'amend_plan', 'run_write_command', 'recover_verification', 'set_repair_mode',
-  'record_decisions', 'research_requirements', 'retain_requirement_doc', 'explore_interfaces']
+  'record_decisions', 'retain_requirement_doc', 'explore_interfaces']
 const description = '公司研发流程使用 td-aidlc 技能。/aidlc、要求改变预期行为、陈述已有功能失效或要求排查并处理时，先调用 td_aidlc({"action":"next"})，不要靠动词选路线。没有原文时按 triageCall 带入用户请求。活动任务中的新目标先判断归属。/architecture 只做架构体检，先调用 td_aidlc({"action":"architecture"})，可用 request 指定方向。实施、修复、继续研发任务时先加载该技能，首次调用 td_aidlc({"action":"next"})，按引擎返回的指令工作。普通问答和只读分析直接回答。'
 
 const string = { type: 'string' }
@@ -70,6 +71,8 @@ const measurementFields = { attempts: { type: 'integer' }, failures: { type: 'in
 const parameters = spec({
   action: { type: 'string', enum: actions, description: '阶段提交使用 nextCall 或 stageCalls.report，原样保留 reportId。submit 仅供旧调用兼容。' },
   ...architectureParameters(spec, string),
+  knowledgeId: string,
+  knowledgeChoices: arrayOf(spec({ id: string, decision: { type: 'string', enum: ['include', 'exclude', 'uncertain'] }, reason: string }, ['id', 'decision', 'reason'])),
   requestId: { ...string, description: '分流请求编号，原样复制，不拼接或改写真人原文。' },
   fulfillments: arrayOf(spec({ from: string, output: string, detail: string }, ['from','output','detail'])),
   assessment: assessmentSchema(spec, string), scopeName: string,
@@ -101,7 +104,7 @@ const parameters = spec({
     items: spec({ id: string, question: string, recommendation: string, dependsOn: { type: 'array', items: string },
       condition: string, domainConflict: string, answer: string, obsolete: string, waiting: { type: 'boolean' } }, ['id']) },
   reason: { ...string, description: '跳过原因或 retain_requirement_doc 复核保留理由。' },
-  fact: { ...string, description: '需求查证、专项逆向的具体问题，或接口探索的调用方、约束、依赖和源码位置。' },
+  fact: { ...string, description: '专项逆向的具体问题，或接口探索的调用方、约束、依赖和源码位置。' },
   collaborators: { type: 'boolean', description: '逆向时是否在开发扫描后启动架构综合子代理。' },
   summary: { ...string, description: '提交阶段结果必填。概括本阶段结论和证据，最多 6000 字符。' },
   scan: spec({ reposPath: { ...string, description: '仓库相对于工作区的路径。工作区本身是仓库时使用点号。' },
@@ -551,8 +554,8 @@ export function apply(ctx) {
   const artifactCalls = new WeakMap()
   const patchCalls = new WeakMap()
   const patches = createPatchRecovery(ctx)
-  const requirementsResearch = createRequirementsResearch(ctx)
-  const architecture = createArchitecture(ctx, { domainSnapshot, codekb, research: requirementsResearch, required, approvedPath, regularFileInfo })
+  const readOnlyAgents = createReadOnlyAgents(ctx)
+  const architecture = createArchitecture(ctx, { domainSnapshot, codekb, research: readOnlyAgents, required, approvedPath, regularFileInfo })
   const requests = createIntake(ctx)
   const architectureSessions = new WeakSet()
   const firstCall = '研发请求请先调用 td_aidlc({"action":"next"})，按返回指令分流。'
@@ -562,7 +565,7 @@ export function apply(ctx) {
   // 子代理创建时先收窄工具声明。宿主的程序入口由其自身提供，实际调用仍须经过执行守卫。
   ctx.on('agent/created', ({ agent }) => {
     const id = agent.session.id
-    const allowed = reviewer.allowedTools(id) ?? requirementsResearch.allowedTools(id) ?? unitExecution.allowedTools(id)
+    const allowed = reviewer.allowedTools(id) ?? readOnlyAgents.allowedTools(id) ?? unitExecution.allowedTools(id)
     if (!allowed) return
     try {
       const inherited = ctx.tools.getAll(agent).map(tool => tool.name)
@@ -582,6 +585,7 @@ export function apply(ctx) {
       ctx.logger.warn('研发流程无法加载 YAML 解析器，仍可使用 JSON 数据块\n%s', error instanceof Error ? error.stack : String(error))
     }
   }
+  const teamKnowledge = createTeamKnowledge(parseYaml)
   const busy = new Set()
   const writes = new Map()
   const stageOnly = new WeakSet()
@@ -591,15 +595,19 @@ export function apply(ctx) {
   function targetKey(task, outcome) {
     return [task.id, task.stage?.id ?? stageOf(task)?.id, outcome].join(':')
   }
+  // 评审退修按阶段计轮次。预检失败、查询和修改稿件均不增加评审轮次。
+  function reviewKey(task) {
+    return targetKey(task, 'review') + ':' + (task.single?.id ?? 'main')
+  }
   function held(task, outcome) {
-    const key = targetKey(task, outcome)
-    const refusal = refusals.get(key)
+    const rounds = outcome === 'submit' && refusals.get(reviewKey(task))
+    const refusal = rounds?.count === 2 ? rounds : refusals.get(targetKey(task, outcome))
     if (refusal?.count !== 2) return
     const label = outcome === 'skip' ? '跳过' : '提交'
     const recheckable = outcome === 'submit' && refusal.codes.length > 0 &&
       refusal.codes.every(code => ['plan_field', 'artifact_invalid', 'missing_artifact'].includes(code))
     const notice = recheckable ? refusal.reason + '请修改对应字段或文件后直接重报。未修正时停止重复提交。' : `${refusal.reason}本次${label}已暂停，文档和审批状态不变。发送“继续${label}”可重新校验。`
-    return { kind: 'waiting', reason: 'refusal_limit', outcome, refusals: 2, repeatedIssues: refusal.repeated,
+    return { kind: 'waiting', reason: 'refusal_limit', outcome, refusals: refusal.rounds ?? 2, repeatedIssues: refusal.repeated,
       notice, ...(recheckable && { recheckable: true }),
       recovery: { interaction: recheckable ? 'agent' : 'user', notice, options: ['继续' + label, '暂停任务'], codes: refusal.codes } }
   }
@@ -1649,6 +1657,43 @@ export function apply(ctx) {
     const chat = exec.agent.session
     const book = requests.data(chat, workspace)
     const pending = book.open
+    const preview = args.action === 'next' && (args.request !== undefined || args.requestId)
+    const planning = current && !pending && !current.pending && (current.reassessment || current.recoveryChange || needsTriage(current))
+    const choosing = args.knowledgeId !== undefined || args.knowledgeChoices !== undefined
+    if (args.action === 'architecture' || preview || planning && args.action === 'next') {
+      const operation = args.action === 'architecture' ? 'architecture' : preview ? 'preview'
+        : current.reassessment ? 'recompose' : current.recoveryChange ? 'recovery' : 'triage'
+      const inline = {
+        architecture: task ? ['architect'] : ['architect', 'composer'],
+        preview: pending?.intent === 'consultation' ? ['product'] : ['product', 'composer'],
+        triage: ['product'], recompose: ['composer'], recovery: ['composer'],
+      }[operation]
+      const resume = operation === 'architecture' ? { action: 'architecture', request: args.request, scan: args.scan }
+        : preview ? { action: 'next', ...(pending ? { requestId: pending.id } : { request: args.request }) } : { action: 'next' }
+      const request = preview ? pending?.text ?? args.request : operation === 'architecture' ? args.request : current.request
+      const scope = { operation, inline, roles: ['shared', ...inline], key: [operation, resume, request, current?.id, current?.revision] }
+      const knowledge = teamKnowledge.resolve(workspace, chat, scope, args)
+      if (knowledge.step) {
+        const step = { ...knowledge.step, request, nextCall: { ...knowledge.step.nextCall, ...resume } }
+        return pageDirective(step, args, {}, resume)
+      }
+      exec.team = knowledge.selected
+    } else if (current && !pending && !current.pending && !planning &&
+        !['pause', 'resume', 'single', 'end_single', 'status', 'read_details', 'read_verification_output',
+          'rank_architecture', 'rewind', 'block_task', 'signal_change', 'remember'].includes(args.action)) {
+      const stage = stageOf(current)
+      const knowledge = teamKnowledge.resolve(workspace, chat, knowledgeScope(current, stage), args.action === 'next' ? args : {})
+      if (knowledge.step) {
+        if (args.action !== 'next') throw new WorkflowError('请先调用 next 核对团队指南的适用条件。')
+        const header = { taskId: current.id, revision: current.revision }
+        return pageDirective({ ...knowledge.step, ...header, request: current.request }, args, header)
+      }
+      exec.team = knowledge.selected
+      exec.depth = current.plan.depth
+      exec.stage = stage.id
+    } else if (choosing) {
+      throw new WorkflowError('当前没有对应的知识候选，请重新调用 next。')
+    }
     if (args.action === 'single') {
       if (pending || writes.has(workspace) || state.blockedOwners.size) throw new WorkflowError('工作区有未处理的分流、隔离任务或正在写入，请稍后再单独执行。')
       return startSingle({ task, state, session, stage: args.stage, request: args.request, messageId: commandMessageId,
@@ -1743,7 +1788,7 @@ export function apply(ctx) {
         const ref = pending ? { requestId: pending.id } : {}
         const invalidPresets = []
         const presets = loadPresets(workspace, invalidPresets, ctx.logger)
-        const preview = { kind: 'triage', preview: true, request, playbook: { check: triageRule },
+        const preview = { kind: 'triage', preview: true, intent: pending?.intent, request, playbook: { check: triageRule },
           outputs, routes: routeChoices(), presets, ...(invalidPresets.length && { invalidPresets }), ...(pending && requestCalls(pending)),
           fallback: '无合适路线时用 clarifyCall 补问关键缺口，多个独立目标用 composeCall 组合已有路线，咨询或无需实施用 closeCall。不得硬套路线。',
           projectKnowledge: knowledge.index, domainEvidence: knowledge.excerpts,
@@ -2127,16 +2172,11 @@ export function apply(ctx) {
       const knowledge = await domainSnapshot(workspace, exec)
       const brief = JSON.stringify({ fact, request: current.request, requirements: current.artifacts['1.3'].map(file => file.path),
         projectKnowledge: taskKnowledge(knowledge, current, undefined, { text: fact }) })
-      return exploreInterfaces(requirementsResearch, brief, exec)
+      return exploreInterfaces(readOnlyAgents, brief, exec)
     }
-    if (args.action === 'research_requirements' || args.action === 'retain_requirement_doc') {
-      const research = args.action === 'research_requirements'
+    if (args.action === 'retain_requirement_doc') {
       if (stageOf(current).id !== '1.3' || current.pending || args.taskId !== current.id || args.revision !== current.revision) {
         throw new WorkflowError('请使用 next 返回的当前 1.3 访谈工具参数。')
-      }
-      if (research) {
-        const knowledge = await domainSnapshot(workspace, exec)
-        return requirementsResearch.run(required(args.fact, '待查证事实', 6000) + '\n' + JSON.stringify({ projectKnowledge: taskKnowledge(knowledge, current, undefined, { text: args.fact }) }), exec)
       }
       return domainEdits.retain(workspace, state, current, args, exec)
     }
@@ -2409,14 +2449,14 @@ export function apply(ctx) {
       const existing = supplemental && (current.reverseReports?.[stage.id]?.path ?? focusedReport(current))
       if (existing) {
         const knowledge = taskKnowledge(await domainSnapshot(workspace, exec), current, undefined, { paths: scope.paths, text: fact })
-        return requirementsResearch.run('复用专项报告，只补查所问事实。' + JSON.stringify({ existing, fact, scope, projectKnowledge: knowledge }), exec)
+        return readOnlyAgents.run('复用专项报告，只补查所问事实。' + JSON.stringify({ existing, fact, scope, projectKnowledge: knowledge }), exec)
       }
       const analysis = supplemental ? { ...reverseStage, files: [reverseFile] } : stage
-      const collaborators = args.collaborators ?? (scopes[current.route].collaborators && !analysis.files.includes(reverseFile))
+      const collaborators = args.collaborators ?? (assignment(analysis.id, current.route).support.length > 0 && !analysis.files.includes(reverseFile))
       const brief = JSON.stringify({ scope, fact, request: current.request, triage: current.triage, artifacts: analysis.files,
         projectKnowledge: taskKnowledge(await domainSnapshot(workspace, exec), current, undefined, { paths: scope?.paths }),
         writing: await writingRules(workspace, current, analysis, exec.signal), upstream: current.artifacts })
-      const { documents, ...report } = await requirementsResearch.lead(analysis.id, brief, exec, collaborators)
+      const { documents, ...report } = await readOnlyAgents.lead(analysis.id, brief, exec, collaborators)
       if (documents.length !== analysis.files.length || !analysis.files.every(name =>
         documents.some(doc => doc?.name === name && typeof doc.content === 'string' && doc.content.trim()))) {
         throw new WorkflowError('阶段负责人未交付全部指定产物，请重试。')
@@ -2524,6 +2564,7 @@ export function apply(ctx) {
           checks: current.implementation.checks.filter(c => c.unitId === item.id), domainInput: item.domainInput,
           source: item.tree ? digest(JSON.stringify(files)) : snapshot.version }
         const result = await reviewWithRecovery(state, current, stage, [{ name: '单元实施说明', content: item.summary }], exec, evidence)
+        if (!result) return []
         const blockers = result.findings.filter(entry => entry.severity === 'blocking')
         item.review = result
         save('单元独立评审', { unit: item.id, source: result.fingerprint, summary: result.state, findings: result.findings })
@@ -2658,7 +2699,7 @@ export function apply(ctx) {
           const blockers = prior?.length ? prior : await reviewItem(item, snapshot, manifest)
           if (blockers.length) {
             const count = (item.revisions ?? 0) + 1
-            const updated = count <= 2 ? await run(item, { ...context, feedback: blockers }) : { ...item, outcome: 'failed', summary: '单元评审连续存在阻断问题。' }
+            const updated = count < assignment(stage.id, current.route).reviewer.maxIterations ? await run(item, { ...context, feedback: blockers }) : { ...item, outcome: 'failed', summary: '单元评审连续存在阻断问题。' }
             wave.items[wave.items.indexOf(item)] = { ...updated, revisions: count }
             save('单元评审退修', { unit: item.id, reason: blockers.map(entry => entry.finding).join('；') })
             return { ...taskView(current), notice: '已退修，请继续处理批次。' }
@@ -2958,7 +2999,9 @@ export function apply(ctx) {
       }
       const checkRunner = commandsAuthorized ? foreground : null
       const writeChecks = await evaluateChecks(applicable.filter(check => check.fireOn === 'write'), docs, workspace, exec, checkRunner)
-      if (!stage.lightweight || foldedRelease || (stage.id === '2.6' && current.risk)) {
+      const { reviewer: policy } = stageAssignment(stage, current)
+      // 多单元已在合入前逐一评审。跨单元验证由 2.7 执行。
+      if (policy && !(stage.id === '2.6' && current.units?.length > 1)) {
         const versioned = implementation ?? current.implementation
         const snapshot = versioned && await sourceFor(workspace, versioned, exec.signal, current.diagnosis?.probeTag)
         const manifest = snapshot && current.sourceBaseline && await changeManifest(workspace, current, snapshot, exec.signal)
@@ -2971,7 +3014,12 @@ export function apply(ctx) {
           throw new WorkflowError('评审期间源码发生变化，请重新核对后提交。')
         }
         const blocking = peerReview?.findings.filter(finding => finding.severity === 'blocking') ?? []
+        if (!blocking.length) refusals.delete(reviewKey(current))
         if (blocking.length) {
+          const key = reviewKey(current)
+          const rounds = (refusals.get(key)?.rounds ?? 0) + 1
+          refusals.set(key, { rounds, count: rounds >= policy.maxIterations ? 2 : 1, codes: ['review_finding'], targets: [],
+            reason: '独立评审已达 ' + policy.maxIterations + ' 轮，仍有阻断问题。', repeated: blocking.map(item => item.finding).slice(0, 8) })
           if (stage.id === '2.6') {
             current.codingFeedback = blocking
             delete current.codingDone
@@ -2985,6 +3033,8 @@ export function apply(ctx) {
             }
             event(current, '代码评审退修', session, { stage: stage.id, reason: blocking, source: peerReview.fingerprint })
             store.commit(state, current)
+            const hold = held(current, 'submit')
+            if (hold) return { ...hold, taskId: current.id, revision: current.revision, committed: true }
             return { ...taskView(current), notice: directCoding(current)
               ? '独立评审发现阻断问题，请按具体意见修复后重新提交。' : '独立评审发现阻断问题，重新派发开发子代理修复。' }
           }
@@ -3272,6 +3322,7 @@ export function apply(ctx) {
       if (previousTask && result.id === previousTask.id && (result.status === 'completed'
         || result.stage?.id && result.stage.id !== stageOf(previousTask).id)) {
         for (const outcome of ['submit', 'skip']) refusals.delete(targetKey(previousTask, outcome))
+        refusals.delete(reviewKey(previousTask))
       }
       if (result.status === 'active' && result.memoryPath && !result.error) {
         try {
@@ -3323,6 +3374,13 @@ export function apply(ctx) {
           ...(isLightweight(result) && { outcome: result.decisions.findLast(event => event.stage === '2.7' && event.outcome)?.outcome ?? null, testRisk: result.testRisk }) }
         if (result.status === 'paused') return { ...receipt, kind: 'parked', taskId: result.id }
         const snapshot = await status(workspace, store.load(workspace), session, exec)
+        if (snapshot.active && !snapshot.active.pending && !snapshot.active.stage.intake) {
+          const upcoming = teamKnowledge.resolve(workspace, chat, knowledgeScope(snapshot.active, snapshot.active.stage))
+          if (upcoming.step) {
+            const header = { taskId: snapshot.active.id, revision: snapshot.active.revision }
+            return { ...receipt, ...pageDirective({ ...upcoming.step, ...header, request: snapshot.active.request }, {}, header) }
+          }
+        }
         return { ...receipt, ...stageDirective(snapshot, {}) }
       }
       return compactReceipt(result, session)
@@ -3398,7 +3456,10 @@ export function apply(ctx) {
     if (architectureSessions.has(agent.session)) {
       // 后续工具步骤继续只读，不注入已有研发任务的推进指令。
       if (!admitted) {
-        const extra = missingGuidance(agent.session, decision.messages, guidance.get(agent.session) ?? { kind: 'architecture' })
+        const step = guidance.get(agent.session) ?? { kind: 'architecture' }
+        const knowledge = teamKnowledge.get(agent.session)
+        const team = knowledge?.operation === 'architecture' ? knowledge.selected : []
+        const extra = missingGuidance(agent.session, decision.messages, { ...step, team, inline: knowledge?.inline })
         return extra ? appendGuide(decision, extra) : decision
       }
       requests.accept(agent.session, String(sent.id), text)
@@ -3447,7 +3508,10 @@ export function apply(ctx) {
       return appendGuide(decision, '按终止回执告知用户并停下。' + JSON.stringify(result))
     }
     const resume = /^(?:继续|放弃本次)(提交|跳过)[。！!]?$/u.exec(text)
-    if (active && resume) refusals.delete(targetKey(active, resume[1] === '跳过' ? 'skip' : 'submit'))
+    if (active && resume) {
+      refusals.delete(targetKey(active, resume[1] === '跳过' ? 'skip' : 'submit'))
+      if (resume[1] === '提交') refusals.delete(reviewKey(active))
+    }
     if (admitted && !active?.single && !(active && resume)) {
       requests.accept(agent.session, String(sent.id), text, active)
       if (text === '/pause') {
@@ -3463,12 +3527,26 @@ export function apply(ctx) {
       : workflowInstruction(agent.session, pending ? undefined : active, decision.messages)
       ?? (admitted && pending ? '本轮有新的研发输入，先调用 td_aidlc({"action":"next"})，按最新分流指令处理。' : undefined)
     const stage = active && stageOf(active)
-    const step = observed ?? (pending ? { kind: ({ routing: 'routing', proposed: 'proposal', 'needs-info': 'waiting' })[pending.state] ?? 'start' } : active && {
+    const step = observed ? { ...observed } : (pending ? { kind: ({ routing: 'routing', proposed: 'proposal', 'needs-info': 'waiting' })[pending.state] ?? 'start' } : active && {
       kind: active.recoveryChange ? 'recovery' : active.reassessment ? 'recompose'
         : active.pending ? 'review' : stage.intake ? 'triage' : 'run_stage',
       single: Boolean(active.single),
       stage: stage.id, route: active.route, lightweight: stage.lightweight, queueId: active.queueId,
+      depth: active.plan.depth, mode: stage.id === '2.6' && (directCoding(active) || active.takeover) ? 'inline' : undefined,
     })
+    const knowledge = teamKnowledge.get(agent.session)
+    const operation = step?.kind === 'triage' && step.preview ? 'preview' : step?.kind
+    if (step && knowledge && (operation === 'select_knowledge' || knowledge.operation === operation)) {
+      step.team = knowledge.selected
+      step.inline = knowledge.inline
+    }
+    if (active && !pending && step?.kind === 'run_stage' && stage.id === step.stage) {
+      if (knowledge && knowledge.key === JSON.stringify([realpathSync(cwd), knowledgeScope(active, stage).key])) {
+        step.team = knowledge.selected
+      }
+      step.depth = active.plan.depth
+      if (stage.id === '2.6') step.mode = directCoding(active) || active.takeover ? 'inline' : 'subagent'
+    }
     const extra = step && missingGuidance(agent.session, decision.messages, step)
     const body = [content, extra].filter(Boolean).join('\n\n')
     return body ? appendGuide(decision, body) : decision
@@ -3499,7 +3577,7 @@ export function apply(ctx) {
     return '架构体检仅允许只读查证和候选排序。请先展示报告，等待用户选择。'
   }))
   ctx.effect(() => ctx.tools.guard(reviewer.denial))
-  ctx.effect(() => ctx.tools.guard(requirementsResearch.denial))
+  ctx.effect(() => ctx.tools.guard(readOnlyAgents.denial))
   ctx.effect(() => ctx.tools.guard(unitExecution.denial))
   async function executeArtifactCommand(call, exec) {
     const { workspace, plan, id, revision, owner } = call
@@ -3657,6 +3735,10 @@ export function apply(ctx) {
           !unitExecution.allowedTools(agent.session.id) && !foreground.permits(execution) && !asking) {
         return '独立阶段正在独占工作区，请等待完成。'
       }
+      if (task && !task.pending && !needsTriage(task) && (asking || destinations(execution).length || execution.name === 'bash' && !readonlyBashArgs(execution.arguments))) {
+        const knowledge = teamKnowledge.resolve(workspace, agent.session, knowledgeScope(task, stageOf(task)))
+        if (knowledge.step) return '请先调用 next 核对团队知识的适用条件。'
+      }
       if (asking) {
         if (task?.route === 'express' && stageOf(task).id === '2.5' && !task.pending) {
           return questionDenial(expressGraph(task.expressDecisions), execution.arguments.questions)
@@ -3699,7 +3781,7 @@ export function apply(ctx) {
         if (needsTriage(task)) return '需求分流请由主对话只读查证，按 next 完成分流。'
         if (stage === '1.1' && !task.pending) return '请使用 stageCalls.analyze_reverse 调度逆向子代理，主对话也可使用 readonly_bash 盘点。'
         if (stage === '1.5' && !task.pending) return '需要比较接口方案时请使用 stageCalls.explore_interfaces。'
-        if (stage === '1.3' && !task.pending) return '请使用 stageCalls.research_requirements 调度只读查证子代理。'
+        if (stage === '1.3' && !task.pending) return '需求事实由主对话以产品角色直接只读查证。'
         if (stage === '2.6' && !task.pending && canDispatchUnits(task)) {
           return '请使用 td_aidlc 的 stageCalls.dispatch_unit 串行派发，或使用 stageCalls.dispatch_units 调度并行工作树。'
         }

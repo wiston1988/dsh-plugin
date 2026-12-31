@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { definitions, scopes, stages } from '../engine/catalog.js'
+import { assignment, definitions, depths, personas, scopes, stages, validateAssignment } from '../engine/catalog.js'
 import { registerWorkflowSkills, skill } from '../engine/orchestration.js'
 import { missingGuidance, roleBrief, selectGuidance } from '../engine/disclosure.js'
 import { stageCommand } from '../engine/single.js'
@@ -42,11 +42,11 @@ test('操作只选择对应协议，委派角色与主对话分离', () => {
   const stage = { kind: 'run_stage', stage: '2.6', route: 'feature' }
   assert.ok(keys(stage).includes('protocols/coding'))
   assert.ok(!keys(stage).some(key => key.startsWith('agents/')))
-  assert.match(roleBrief('开发'), /已批范围.*\n.*公开入口/)
+  assert.match(roleBrief('developer', '2.6', 'minimal'), /已批范围[\s\S]*公开入口/)
   const requirements = keys({ ...stage, stage: '1.3' })
   assert.ok(requirements.includes('agents/产品'))
   assert.ok(requirements.includes('protocols/interview'))
-  assert.ok(!requirements.includes('agents/需求评审'))
+  assert.ok(!requirements.includes('agents/产品负责人'))
   assert.ok(!requirements.includes('protocols/implement'))
   const fix = keys({ ...stage, route: 'bugfix', lightweight: true })
   assert.ok(fix.includes('protocols/bugfix') && fix.includes('protocols/implement'))
@@ -62,6 +62,7 @@ test('原生技能可见时复用，压缩后只补发当前缺失模块，普�
     events.push({ type: 'user/message', data })
   }
   const body = missingGuidance(session, [], step)
+  assert.match(body, /td-guide conductor [a-f0-9]+ -->/)
   const message = { source: { kind: 'skill-invocation', name: 'td-aidlc' }, content: [{ type: 'text', text: body }] }
   append({ ...message, source: { kind: 'user' } })
   assert.equal(missingGuidance(session, [], step), body)
@@ -75,4 +76,47 @@ test('原生技能可见时复用，压缩后只补发当前缺失模块，普�
   assert.equal(missingGuidance(session, [], step), body)
   append(message)
   assert.equal(missingGuidance(session, [], step), '')
+})
+
+test('十四个专业角色覆盖十五个阶段，知识专题逐档继承并校验分工', () => {
+  assert.deepEqual([...personas.keys()].sort(), ['architect', 'architecture-reviewer', 'compliance', 'composer',
+    'delivery', 'design', 'developer', 'devsecops', 'operations', 'pipeline-deploy', 'platform', 'product', 'product-lead', 'quality'])
+  for (const stage of definitions) {
+    assert.throws(() => validateAssignment({ ...stage, lead: 'unknown' }), /阶段分工/)
+    assert.throws(() => validateAssignment({ ...stage, support: [stage.lead] }), /阶段分工/)
+    for (const [role, levels] of Object.entries(stage.knowledge)) {
+      let previous = ''
+      for (const depth of depths) {
+        const brief = roleBrief(role, stage.id, depth)
+        assert.ok(brief.startsWith(previous))
+        if (levels[depth].length) assert.ok(brief.length > previous.length)
+        previous = brief
+      }
+      const duplicate = { ...levels, standard: ['same'], comprehensive: ['same'] }
+      assert.throws(() => validateAssignment({ ...stage, knowledge: { ...stage.knowledge, [role]: duplicate } }), /专题无效/)
+    }
+    assert.equal(assignment(stage.id, 'express').reviewer, null)
+    const review = assignment(stage.id, 'bugfix').reviewer
+    if (review) {
+      assert.equal(review.type, 'advisory')
+      assert.equal(review.maxIterations, 1)
+    }
+  }
+  assert.equal(assignment('1.3', 'feature').reviewer.role, 'product-lead')
+  assert.equal(assignment('2.6', 'feature').reviewer.role, 'architecture-reviewer')
+  assert.ok(assignment('2.2', 'feature').support.includes('compliance'))
+})
+
+test('内联多角色先取团队指南，再按本阶段深度提供内置专题', () => {
+  const team = ['shared', 'compliance', 'architecture-reviewer'].map(role => ({ id: role, role, text: role }))
+  const step = { kind: 'run_stage', stage: '2.2', route: 'feature', depth: 'standard', team }
+  const keys = [...selectGuidance(step).keys()]
+  assert.ok(keys.includes('agents/合规专家'))
+  assert.ok(keys.includes('team/compliance'))
+  assert.ok(keys.indexOf('team/compliance') < keys.findIndex(key => key.startsWith('knowledge/')))
+  assert.ok(!keys.includes('team/architecture-reviewer'))
+  assert.ok(keys.includes('knowledge/compliance/inventory'))
+  assert.ok(keys.includes('knowledge/compliance/controls'))
+  assert.ok(!keys.includes('knowledge/compliance/audit'))
+  assert.ok(selectGuidance({ ...step, depth: 'comprehensive' }).has('knowledge/compliance/audit'))
 })

@@ -4,10 +4,51 @@
   "name": "非功能设计",
   "optional": true,
   "mode": "inline",
-  "roles": [
-    "架构",
-    "架构评审"
+  "lead": "architect",
+  "support": [
+    "platform"
   ],
+  "reviewer": {
+    "role": "architecture-reviewer",
+    "artifact": "performance-design.md",
+    "type": "adversarial",
+    "maxIterations": 2
+  },
+  "knowledge": {
+    "architect": {
+      "minimal": [
+        "objectives"
+      ],
+      "standard": [
+        "resilience"
+      ],
+      "comprehensive": [
+        "consistency"
+      ]
+    },
+    "platform": {
+      "minimal": [
+        "resources"
+      ],
+      "standard": [
+        "capacity"
+      ],
+      "comprehensive": [
+        "resilience"
+      ]
+    },
+    "architecture-reviewer": {
+      "minimal": [
+        "contract"
+      ],
+      "standard": [
+        "design"
+      ],
+      "comprehensive": [
+        "failure"
+      ]
+    }
+  },
   "questions": [
     "每个非功能目标由哪个机制满足？",
     "机制自身故障时如何降级或恢复？"

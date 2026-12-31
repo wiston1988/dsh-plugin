@@ -3,10 +3,40 @@
   "id": "3.1",
   "name": "发布计划",
   "mode": "inline",
-  "roles": [
-    "交付",
-    "运维"
+  "lead": "delivery",
+  "support": [
+    "operations"
   ],
+  "reviewer": {
+    "role": "delivery",
+    "artifact": "发布计划.md",
+    "type": "adversarial",
+    "maxIterations": 2
+  },
+  "knowledge": {
+    "delivery": {
+      "minimal": [
+        "release"
+      ],
+      "standard": [
+        "dependencies"
+      ],
+      "comprehensive": [
+        "coordination"
+      ]
+    },
+    "operations": {
+      "minimal": [
+        "signals"
+      ],
+      "standard": [
+        "incident"
+      ],
+      "comprehensive": [
+        "recovery"
+      ]
+    }
+  },
   "questions": [
     "对每个应用先查配置加载代码、部署清单和版本差异，在 configReview 列出依据及全部变更键，无变更填无。新服务和迁移需追踪间接加载的模块、令牌、超时及默认值，核实旧服务仍需哪些键。",
     "按实际来源逐键填 environment 或 scm，每行一个应用、机房、环境和操作，禁止缩写或用等项代替。改值填修改，敏感值仅写引用。",

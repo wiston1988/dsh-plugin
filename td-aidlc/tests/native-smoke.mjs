@@ -543,7 +543,8 @@ try {
   }
   step = await report({ release: last.release, test: { diagnosis: { cleanup: '未使用探针', regression: '两项重放修复前失败、修复后通过', prevention: '保留重复事件断言' } } })
   assert.equal(step.kind, 'done', JSON.stringify(step))
-  assert.equal(step.artifacts.length, 3)
+  assert.equal(step.artifacts.length, 4)
+  assert.ok(step.artifacts.some(file => file.path.endsWith('/阶段评审记录.md')))
   assert.equal(answers.length, 0)
   // 模拟开发者写入文件，红绿判断、命令和输出捕获均走真实宿主。
   const phases = []
@@ -625,11 +626,18 @@ try {
   }
   const started = await stageInput('single', '/td-aidlc-requirements-analysis 重新确认订单状态')
   assert.match(started.messages.at(-1).content[0].text, /single_started/)
-  const single = await run({ action: 'next' })
+  await mkdir(join(workspace, 'aidlc/knowledge/product'), { recursive: true })
+  await writeFile(join(workspace, 'aidlc/knowledge/product/订单.md'), '---\nstages: [requirements-analysis]\napplies_when: 涉及订单\n---\n订单状态验收细则')
+  const selection = await run({ action: 'next' })
+  assert.equal(selection.kind, 'select_knowledge')
+  assert.doesNotMatch(JSON.stringify(selection), /订单状态验收细则/)
+  const single = await run({ ...selection.nextCall, knowledgeChoices: selection.nextCall.knowledgeChoices.map(choice =>
+    ({ ...choice, reason: '订单状态属于本次需求' })) })
   assert.equal(single.single.stage, '1.3')
   assert.equal(single.blockCall, undefined)
   const injected = await continueStep()
   const instructions = injected.messages.at(-1).content[0].text
+  assert.match(instructions, /订单状态验收细则/)
   assert.match(instructions, /protocols\/interview/)
   assert.doesNotMatch(instructions, /operations\/queue|protocols\/coding/)
   const stopped = await stageInput('stop-single', '/pause')

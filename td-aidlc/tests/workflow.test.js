@@ -1850,29 +1850,16 @@ test('需求访谈直接写入文件，恢复后沿用原答并回退到已审�
   assert.equal(step.approvedRequirements, undefined)
 })
 
-test('需求事实使用独立只读子代理，其他阶段不能调用访谈工具', async t => {
-  let h
-  const subagents = {
-    getProvider: () => ({}),
-    resolveMaxDepth: () => 1,
-    startActivation: withPractices(async ({ childId, prompt }) => {
-      assert.match(prompt[0].text, /允许已发货订单取消吗/)
-      const agent = h.agent(childId)
-      assert.match(h.guard({ agent, name: 'ask_user_question' }), /只读|只能读取/)
-      assert.match(h.guard({ agent, name: 'write' }), /只读|只能读取/)
-      assert.equal(h.guard({ agent, name: 'read' }), undefined)
-      return { result: Promise.resolve({ stopReason: 'completed', structured: { evidence: 'Order.js 第 42 行检查发货状态。' } }) }
-    }),
-  }
-  h = await harness(t, subagents)
+test('产品在主对话查证事实，需求分析不提供独立查证入口', async t => {
+  const h = await harness(t)
   await h.begin('/feature 修改订单状态显示')
-  const scan = (await h.run({ action: 'status' })).active
-  assert.match((await h.run({ action: 'research_requirements', taskId: scan.id, revision: scan.revision,
-    fact: '允许已发货订单取消吗' })).error, /当前 1.3/)
-  await toRequirements(h, scan)
+  await toRequirements(h, (await h.run({ action: 'status' })).active)
   const step = await h.run({ action: 'next' })
-  assert.equal((await h.run({ ...step.tools.research_requirements, fact: '允许已发货订单取消吗' })).evidence,
-    'Order.js 第 42 行检查发货状态。')
+  assert.equal(step.tools.research_requirements, undefined)
+  assert.equal(step.playbook.lead, '产品')
+  assert.equal(step.playbook.reviewer.role, 'product-lead')
+  assert.match(h.guard({ name: 'subagent' }), /主对话/)
+  assert.match((await h.run({ action: 'research_requirements' })).error, /未识别/)
 })
 
 test('逆向协作先扫描再综合，两个子代理使用同一工作区的只读证据', async t => {
@@ -2301,9 +2288,8 @@ test('混合并行直接写入原工作区和独立工作树，保留暂存区�
     assert.match(evidence.get(prefix + 'U2'), /仅退款可见的约束/)
     assert.doesNotMatch(evidence.get(prefix + 'U2'), /仅订单可见的约束/)
   }
-  assert.match(evidence.get('评审 2.6 代码生成'), /仅订单可见的约束/)
-  assert.match(evidence.get('评审 2.6 代码生成'), /仅退款可见的约束/)
-  assert.deepEqual(calls.filter(label => label.startsWith('评审 2.6')), ['评审 2.6 U1', '评审 2.6 U2', '评审 2.6 代码生成'])
+  assert.equal(evidence.has('评审 2.6 代码生成'), false)
+  assert.deepEqual(calls.filter(label => label.startsWith('评审 2.6')), ['评审 2.6 U1', '评审 2.6 U2'])
 })
 
 test('子代理调用失败只重试一次，真人授权接管后才开放写入，登记后撤销授权', async t => {
@@ -2650,7 +2636,6 @@ test('全部阶段和子代理只消费共享词表与 ADR，重试和独立评�
         retry = false
         throw new Error('模拟首次调用失败')
       }
-      if (args.label === '查证需求事实') return { result: Promise.resolve({ stopReason: 'completed', structured: { evidence: '已核对。' } }) }
       return fixtureAgent(args)
     },
   })
@@ -2681,7 +2666,7 @@ test('全部阶段和子代理只消费共享词表与 ADR，重试和独立评�
     const guard = (name, file_path) => h.guard({ name, arguments: { file_path }, token: Symbol() })
     assert.equal(guard('edit', orderGlossary), undefined)
     assert.equal(guard('write', 'aidlc/memory/adr/0002-new.md'), undefined)
-    if (stage.id === '1.3') await h.run({ ...step.tools.research_requirements, fact: '查证履约方式' })
+    if (stage.id === '1.3') assert.equal(step.tools.research_requirements, undefined)
     if (stage.gate) h.answers.push('确认并继续')
     if (stage.id === '2.6') {
       task = await h.run(task.stageCalls.dispatch_units)
@@ -2693,7 +2678,7 @@ test('全部阶段和子代理只消费共享词表与 ADR，重试和独立评�
   }
   assert.equal(task.status, 'completed')
   assert.equal(prompts.filter(([label]) => label.startsWith('编码')).length, 2)
-  assert.ok(prompts.some(([label]) => label === '查证需求事实'))
+  assert.ok(!prompts.some(([label]) => label === '查证需求事实'))
   assert.ok(prompts.some(([label]) => label.startsWith('评审 3.1')))
   for (const [label, prompt] of prompts) {
     assert.match(prompt, /单种商品/, label)
@@ -3068,7 +3053,7 @@ function beginFix(h, task) {
 }
 
 test('缺陷修复先运行指定的复现检查，拒绝直接修复、无关检查和过期证据', async t => {
-  const h = await harness(t, null)
+  const h = await harness(t)
   await h.begin('/bugfix 重复取消导致重复返券')
   const plan = await advanceTo(h, (await h.run({ action: 'status' })).active, '2.5')
   const implementation = fixtureImplementation(plan)
@@ -3194,7 +3179,7 @@ const observations = { phase: 'observations', observations: [
 const closure = { cleanup: '已删除临时回放脚本并检索探针标记', regression: '订单消费者重复事件用例先失败后通过', prevention: '保留双端重放回归测试' }
 
 test('系统诊断先核对原场景和最小复现，按预测验证后才修复，两个场景都需重新验证', async t => {
-  const h = await harness(t, null)
+  const h = await harness(t)
   let task = await diagnosticTask(h)
   const next = () => h.run({ action: 'next' })
   assert.equal((await next()).preferredCall.checkId, 'original')
@@ -4178,8 +4163,15 @@ async function prepareChange(h, route, override = {}) {
   return coding
 }
 
-for (const route of ['express', 'bugfix']) test('非 TDD 轻量交付无需审批和子代理，独立生成文档并核对验证依据 ' + route, async t => {
-  const h = await harness(t, null)
+for (const route of ['express', 'bugfix']) test('非 TDD 轻量交付主对话实施，缺陷修复启用建议评审 ' + route, async t => {
+  const labels = []
+  const h = await harness(t, { getProvider: () => true, resolveMaxDepth: () => 1, startActivation(args) {
+    labels.push(args.label)
+    assert.match(args.prompt[0].text, /架构评审/)
+    return { result: Promise.resolve({ stopReason: 'completed', structured: { findings: [
+      { artifact: 'orders.js', severity: 'blocking', finding: '兼容性待复核', remedy: '核对旧参数' },
+    ] } }) }
+  } })
   const write = file_path => h.guard({ name: 'write', arguments: { file_path } })
   let coding = await prepareChange(h, route)
   let baseline
@@ -4219,11 +4211,16 @@ for (const route of ['express', 'bugfix']) test('非 TDD 轻量交付无需审�
   const files = Object.fromEntries(await Promise.all(done.artifacts.map(async file =>
     [file.path.split('/').at(-1), await readFile(join(h.workspace, file.path), 'utf8')])))
   const expected = route === 'express' ? ['requirements.md', 'change-summary.md'] : ['bugfix-report.md']
+  assert.deepEqual(labels, route === 'express' ? [] : ['评审 2.6 task'])
+  if (route === 'bugfix') {
+    assert.match(files['阶段评审记录.md'], /R-1 建议/)
+    expected.unshift('阶段评审记录.md')
+  }
   assert.deepEqual(Object.keys(files).sort(), [...expected, 'test-results.md', '发布计划.md'].sort())
   assert.ok(files['test-results.md'].includes(callId))
   assert.match(files['test-results.md'], /只返回匹配的订单/)
   assert.match(files['发布计划.md'], /test-results.md/)
-  assert.ok(files['发布计划.md'].includes(expected[0]))
+  assert.ok(files['发布计划.md'].includes(expected.find(name => name !== '阶段评审记录.md')))
   assert.match(files[expected.at(-1)], /修改 orders.js/)
   if (route === 'express') assert.match(files['requirements.md'], /只返回匹配的订单/)
   else {
@@ -4272,7 +4269,7 @@ test('轻量人工补验项须明确风险，独立发布计划不能声称已�
   assert.equal(h.questions.length, 1)
 })
 
-test('轻量风险改动只在实施时独立评审，源码变化使交付失效', async t => {
+test('快速路线即使填写风险也关闭评审，源码变化仍使交付失效', async t => {
   const labels = []
   const h = await harness(t, { getProvider: () => true, resolveMaxDepth: () => 1, startActivation(args) {
     labels.push(args.label)
@@ -4286,8 +4283,7 @@ test('轻量风险改动只在实施时独立评审，源码变化使交付失�
   const blocked = await h.run({ ...checked.stageCalls.report, summary: '核对权限', release: lightweightRelease })
   assert.equal(blocked.committed, false)
   assert.match(JSON.stringify(blocked.issues), /源码已变化/)
-  assert.equal(labels.length, 1)
-  assert.match(labels[0], /评审/)
+  assert.deepEqual(labels, [])
   assert.equal(h.questions.length, 0)
 })
 
@@ -4746,7 +4742,7 @@ test('混合需求已有源码未变化自动切换，无法核验基线时必�
 })
 
 test('混合需求交付自动解锁功能开发，重复报告不再起单', async t => {
-  const h = await harness(t, null)
+  const h = await harness(t)
   const coding = await mixedCoding(h)
   const red = await h.verify(coding, 1)
   await h.run({ ...red.stageCalls.begin_fix, reason: '筛选条件未传递' })
@@ -5761,4 +5757,138 @@ test('独立阶段重启后按原编号继续，重放命令不重复归档，�
   const resumed = await h.full(await h.run({ action: 'resume', taskId: initial.taskId }))
   assert.equal(resumed.stage.id, '1.3')
   assert.equal(resumed.artifacts['1.3'], undefined)
+})
+
+test('团队知识按条件分两步披露，过期和伪造选择无效，主代理与评审分别取得适用正文', async t => {
+  const calls = []
+  const h = await harness(t, { getProvider: () => true, resolveMaxDepth: () => 1,
+    startActivation(args) { calls.push(args); return fixtureAgent(args) } })
+  await h.begin('/feature 修改订单筛选')
+  const task = await toRequirements(h, (await h.run({ action: 'status' })).active)
+  const guide = (file, text) => projectFile(h, 'aidlc/knowledge/' + file, text)
+  const conditional = text => '---\ndescription: 核查订单规则\nstages: [requirements-analysis]\napplies_when: 涉及订单\n---\n' + text
+  await guide('product/订单/筛选.md', conditional('旧版产品细则'))
+  await guide('product/忽略.md', conditional('明确排除细则'))
+  await guide('product/其他.md', '---\nstages: [code-generation]\n---\n其他阶段细则')
+  await guide('shared/通用.md', '跨角色通用细则')
+  await guide('developer/实现.md', conditional('开发细则'))
+  await guide('product-lead/评审.md', conditional('负责人专用细则'))
+  const first = await h.run({ action: 'next' })
+  assert.equal(first.kind, 'select_knowledge', JSON.stringify(first))
+  assert.equal(first.candidates.length, 3)
+  assert.doesNotMatch(JSON.stringify(first), /细则|开发|其他阶段/)
+  assert.match(h.guard({ name: 'write', arguments: { file_path: 'x' } }), /团队知识/)
+  const decide = step => ({ ...step.nextCall, knowledgeChoices: step.candidates.map(({ id, file }) => ({
+    id, decision: file.includes('忽略') ? 'exclude' : file.includes('筛选') ? 'include' : 'uncertain', reason: '核对订单筛选需求和原始范围。',
+  })) })
+  const stale = decide(first)
+  await guide('product/订单/筛选.md', conditional('新版产品细则'))
+  assert.match((await h.run(stale)).error, /候选已变化/)
+  const current = await h.run({ action: 'next' })
+  const call = decide(current)
+  assert.match((await h.run({ ...call, knowledgeChoices: [] })).error, /全部候选/)
+  assert.match((await h.run({ ...call, knowledgeChoices: [{ id: '../任意路径' }] })).error, /本轮候选/)
+  assert.equal((await h.run(call)).kind, 'run_stage')
+  const decision = await h.hooks.get('agent/pre-step')({ agent: h.first, messages: [], signal: new AbortController().signal },
+    async () => ({ kind: 'enter', messages: [] }))
+  const main = JSON.stringify(decision.messages)
+  assert.match(main, /跨角色通用细则/)
+  assert.match(main, /新版产品细则/)
+  assert.doesNotMatch(main, /旧版产品细则|明确排除细则|负责人专用细则|开发细则|其他阶段细则/)
+  const result = await submit(h, task)
+  assert.equal(result.error, undefined)
+  const reviewer = JSON.stringify(calls.find(item => item.label.startsWith('评审 1.3')).prompt)
+  assert.match(reviewer, /负责人专用细则/)
+  assert.match(reviewer, /跨角色通用细则/)
+  assert.doesNotMatch(reviewer, /新版产品细则|明确排除细则|开发细则/)
+})
+
+test('团队知识拒绝越界链接和未知阶段标识', async t => {
+  const h = await harness(t)
+  await h.begin('/feature 修改订单筛选')
+  await toRequirements(h, (await h.run({ action: 'status' })).active)
+  const file = await projectFile(h, 'aidlc/knowledge/shared/说明.md', '---\nstages: [unknown]\n---\n无效指南')
+  assert.match((await h.run({ action: 'next' })).error, /阶段标识/)
+  await rm(file)
+  await symlink(await projectFile(h, 'outside.md', '不得读取'), file)
+  assert.match((await h.run({ action: 'next' })).error, /普通文件/)
+})
+
+test('分流按请求选取编排知识，架构体检不会复用其他操作的选择', async t => {
+  const calls = []
+  const h = await harness(t, { getProvider: () => true, resolveMaxDepth: () => 1,
+    startActivation(args) { calls.push(args); return fixtureAgent(args) } })
+  await projectFile(h, 'aidlc/knowledge/composer/订单.md', '---\napplies_when: 涉及订单\n---\n订单编排细则')
+  await projectFile(h, 'aidlc/knowledge/architect/服务.md', '服务边界细则')
+  await h.send('/aidlc 修改订单筛选')
+  const first = await h.run((await h.run({ action: 'next' })).triageCall)
+  assert.equal(first.kind, 'select_knowledge')
+  assert.equal(first.candidates[0].role, 'composer')
+  first.nextCall.knowledgeChoices[0].reason = '暂时无法排除'
+  assert.equal((await h.run(first.nextCall)).kind, 'triage')
+  const step = await h.hooks.get('agent/pre-step')({ agent: h.first, messages: [], signal: new AbortController().signal },
+    async () => ({ kind: 'enter', messages: [] }))
+  assert.match(JSON.stringify(step.messages), /订单编排细则/)
+  assert.doesNotMatch(JSON.stringify(step.messages), /服务边界细则/)
+  await h.send('/architecture 订单')
+  const scan = await h.run({ action: 'architecture', request: '订单' })
+  assert.equal(scan.kind, 'select_knowledge')
+  assert.notEqual(scan.nextCall.knowledgeId, first.nextCall.knowledgeId)
+  scan.nextCall.knowledgeChoices[0].reason = '涉及订单服务'
+  assert.equal((await h.run(scan.nextCall)).kind, 'architecture')
+  const prompt = JSON.stringify(calls.find(item => item.label === '架构体检').prompt)
+  assert.match(prompt, /服务边界细则/)
+  assert.doesNotMatch(prompt, /订单编排细则/)
+})
+
+test('阶段评审达到元数据轮次后暂停，改稿不重置轮次，真人继续后重新核验', async t => {
+  let rounds = 0
+  const h = await harness(t, { getProvider: () => true, resolveMaxDepth: () => 1,
+    startActivation(args) {
+      if (!args.label.startsWith('评审 1.3') || ++rounds > 2) return fixtureAgent(args)
+      return { result: Promise.resolve({ stopReason: 'completed', structured: { findings: [
+        { artifact: 'requirements.md', severity: 'blocking', finding: '验收遗漏' + rounds, remedy: '补齐' },
+      ] } }) }
+    } })
+  await h.begin('/feature 修改订单筛选')
+  const task = await toRequirements(h, (await h.run({ action: 'status' })).active)
+  const step = await h.run({ action: 'next' })
+  const call = { ...step.nextCall, artifacts: fixtureDocuments(task.stage), summary: '需求核查' }
+  assert.equal((await h.run(call)).kind, 'correct')
+  call.artifacts.find(doc => doc.name === 'requirements.md').content += '\n补充验收条件。'
+  const stop = await h.run(call)
+  assert.equal(stop.reason, 'refusal_limit')
+  assert.match(stop.notice, /已达 2 轮/)
+  h.restart()
+  assert.equal((await h.run(call)).reason, 'refusal_limit')
+  assert.equal(rounds, 2)
+  await h.send('继续提交')
+  assert.equal((await h.run(call)).error, undefined)
+  assert.equal(rounds, 3)
+})
+
+test('长知识候选按原请求分页，选择前只披露无条件的共享正文', async t => {
+  const h = await harness(t)
+  await projectFile(h, 'aidlc/knowledge/shared/约定.md', '默认团队约定')
+  await projectFile(h, 'aidlc/knowledge/product/规则.md',
+    '---\ndescription: ' + '核对审批条件'.repeat(1500) + '\napplies_when: 涉及订单\n---\n待判断的正文')
+  await h.send('/aidlc 修改订单')
+  const { triageCall } = await h.run({ action: 'next' })
+  let page = await h.run(triageCall)
+  const parts = []
+  for (;;) {
+    assert.equal(page.kind, 'continue')
+    parts.push(page.text)
+    if (!page.nextCall) break
+    assert.equal(page.nextCall.requestId, triageCall.requestId)
+    page = await h.run(page.nextCall)
+  }
+  const step = JSON.parse(parts.join(''))
+  assert.equal(step.kind, 'select_knowledge')
+  const context = await h.hooks.get('agent/pre-step')({ agent: h.first, messages: [], signal: new AbortController().signal },
+    async () => ({ kind: 'enter', messages: [] }))
+  assert.match(JSON.stringify(context), /默认团队约定/)
+  assert.doesNotMatch(JSON.stringify([context, step]), /待判断的正文/)
+  step.nextCall.knowledgeChoices[0].reason = '尚待查证'
+  assert.equal((await h.run(step.nextCall)).kind, 'triage')
 })

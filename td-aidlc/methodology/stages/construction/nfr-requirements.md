@@ -4,11 +4,75 @@
   "name": "非功能需求",
   "optional": true,
   "mode": "inline",
-  "roles": [
-    "架构",
-    "质量",
-    "安全"
+  "lead": "architect",
+  "support": [
+    "devsecops",
+    "compliance",
+    "quality"
   ],
+  "reviewer": {
+    "role": "architecture-reviewer",
+    "artifact": "performance-requirements.md",
+    "type": "adversarial",
+    "maxIterations": 2
+  },
+  "knowledge": {
+    "architect": {
+      "minimal": [
+        "objectives"
+      ],
+      "standard": [
+        "dependency"
+      ],
+      "comprehensive": [
+        "resilience"
+      ]
+    },
+    "devsecops": {
+      "minimal": [
+        "trust"
+      ],
+      "standard": [
+        "threats"
+      ],
+      "comprehensive": [
+        "pipeline"
+      ]
+    },
+    "compliance": {
+      "minimal": [
+        "inventory"
+      ],
+      "standard": [
+        "controls"
+      ],
+      "comprehensive": [
+        "audit"
+      ]
+    },
+    "quality": {
+      "minimal": [
+        "strategy"
+      ],
+      "standard": [
+        "measurement"
+      ],
+      "comprehensive": [
+        "reliability"
+      ]
+    },
+    "architecture-reviewer": {
+      "minimal": [
+        "contract"
+      ],
+      "standard": [
+        "design"
+      ],
+      "comprehensive": [
+        "failure"
+      ]
+    }
+  },
   "questions": [
     "指标的单位、测试环境、负荷和阈值是什么？",
     "权限、数据保护、恢复和告警有哪些约束？"

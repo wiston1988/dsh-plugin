@@ -2,6 +2,7 @@
 {
   "id": "express",
   "order": 4,
+  "reviewCap": "none",
   "depth": "minimal",
   "label": "快速路线",
   "description": "范围清晰、可局部验证的功能或行为改动。",

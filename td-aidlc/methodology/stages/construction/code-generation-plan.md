@@ -4,10 +4,38 @@
   "name": "编码计划",
   "gate": "编码计划确认",
   "mode": "inline",
-  "roles": [
-    "开发",
-    "架构评审"
-  ],
+  "lead": "developer",
+  "support": [],
+  "reviewer": {
+    "role": "architecture-reviewer",
+    "artifact": "code-generation-plan.md",
+    "type": "adversarial",
+    "maxIterations": 2
+  },
+  "knowledge": {
+    "developer": {
+      "minimal": [
+        "implementation"
+      ],
+      "standard": [
+        "tests"
+      ],
+      "comprehensive": [
+        "concurrency"
+      ]
+    },
+    "architecture-reviewer": {
+      "minimal": [
+        "contract"
+      ],
+      "standard": [
+        "design"
+      ],
+      "comprehensive": [
+        "failure"
+      ]
+    }
+  },
   "questions": [
     "改动哪些业务文件，是否包含配置、迁移或外部契约？",
     "要实际执行哪些构建和验证命令？"

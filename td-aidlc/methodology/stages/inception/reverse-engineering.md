@@ -4,10 +4,34 @@
   "name": "逆向理解存量系统",
   "optional": true,
   "mode": "pipeline",
-  "roles": [
-    "开发",
-    "架构"
+  "lead": "developer",
+  "support": [
+    "architect"
   ],
+  "knowledge": {
+    "developer": {
+      "minimal": [
+        "scan"
+      ],
+      "standard": [
+        "structural-map"
+      ],
+      "comprehensive": [
+        "drift"
+      ]
+    },
+    "architect": {
+      "minimal": [
+        "boundary"
+      ],
+      "standard": [
+        "dependency"
+      ],
+      "comprehensive": [
+        "resilience"
+      ]
+    }
+  },
   "questions": [
     "哪些已有模块、接口或调用链与改动直接相关？",
     "哪些结论有源码、配置或测试证据？"

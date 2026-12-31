@@ -2,6 +2,7 @@
 {
   "id": "feature",
   "order": 3,
+  "reviewCap": "adversarial",
   "depth": "standard",
   "label": "功能开发",
   "description": "需要需求分析、设计、分解和交付的完整功能。",

@@ -4,10 +4,63 @@
   "name": "领域设计",
   "optional": true,
   "mode": "inline",
-  "roles": [
-    "架构",
-    "架构评审"
+  "lead": "architect",
+  "support": [
+    "platform",
+    "design"
   ],
+  "reviewer": {
+    "role": "architecture-reviewer",
+    "artifact": "components.md",
+    "type": "advisory",
+    "maxIterations": 1
+  },
+  "knowledge": {
+    "architect": {
+      "minimal": [
+        "boundary"
+      ],
+      "standard": [
+        "domain"
+      ],
+      "comprehensive": [
+        "migration"
+      ]
+    },
+    "platform": {
+      "minimal": [
+        "resources"
+      ],
+      "standard": [
+        "capacity"
+      ],
+      "comprehensive": [
+        "resilience"
+      ]
+    },
+    "design": {
+      "minimal": [
+        "journey"
+      ],
+      "standard": [
+        "interaction"
+      ],
+      "comprehensive": [
+        "accessibility"
+      ]
+    },
+    "architecture-reviewer": {
+      "minimal": [
+        "contract"
+      ],
+      "standard": [
+        "design"
+      ],
+      "comprehensive": [
+        "failure"
+      ]
+    }
+  },
   "questions": [
     "组件和实体由谁拥有？",
     "哪些跨组件依赖需要调整，改变后如何保持兼容？"

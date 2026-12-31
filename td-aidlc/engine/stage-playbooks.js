@@ -3,16 +3,18 @@ import { modelingRule, domainRule, designRule } from './domain/rules.js'
 
 const sharedReview = '提交前对照本阶段产物、上游编号和实际证据检查一遍。环境或数据无法验证时写明原因，模型推断单独标注。'
 
-import { definitions, scopes } from './catalog.js'
+import { assignment, definitions, scopes, personas } from './catalog.js'
 
-export const playbooks = Object.fromEntries(definitions.map(({ id, roles, questions, sections, mode }) => [id, {
-  roles, questions, mode, runWhen: sections['适用条件'],
+export const playbooks = Object.fromEntries(definitions.map(({ id, questions, sections, mode }) => [id, {
+  questions, mode, runWhen: sections['适用条件'],
   check: engineeringGuidance(sections['执行方法']),
 }]))
 const diagnosisGuidance = Object.fromEntries(definitions.map(s => [s.id, s.sections['缺陷诊断']]))
 
 export function stageInstructions(stage, route) {
-  if (stage.intake) return { mode: 'inline', roles: ['需求'], check: stage.rule, domain: domainRule }
+  if (stage.intake) return { mode: 'inline', roles: ['产品'], check: stage.rule, domain: domainRule }
+  const { lead, support, reviewer } = assignment(stage.id, route)
+  const name = id => personas.get(id).name
   return {
     ...playbooks[stage.id],
     depth: ({
@@ -22,9 +24,7 @@ export function stageInstructions(stage, route) {
     })[stage.depth],
     domain: domainRule + modelingRule + designRule,
     collaborators: scopes[route].collaborators,
-    lead: playbooks[stage.id].roles[0],
-    support: scopes[route].collaborators && !['2.6', '1.3'].includes(stage.id)
-      ? playbooks[stage.id].roles.slice(1).filter(role => !role.includes('评审')) : [],
+    lead: name(lead), support: support.map(name), roles: [lead, ...support].map(name), reviewer,
     review: sharedReview,
     testing: scopes[route].testing,
     ...(route === 'bugfix' && diagnosisGuidance[stage.id] && { diagnosis: diagnosisGuidance[stage.id] }),

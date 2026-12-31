@@ -4,10 +4,51 @@
   "name": "功能设计",
   "optional": true,
   "mode": "inline",
-  "roles": [
-    "架构",
-    "开发"
+  "lead": "architect",
+  "support": [
+    "developer"
   ],
+  "reviewer": {
+    "role": "architecture-reviewer",
+    "artifact": "entities.md",
+    "type": "adversarial",
+    "maxIterations": 2
+  },
+  "knowledge": {
+    "architect": {
+      "minimal": [
+        "boundary"
+      ],
+      "standard": [
+        "domain"
+      ],
+      "comprehensive": [
+        "consistency"
+      ]
+    },
+    "developer": {
+      "minimal": [
+        "implementation"
+      ],
+      "standard": [
+        "data"
+      ],
+      "comprehensive": [
+        "concurrency"
+      ]
+    },
+    "architecture-reviewer": {
+      "minimal": [
+        "contract"
+      ],
+      "standard": [
+        "design"
+      ],
+      "comprehensive": [
+        "failure"
+      ]
+    }
+  },
   "questions": [
     "实体状态怎么流转？",
     "触发条件、异常、授权和已有行为有什么变化？"

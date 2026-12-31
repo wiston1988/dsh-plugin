@@ -1,1 +1,1 @@
-- 2.6 有 preferredCall 先执行。TDD 按引擎派发，新增或改变的行为先红后绿，保留行为和资源直接验证后合入，禁止跳过或接管。仅非 TDD 时由主对话用文件工具在登记范围内实施，禁止手工写流程产物。缺陷运行复现后核对真实症状。疑难缺陷按 playbook.diagnosis 和 record_diagnosis 查证，begin_fix.reason 登记具体根因和复现证据，无法复现且无独立现场依据时停下补查。按 codingFeedback 修复评审阻断。完成后 report 的 summary 写变更、自检及风险。
+- 2.6 有 preferredCall 先执行。TDD 按引擎派发，新增或改变的行为先红后绿，保留行为和资源直接验证后合入，禁止跳过或接管。仅非 TDD 时由主对话用文件工具在登记范围内实施，禁止手工写流程产物。缺陷运行复现后核对真实症状。疑难缺陷按 playbook.diagnosis 和 record_diagnosis 查证，begin_fix.reason 登记具体根因和复现证据，无法复现且无独立现场依据时停下补查。核实修复建议，保留未解决风险。完成后 report 的 summary 写变更、自检及风险。

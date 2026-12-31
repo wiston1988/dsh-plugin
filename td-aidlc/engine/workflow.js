@@ -195,7 +195,6 @@ function stageCallsFor(task, stage, reproduction, dependencyBlock) {
   if (stage.id === '1.3') {
     const interview = { taskId: task.id, revision: task.revision }
     calls.retain_requirement_doc = { ...interview, action: 'retain_requirement_doc', key: '', decisionId: '', reason: '' }
-    calls.research_requirements = { ...interview, action: 'research_requirements', fact: '' }
   } else if (task.artifacts['1.3'] && task.index > stagesFor(task).findIndex(step => step.id === '1.3')) {
     calls.rewind_requirements = { taskId: task.id, action: 'rewind', stage: '1.3', reason: '' }
   }

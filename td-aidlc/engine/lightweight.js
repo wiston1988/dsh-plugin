@@ -1,4 +1,4 @@
-import { definitions } from './catalog.js'
+import { definitions, stageAssignment } from './catalog.js'
 import { decisionSummary } from './express-decisions.js'
 import { WorkflowError } from './store.js'
 import { diagnosisSummary } from './bug-diagnosis.js'
@@ -38,7 +38,7 @@ export function lightweightPlaybook(task, stage, standard) {
     '2.5': '沿用分流结论和既有词表、ADR，按需查 CodeKB。'
       + (bug ? '只补问业务歧义。登记能复现原症状的最窄检查。疑难、偶发、性能缺陷增加 diagnosis。明确要求 TDD 时设置 tdd=true。'
         : '先查源码和测试，用反例核对术语及边界。仅有未决业务选择或领域冲突时用 tools.record_decisions 登记依赖树，按 interview.ready 分轮问齐并给建议，记录真人原答，每轮重查条件和词表。无歧义零提问。全部解决后自动生成需求说明。默认 TDD，仅不改变行为时可设置 tdd=false 并填写 nonBehaviorReason。')
-      + '简述方案后 report，summary 写清目标和边界，implementation.scope 写方案，paths 列改动路径，checks 逐项列验收和命令。涉及资金、权限、安全或表结构时填写 risk，触发独立代码评审。'
+      + '简述方案后 report，summary 写清目标和边界，implementation.scope 写方案，paths 列改动路径，checks 逐项列验收和命令。涉及资金、权限、安全或表结构时填写 risk，说明影响、验证和恢复安排。'
       + '新增或变更行为用 kind=behavior，保留原行为用 regression，样式和标志用 resource 检查实际呈现或资源。后两类须有验收命令，允许首次通过。构建用独立的 kind=build，不挂单元和验收。TDD 行为每项填一个 acceptance、公开入口 seam、testPath、独立预期 expected、redSignal、mockSource 和单例命令，另列类型检查和全量回归或不适用依据。非 TDD 无法执行时省略 command。',
     '2.6': (directCoding(task) ? '主对话用文件工具直接修改登记的项目路径，无需派发或接管。'
       : '按 preferredCall 执行行为红绿循环、回归和资源验证，再集成。')
@@ -47,7 +47,7 @@ export function lightweightPlaybook(task, stage, standard) {
     '2.7': '用 run_verification 执行登记的检查，按当前版本的真实结果填写 summary。失败先诊断、修复并重跑，无法验证填写 test.followUp。交付时同时填写 release.applications、configReview、适用的 SQL、环境变量、SCM、发布、监控及回滚安排。插件自动生成测试报告和发布计划。禁止实际发布。',
   }
   if (task.plan.stages.includes('3.1')) checks['2.7'] = '用 run_verification 执行登记的检查，按当前版本提交真实结果。失败先诊断、修复并重跑，无法验证填写 test.followUp。发布计划在 3.1 单独提交。'
-  return { depth: standard.depth, mode: directCoding(task) ? 'inline' : standard.mode, check: (bug ? '' :
+  return { lead: standard.lead, support: standard.support, reviewer: stageAssignment(stage, task).reviewer, depth: standard.depth, mode: directCoding(task) ? 'inline' : standard.mode, check: (bug ? '' :
     '需要系统盘点、跨系统契约或大范围重构时，先用 tools.upgrade_route 填 reason 申请一次确认，获批后重新 next。') + checks[stage.id],
     testing: standard.testing, domain: standard.domain, ...(bug && { diagnosis: standard.diagnosis }) }
 }

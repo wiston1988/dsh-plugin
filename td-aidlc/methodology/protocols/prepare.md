@@ -1,1 +1,1 @@
-- 2.5 在对话里简述目标、范围和方案。用 nextCall 提交 summary 与 implementation，scope 写方案，paths 写本次改动文件或目录，checks 写 id、target、适用的 command 和 cwd。缺省 acceptance 时以 target 为验收条件。高风险改动在 implementation.risk 写明评审重点。express 自动生成 requirements.md，bugfix 不生成。
+- 2.5 在对话里简述目标、范围和方案。用 nextCall 提交 summary 与 implementation，scope 写方案，paths 写本次改动文件或目录，checks 写 id、target、适用的 command 和 cwd。缺省 acceptance 时以 target 为验收条件。高风险改动在 implementation.risk 写明影响和验证重点。express 关闭评审，bugfix 最多给出建议。express 自动生成 requirements.md，bugfix 不生成。
