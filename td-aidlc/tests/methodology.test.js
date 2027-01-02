@@ -6,6 +6,7 @@ import { assignment, definitions, depths, personas, scopes, stages, validateAssi
 import { registerWorkflowSkills, skill } from '../engine/orchestration.js'
 import { missingGuidance, roleBrief, selectGuidance, riskTopics } from '../engine/disclosure.js'
 import { stageCommand } from '../engine/single.js'
+import { reviewRules } from '../engine/engineering.js'
 import { routes } from '../engine/workflow.js'
 
 test('阶段目录、原生技能和命令一一对应，内置路线使用同一批定义', () => {
@@ -210,6 +211,26 @@ test('各执行阶段只收到自身完整手册，条件协议和专业内容�
     assert.ok(!guides.has('protocols/review-repair'))
     assert.ok(selectGuidance({ ...step, repairing: true }).has('protocols/review-repair'))
   }
+})
+
+test('独立评审有专属检查依据，生成指引与体验验收沿用同一份上游产物', () => {
+  for (const stage of definitions.filter(stage => stage.reviewer)) {
+    assert.ok(reviewRules[stage.id]?.trim(), stage.id)
+    assert.doesNotMatch(reviewRules[stage.id], /\{\{|## 分步手册/)
+  }
+  const handbooks = id => {
+    const stage = definitions.find(s => s.id === id)
+    return selectGuidance({ kind: 'run_stage', stage: id, route: 'feature' }).get('stages/' + stage.directory)
+  }
+  const design = handbooks('1.4')
+  const verification = handbooks('2.7')
+  for (const file of ['mockups-preview.html', 'accessibility-checklist.md']) {
+    assert.ok(design.includes(file), file)
+    assert.ok(verification.includes(file), file)
+  }
+  assert.match(design, /Content-Security-Policy.*default-src 'none'/)
+  assert.match(verification, /模拟环境[\s\S]*未实测/)
+  assert.match(reviewRules['2.7'], /UX.*真实浏览器/)
 })
 
 test('披露状态隔离会话，切换、正文修订和压缩后只补齐有效指引', () => {

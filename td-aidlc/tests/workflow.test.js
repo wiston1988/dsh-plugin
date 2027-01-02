@@ -15,6 +15,7 @@ import { testGaps, observable, fixtureDocuments, fixtureImplementation, fixtureU
 import { createIntentStore } from '../engine/intent-store.js'
 import { digest } from '../engine/store.js'
 import { routes } from '../engine/workflow.js'
+import { reviewRules } from '../engine/engineering.js'
 import { readonlyBashArgs } from '../engine/shell-policy.js'
 
 function fixtureAgent({ label, prompt }) {
@@ -2738,6 +2739,11 @@ test('全部阶段和子代理只消费共享词表与 ADR，重试和独立评�
   assert.equal(prompts.filter(([label]) => label.startsWith('编码')).length, 2)
   assert.ok(!prompts.some(([label]) => label === '查证需求事实'))
   assert.ok(prompts.some(([label]) => label.startsWith('评审 3.1')))
+  for (const [stage, rules] of Object.entries(reviewRules)) {
+    if (!rules) continue
+    const review = prompts.find(([label]) => label.startsWith('评审 ' + stage))
+    assert.ok(review?.[1].includes(rules), stage + ' 的独立评审应收到当前阶段的评审要求')
+  }
   for (const [label, prompt] of prompts) {
     assert.match(prompt, /单种商品/, label)
     assert.match(prompt, /订单行独立履约/, label)

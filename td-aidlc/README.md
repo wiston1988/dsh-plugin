@@ -79,6 +79,10 @@ Conductor 在主对话中贯穿整个流程。编排角色 Composer 负责评估
 
 ### 阶段手册与披露查询
 
+专业知识和阶段手册参考 [AWS AI-DLC 的角色知识](https://github.com/awslabs/aidlc-workflows/tree/d752046defa254eb619b9f2cf1f3c6c65e60a424/core/knowledge)、[阶段定义](https://github.com/awslabs/aidlc-workflows/tree/d752046defa254eb619b9f2cf1f3c6c65e60a424/core/aidlc-common/stages)及[通用协议](https://github.com/awslabs/aidlc-workflows/tree/d752046defa254eb619b9f2cf1f3c6c65e60a424/core/aidlc-common/protocols)。本地沿用四种预设、按阶段推进、构建设计确认模式和人工发布边界。手册中的例子用于辅助判断，既不增加必交文件，也不授予命令执行权限。
+
+例如，界面设计用同一组 UX 编号关联状态、组件和无障碍检查。提供离线预览时，构建测试会提示哪些页面需要人工对照，并说明哪些行为只在模拟环境测过。非功能目标按负载、窗口、阈值、实测值和证据逐项核对。上述核对由执行者和适用的评审者按指引完成，自动校验仍以本阶段已有规则和项目检查配置为准。
+
 十五个阶段的分步手册与阶段定义同文件维护。进入执行阶段后，主对话接收当前手册及适用的构建、协作、复审等协议。步骤不各自推进状态，摘要、写入、评审、验证和审批仍由引擎检查。切换时按最新清单使用指引，旧阶段执行指令失效，原有历史和仍有效的审批依据保留。压缩后重新核对产物、记忆、审计记录、当前状态和执行摘要。详见 [ADR-0060](docs/adr/0060-stage-execution.md)。
 
 使用 `td_aidlc({"action":"status","disclosure":true})` 查询主会话。该选项与 `reference` 分开使用。查询不推进任务，不返回正文，也不会覆盖当前指引。
