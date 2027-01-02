@@ -18,11 +18,11 @@ const map = [
   '  - {from: refund, to: marketing, description: 退券}',
   '\x60\x60\x60',
 ].join('\n')
-const old = 'aidlc/memory/domains/ordering/adr/0001-old.md'
-const replacement = 'aidlc/memory/domains/ordering/adr/0002-new.md'
-const global = 'aidlc/memory/adr/0001-all.md'
-const refund = 'aidlc/memory/domains/refund/GLOSSARY.md'
-const marketing = 'aidlc/memory/domains/marketing/GLOSSARY.md'
+const old = 'aidlc/knowledge/domains/ordering/adr/0001-old.md'
+const replacement = 'aidlc/knowledge/domains/ordering/adr/0002-new.md'
+const global = 'aidlc/knowledge/adr/0001-all.md'
+const refund = 'aidlc/knowledge/domains/refund/GLOSSARY.md'
+const marketing = 'aidlc/knowledge/domains/marketing/GLOSSARY.md'
 const documents = {
   [mapPath]: map, [old]: '# 旧的履约策略', [replacement]: '# 新的履约策略\n替代决定：' + old,
   [global]: '# 全局审计', [orderGlossary]: '**状态**：履约进度。', [refund]: '**状态**：资金进度。', [marketing]: '**优惠券**：折扣凭据。',
@@ -63,7 +63,7 @@ test('超长词表优先展示明确引用的词，预算耗尽后仍列必读�
   const selected = selectDomainKnowledge(await snapshot({ [orderGlossary]: large }), { bindings })
   assert.equal(selected.excerpts.find(row => row.path === orderGlossary).content, '**订单行**：明细。')
   assert.deepEqual(selected.index.requiredReads.map(row => row.path), [orderGlossary])
-  const extra = Object.fromEntries([2, 3, 4, 5].map(i => ['aidlc/memory/adr/000' + i + '-test.md', '长'.repeat(4000)]))
+  const extra = Object.fromEntries([2, 3, 4, 5].map(i => ['aidlc/knowledge/adr/000' + i + '-test.md', '长'.repeat(4000)]))
   const full = selectDomainKnowledge(await snapshot(extra), { bindings })
   assert.equal(full.excerpts.reduce((sum, row) => sum + row.content.length, 0), 12000)
   assert.ok(full.index.requiredReads.some(row => row.path === orderGlossary))

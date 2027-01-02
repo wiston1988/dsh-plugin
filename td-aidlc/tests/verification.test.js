@@ -24,7 +24,8 @@ test('共享经验、模板和质量检查配置不计入源码版本或编码�
   await write('main.js', '项目源码')
   const initial = await sourceVersion(root, [], signal)
   for (const path of ['aidlc/memory/project.md', 'aidlc/memory/team.md',
-    'aidlc/memory/templates/requirements.md', 'aidlc/sensors/aidlc-required-sections.md',
+    'aidlc/knowledge/GLOSSARY-MAP.md', 'aidlc/knowledge/adr/0001-test.md',
+    'aidlc/templates/requirements.md', 'aidlc/sensors/aidlc-required-sections.md',
     'aidlc/stages/inception/requirements-analysis.md']) {
     await write(path, '研发流程资料')
     assert.equal(isProjectPath(path), false)

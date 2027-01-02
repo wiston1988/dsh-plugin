@@ -6,7 +6,7 @@ import { isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:pat
 import { digest, WorkflowError } from './store.js'
 import { diagnosisPlan } from './bug-diagnosis.js'
 
-const managed = /^(?:aidlc\/(?:intents|memory|codekb|sensors|stages|scopes)(?:\/|$)|\.dsh(?:\/|$))/i
+const managed = /^(?:aidlc\/(?:intents|memory|templates|knowledge|codekb|sensors|stages|scopes)(?:\/|$)|\.dsh(?:\/|$))/i
 const infrastructure = new Set(['.git', 'node_modules'])
 const sourceRegistry = '.aidlc-source-paths.json'
 const cacheNames = new Set(['.cache', '.codegraph', '.git', '.gradle', '.idea', '.mypy_cache', '.next', '.nuxt',

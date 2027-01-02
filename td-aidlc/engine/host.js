@@ -1,8 +1,10 @@
+import { canChooseMode, chooseModeNotice, constructionMode } from './construction-mode.js'
 import { summaryFile, summaryStatus, confirmSummary } from './summary-confirmation.js'
 import { stageCommand, startSingle, finishSingle } from './single.js'
 import { createTeamKnowledge, knowledgeScope } from './team-knowledge.js'
 import { assignment, stageAssignment } from './catalog.js'
-import { guidanceContext, missingGuidance, riskTopics } from './disclosure.js'
+import { disclosureStatus } from './guidance-session.js'
+import { workflowReference, guidanceContext, missingGuidance, riskTopics } from './disclosure.js'
 import { arrayOf, checkEvidence, fulfillmentDocument, outputs } from './stage-inputs.js'
 import { priorRiskGaps, recoverPlan, revisePlan, applyRevision, assessmentSchema, assessmentTemplate, compose, loadPresets, planText, savePreset } from './composer.js'
 import { stageInstruction, createIntake, entryStep, requestCalls, resolveIntake, assertCurrent } from './intake.js'
@@ -50,12 +52,12 @@ export const inject = ['profileContext', 'workingDirectory', 'fs', 'tools', 'use
 
 const toolName = 'td_aidlc'
 const readOnlyGuidance = '源码用 grep、glob、read，Git 状态和环境探查用 readonly_bash。'
-const templateDirectory = join('aidlc', 'memory', 'templates')
+const templateDirectory = join('aidlc', 'templates')
 const testLabels = { passed: '通过', failed: '失败', unverified: '未验证' }
 const ordinaryTools = new Set(['read', 'read_image', 'glob', 'grep', 'run_code', 'ask_user_question', 'update_plan', 'todo_write', 'readonly_bash',
   'structured_output', 'job_kill', 'job_list', 'job_output', toolName])
 const changeTypes = ['dependency','scope','narrow','expand','behavior','acceptance','assumption','risk','evidence']
-const actions = ['confirm_summary', 'recover_change','signal_change', 'recompose', 'save_scope', 'next', 'intake', 'report', 'status', 'start', 'triage', 'block_task', 'architecture', 'rank_architecture', 'pause', 'resume', 'rewind', 'upgrade_route', 'submit', 'review', 'complete_unit',
+const actions = ['choose_construction_mode', 'confirm_summary', 'recover_change','signal_change', 'recompose', 'save_scope', 'next', 'intake', 'report', 'status', 'start', 'triage', 'block_task', 'architecture', 'rank_architecture', 'pause', 'resume', 'rewind', 'upgrade_route', 'submit', 'review', 'complete_unit',
   'dispatch_unit', 'dispatch_units', 'integrate_units', 'discard_unit_wave', 'discover_practices', 'note_memory', 'propose_learning', 'remember', 'check_codekb', 'analyze_reverse', 'run_verification',
   'read_verification_output', 'read_details', 'begin_fix', 'record_diagnosis', 'amend_plan', 'run_write_command', 'recover_verification', 'set_repair_mode',
   'record_decisions', 'retain_requirement_doc', 'explore_interfaces']
@@ -75,6 +77,8 @@ const parameters = spec({
   points: { type: 'array', items: string, description: '生成前由用户逐项核对的摘要，每项一行。' },
   knowledgeId: string,
   knowledgeChoices: arrayOf(spec({ id: string, decision: { type: 'string', enum: ['include', 'exclude', 'uncertain'] }, reason: string }, ['id', 'decision', 'reason'])),
+  disclosure: { type: 'boolean', description: '仅 status 使用，查看本会话最近一次指引披露和模型用量。' },
+  reference: { type: 'boolean', description: '仅 status 使用，查询流程参考表及当前项目预设。' },
   requestId: { ...string, description: '分流请求编号，原样复制，不拼接或改写真人原文。' },
   fulfillments: arrayOf(spec({ from: string, output: string, detail: string }, ['from','output','detail'])),
   assessment: assessmentSchema(spec, string), scopeName: string,
@@ -679,7 +683,7 @@ export function apply(ctx) {
     function brief(task) {
       const result = {}
       for (const key of ['id', 'title', 'route', 'status', 'revision', 'intentDirectory', 'artifactDirectory', 'decision',
-        'kind', 'confirmed', 'leadDelivered', 'reason', 'queueId', 'codingFailure', 'missingFields', 'nextCall', 'committed', 'errorCode', 'memoryPath', 'automaticRepair', 'readyUnits', 'dependencyBlock', 'reproduction', 'nextActions', 'readTools', 'approvedWriteCommandIds', 'mode']) {
+        'kind', 'confirmed', 'leadDelivered', 'reason', 'queueId', 'codingFailure', 'missingFields', 'nextCall', 'committed', 'errorCode', 'memoryPath', 'constructionMode', 'automaticRepair', 'readyUnits', 'dependencyBlock', 'reproduction', 'nextActions', 'readTools', 'approvedWriteCommandIds', 'mode']) {
         if (task[key] !== undefined) result[key] = task[key]
       }
       for (const key of ['notice', 'error', 'upstreamIssue']) {
@@ -1091,7 +1095,7 @@ export function apply(ctx) {
     } catch (error) {
       exec.signal.throwIfAborted()
       if (!['ASK_TIMED_OUT', 'ASK_CANCELLED'].includes(error?.code)) throw error
-      ctx.logger.warn('验证恢复确认已结束\n%s', error instanceof Error ? error.stack : String(error))
+      ctx.logger.warn('流程确认已结束\n%s', error instanceof Error ? error.stack : String(error))
       return { choice: null, decision: error.code === 'ASK_TIMED_OUT' ? 'timed_out' : 'cancelled' }
     }
   }
@@ -2297,6 +2301,24 @@ export function apply(ctx) {
     }
     if (args.action === 'review') return review(workspace, current, exec)
     const stage = stageOf(current)
+    if (args.action === 'choose_construction_mode') {
+      if (!canChooseMode(current, stage) || current.id !== args.taskId || stage.id !== args.stage || current.revision !== args.revision) {
+        throw new WorkflowError('请使用当前功能开发主任务的最新构建确认模式入口。')
+      }
+      const previous = constructionMode(current, stage)
+      const answer = await recoveryQuestion(exec, '本任务的构建设计如何确认？', [
+        ['逐阶段确认', '在每个适用的设计阶段生成正式产物前核对摘要。'],
+        ['自主执行', '省去构建设计摘要确认，仍需澄清业务分歧并按风险审批。'],
+      ], [current.title + ' · ' + stage.id + ' ' + stage.name,
+        previous === 'unset' ? '首次选择' : '当前模式为' + (previous === 'autonomous' ? '自主执行' : '逐阶段确认'),
+        '仅影响本任务 2.1～2.4 的设计摘要。可在构建期间切换。独立评审、编码计划审批和测试验收规则保持不变。'].join('\n'))
+      if (!answer.choice) return { kind: 'waiting', reason: 'construction_mode', id: current.id, taskId: current.id,
+        revision: current.revision, constructionMode: previous, notice: '未选择，构建确认模式保持不变。' }
+      event(current, '选择构建确认模式', session, { stage: stage.id, approval: answer.choice, comment: answer.comment })
+      store.commit(state, current)
+      return { ...taskView(current), notice: '本任务已选择' + answer.choice + '。', nextCall: { action: 'next' } }
+    }
+    if (args.action === 'submit' && constructionMode(current, stage) === 'unset') throw new WorkflowError(chooseModeNotice)
     if (args.action === 'confirm_summary') {
       const result = await confirmSummary({ task: current, stage, args,
         read: () => summaryText(workspace, current, stage),
@@ -3251,6 +3273,7 @@ export function apply(ctx) {
       if (args?.queue !== undefined && !['start', 'triage'].includes(args.action) && !(args.action === 'intake' && args.resolution === 'compose')) {
         throw new WorkflowError('队列只能在研发请求首次分流时确认。')
       }
+      if ((args?.reference || args?.disclosure) && (args.action !== 'status' || (args.reference && args.disclosure))) throw new WorkflowError('参考表和披露查询须分别使用 status。')
       if (!actions.includes(args?.action) && !(commandMessageId && ['single','end_single'].includes(args?.action))) throw new WorkflowError('未识别的研发流程操作。')
       if (!execution.agent || !execution.agent.session.id || execution.agent.session.header.origin === 'subagent') {
         throw new WorkflowError('研发流程只能在用户的主对话中执行。')
@@ -3265,6 +3288,13 @@ export function apply(ctx) {
       const cwd = await ctx.workingDirectory.ensure(exec.agent, signal)
       workspace = ctx.fs.processPath(await ctx.fs.resolve(cwd, { signal }))
       if (!isAbsolute(workspace)) throw new WorkflowError('当前工作区必须位于本地文件系统。')
+      if (args.action === 'status' && args.disclosure === true) return disclosureStatus(exec.agent.session)
+      if (args.action === 'status' && args.reference === true) {
+        const invalidPresets = []
+        const presets = loadPresets(workspace, invalidPresets, ctx.logger)
+        return pageDirective({ kind: 'reference', tables: workflowReference(), presets, invalidPresets },
+          args, {}, { action: 'status', reference: true })
+      }
       const chat = execution.agent.session
       const book = requests.data(chat, workspace)
       if (args.action === 'next') exec.entryState = store.load(workspace)
@@ -3600,6 +3630,9 @@ export function apply(ctx) {
       if (knowledge && knowledge.key === JSON.stringify([realpathSync(cwd), knowledgeScope(active, stage).key])) {
         step.team = knowledge.selected
       }
+      step.taskId = active.id
+      step.route = active.route
+      step.constructionMode = constructionMode(active, stage)
       step.riskTopics = riskTopics(active)
       step.depth = active.plan.depth
       if (stage.id === '2.6') step.mode = directCoding(active) || active.takeover ? 'inline' : 'subagent'
@@ -3849,6 +3882,8 @@ export function apply(ctx) {
         return '当前阶段请在主对话完成盘点。' + readOnlyGuidance
       }
       const stage = stageOf(task)
+      if (constructionMode(task, stage) === 'unset' && (targets.length ||
+          execution.name === 'bash' && !readonlyBashArgs(execution.arguments))) return chooseModeNotice
       if (isVerificationStage(stage.id) && !task.pending && (execution.name === 'bash' || destinations(execution).length)) {
         if (busy.has(workspace)) return '研发流程正在校验或更新状态，请等待完成后再写入。'
         for (const file of assertPlan(task)) {
@@ -3955,11 +3990,23 @@ export function apply(ctx) {
     render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] }
   ctx.effect(() => ctx.tools.register({
     name: toolName,
-    description: '公司研发流程。/aidlc 自动分流，复制 requestId 和建议调用，intake 提交路线建议、组合方案、补问或已有任务归属。/architecture 用 architecture 只读体检，再用 rank_architecture 排序。研发任务首次调用 {"action":"next"}，按返回的 kind、nextCall 和阶段指引用 report 提交。lightweight 为真时自动生成文档，无固定阶段审批。',
+    description: '公司研发流程。查询预设、角色和阶段用 status 加 reference=true，查看指引披露用 status 加 disclosure=true。/aidlc 自动分流，复制 requestId 和建议调用，intake 提交路线建议、组合方案、补问或已有任务归属。/architecture 用 architecture 只读体检，再用 rank_architecture 排序。研发任务首次调用 {"action":"next"}，按返回的 kind、nextCall 和阶段指引用 report 提交。lightweight 为真时自动生成文档，无固定阶段审批。',
     parameters, output,
     async execute(args, execution) {
       const result = await execute(args, execution)
       const chat = execution.agent?.session
+      if (result.kind && !result.instruction) {
+        const instruction = {
+          correct: '先核对 issues，有 details 时读完整回执，一次修正全部问题，按 nextCall 重报。不得原样重试或重复已提交操作。',
+          waiting: '停止推进，说明等待原因。仅按回执提供的条件和入口恢复。',
+          parked: '任务已停放，等待真人要求恢复。',
+          done: '汇报交付物、验证结果及未决风险，结束当前流程。',
+          occupied: '工作区已有任务，停止推进并说明占用情况。',
+        }[result.kind]
+        if (instruction) result.instruction = instruction
+      }
+      if (result.isolatedTasks?.length) result.isolationNotice = '保留隔离原件，当前任务被隔离时用 status 查看目录和原因并停下，健康任务按当前指令继续。'
+      if (args?.action === 'status' && (args.reference || args.disclosure)) return result
       if (chat) {
         if (result.kind === 'continue') {
           guidance.set(chat, result.guidance)

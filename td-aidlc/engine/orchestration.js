@@ -1,5 +1,6 @@
+import { chooseModeNotice } from './construction-mode.js'
 import { guidanceContext } from './disclosure.js'
-import { stages } from './catalog.js'
+import { stages, stageById, stageSkillName } from './catalog.js'
 import { readFileSync } from 'node:fs'
 import { interviewFile } from './requirements-interview.js'
 import { structuredArtifacts } from './artifact-rules.js'
@@ -23,12 +24,12 @@ export function stageSkill(id) {
   const stage = stages.find(item => item.id === id)
   const { runWhen, check, review, domain } = stageInstructions(stage, 'feature')
   return {
-    name: 'td-aidlc-' + stage.directory.split('/').at(-1),
+    name: stageSkillName(stage),
     source: 'runtime',
     invocation: { modelInvocable: false, userInvocable: true },
     description: `查看 ${stage.id} ${stage.name} 的研发指引，带目标时单独执行。`,
     content: [
-      `# ${stage.id} ${stage.name}`, runWhen, stage.rule, domain, check, review,
+      `# ${stage.id} ${stage.name}`, runWhen, stage.rule, domain, check, stageById.get(id).sections['分步手册'], review,
       '无目标只展示指引。带目标时须收到宿主的独立启动回执，再调用 td_aidlc({"action":"next"})，核对 single 和阶段。禁止自行启动主流程，遇到拒绝即停下。',
     ].join('\n\n'),
   }
@@ -169,6 +170,11 @@ export function directive(snapshot, args, holds = {}, recovery) {
     ...(!task.queueId && { queueCall: { action: 'triage', taskId, revision, queue: [] } }),
     nextCall: stageCalls.triage }, args, header)
   if (task.pending) return pageDirective({ ...header, ...feedbackFields, kind: 'review', nextCall: { action: 'review', taskId, revision } }, args, header)
+  if (task.constructionMode) header.constructionMode = task.constructionMode
+  if (task.constructionMode === 'unset') return { ...header, kind: 'construction_mode', ...feedbackFields,
+    notice: chooseModeNotice, instruction: '可选阶段确实不适用时用 skipCall 说明依据，否则先按 nextCall 让真人选择。未选择就停下，选择后重新 next。仅在用户要求切换时再次调用 tools.choose_construction_mode。',
+    nextCall: stageCalls.choose_construction_mode,
+    ...(stageCalls.skip && { skipCall: stageCalls.skip, rule: stage.rule }) }
   if (task.dependencyBlock) return { ...header, kind: 'waiting', reason: 'skipped_dependency', notice: task.dependencyBlock,
     rewindCall: { action: 'rewind', taskId, stage: '2.6', reason: task.dependencyBlock } }
   const { report, submit, skip, ...tools } = stageCalls

@@ -7,6 +7,8 @@ git config --file "$GIT_CONFIG_GLOBAL" user.name github-actions
 git config --file "$GIT_CONFIG_GLOBAL" user.email ci@dsh.invalid
 case "$PLUGIN" in
   td-aidlc)
+    npm run --prefix td-aidlc generate:tables
+    git diff --exit-code -- td-aidlc/skills/td-aidlc/tables.md
     export DSH_TEST_HOST=npm
     npm ci --prefix scripts/td-aidlc-host --ignore-scripts --no-audit --no-fund
     ;;

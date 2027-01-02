@@ -1,6 +1,6 @@
 {
   "name": "td-aidlc",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "description": "在 DeepSeek Harness 对话中运行公司的研发流程",
   "type": "module",
   "repository": {
@@ -35,6 +35,8 @@
     "registry": "https://registry.npmjs.org/"
   },
   "scripts": {
+    "generate:tables": "node scripts/generate-tables.js",
+    "prepack": "npm run generate:tables",
     "test": "node --test tests/*.test.js",
     "test:native": "node tests/native-smoke.mjs && node tests/native-smoke.mjs --ptc"
   },

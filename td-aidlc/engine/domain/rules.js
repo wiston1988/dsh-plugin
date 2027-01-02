@@ -13,7 +13,7 @@ export const domainReviewRule = [
 ].join('')
 export const designRule = [
   '所有阶段由主对话直接维护领域文档，先核实子代理 domainSuggestions 和原始证据。业务规则或验收改变时先回退需求。',
-  '首个领域明确后用 write 建 aidlc/memory/GLOSSARY-MAP.md，yaml 代码块含 domains 数组，每项 id、name、description、可选 paths，relationships 数组每项 from、to、description。术语确定当轮写 aidlc/memory/domains/<id>/GLOSSARY.md。已有地图或词表先 read 再 edit，不预建空文档。',
-  '仅对难逆转、缺背景会困惑且有真实取舍的决定，在 aidlc/memory/domains/<id>/adr/ 或全局 aidlc/memory/adr/ 用 write 新建 NNNN-名称.md，写明依据、取舍和重要否决理由。宿主会请求确认，不提前重复询问。',
+  '首个领域明确后用 write 建 aidlc/knowledge/GLOSSARY-MAP.md，yaml 代码块含 domains 数组，每项 id、name、description、可选 paths，relationships 数组每项 from、to、description。术语确定当轮写 aidlc/knowledge/domains/<id>/GLOSSARY.md。已有地图或词表先 read 再 edit，不预建空文档。',
+  '仅对难逆转、缺背景会困惑且有真实取舍的决定，在 aidlc/knowledge/domains/<id>/adr/ 或全局 aidlc/knowledge/adr/ 用 write 新建 NNNN-名称.md，写明依据、取舍和重要否决理由。宿主会请求确认，不提前重复询问。',
   '替代时保留旧文，另起一行写「替代决定：」和旧 ADR 完整相对路径。每次写入后重新 next。',
 ].join('')

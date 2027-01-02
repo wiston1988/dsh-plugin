@@ -1,3 +1,4 @@
+import { constructionMode, skipDesignSummary } from './construction-mode.js'
 import { scopes, stageById } from './catalog.js'
 import { digest, WorkflowError } from './store.js'
 import { verifyAnswers, verifyInterview } from './artifact-checks.js'
@@ -6,6 +7,7 @@ import { decisionGraph, interviewFile } from './requirements-interview.js'
 export function summaryFile(task, stage) {
   if (!stage || stage.intake || task.pending || task.status !== 'active' ||
       !scopes[task.route]?.summaryConfirmation || !stageById.get(stage.id)?.summaryConfirmation) return
+  if (skipDesignSummary(stage.id, constructionMode(task, stage))) return
   return stage.files.find(name => name.endsWith('-questions.md'))
 }
 

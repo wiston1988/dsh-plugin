@@ -1,1 +1,1 @@
-- proposal 简述路线、理由、阶段和审批成本，原样复制 nextCall，不重写原文或推荐结果。引擎决定是否需要原生确认。调整需求后重新 next，旧编号不能再用。answered、parked、deferred 或拒绝启动时停止。启动成功重新 next。continue 按 nextCall 读齐所有页后解析，过期时从 next 重新取指令。
+- proposal 简述路线、理由、阶段和审批成本，原样复制 nextCall，不重写原文或推荐结果。引擎决定是否需要原生确认。调整需求后重新 next，旧编号不能再用。answered、parked、deferred 或拒绝启动时停止。启动成功重新 next。

@@ -1,3 +1,4 @@
+import { canChooseMode, constructionMode } from './construction-mode.js'
 import { obligationsFor } from './stage-inputs.js'
 import { expressInterview } from './express-decisions.js'
 import { isLightweight, directCoding, lightweightStages, lightweightPlaybook, needsFixEvidence } from './lightweight.js'
@@ -133,7 +134,7 @@ export function reproductionBlock(reproduction) {
   }
 }
 
-function stageCallsFor(task, stage, reproduction, dependencyBlock) {
+function stageCallsFor(task, stage, reproduction, dependencyBlock, mode) {
   const ref = { taskId: task.id, revision: task.revision }
   if (task.recoveryChange) return { recover_change: { action: 'recover_change', ...ref, ...task.recoveryChange,
     reuse: task.plan.assessment.reuse ?? [], excludedPaths: task.excludedPaths ?? [] } }
@@ -141,6 +142,7 @@ function stageCallsFor(task, stage, reproduction, dependencyBlock) {
   const revision = task.revision
   if (stage.intake) return { triage: { action: 'triage', taskId: task.id, revision, triage: triageTemplate(task.route) } }
   const calls = {
+    ...(canChooseMode(task, stage) && { choose_construction_mode: { action: 'choose_construction_mode', ...ref, stage: stage.id } }),
     ...(summaryFile(task, stage) && { confirm_summary: { action: 'confirm_summary', ...ref, stage: stage.id, points: [] } }),
     signal_change: { action: 'signal_change', taskId: task.id, revision, change: '', reason: '' },
     ...(task.reassessment && { recompose: { action: 'recompose', ...ref, reason: task.reassessment.reason,
@@ -200,6 +202,8 @@ function stageCallsFor(task, stage, reproduction, dependencyBlock) {
   } else if (task.artifacts['1.3'] && task.index > stagesFor(task).findIndex(step => step.id === '1.3')) {
     calls.rewind_requirements = { taskId: task.id, action: 'rewind', stage: '1.3', reason: '' }
   }
+  if (stage.optional) calls.skip = { action: 'report', outcome: 'skip', stage: stage.id, reason: '' }
+  if (mode === 'unset') return calls
   const submit = { action: 'submit', taskId: task.id, ...stageRevision, summary: '' }
   const obligations = obligationsFor(task.plan, stage.id)
   if (obligations.length) submit.fulfillments = obligations
@@ -239,7 +243,6 @@ function stageCallsFor(task, stage, reproduction, dependencyBlock) {
   }
   calls.report = { ...submit, action: 'report', outcome: 'submit', reportId: [task.id, stage.id, revision, 'submit'].join(':') }
   calls.submit = submit
-  if (stage.optional) calls.skip = { action: 'report', outcome: 'skip', stage: stage.id, reason: '' }
   return calls
 }
 
@@ -260,6 +263,7 @@ export function verificationRecovery(task, run) {
 export function taskView(task, source) {
   const reproduction = reproductionFor(task, source)
   const stage = stageOf(task)
+  const mode = constructionMode(task, stage)
   const dependencyBlock = stage?.id === '2.6' && skippedDependency(task)
   const artifactDirectory = editableDirectory(task, stage)
   const failures = isVerificationStage(stage?.id) && !task.pending
@@ -274,6 +278,7 @@ export function taskView(task, source) {
       ...(task.fixEvidence && { fixEvidence: task.fixEvidence }), ...(task.risk && { risk: task.risk }),
       ...(task.codingFeedback && { codingFeedback: task.codingFeedback }), ...(task.preparation && { preparation: task.preparation }) }),
     id: task.id, title: task.title, request: task.request, route: task.route, plan: task.plan,
+    ...(mode && { constructionMode: mode }),
     ...(task.single && { single: { run: task.single.id, stage: task.single.stage, mainStage: task.single.main?.plan.stages[task.index],
       originalRequest: task.single.main?.request, archive: task.single.archive } }),
     ...(task.lastSingle && { lastSingle: task.lastSingle }),
@@ -296,7 +301,7 @@ export function taskView(task, source) {
     playbook: task.status === 'completed' ? null : stage.lightweight && !stage.intake
       ? lightweightPlaybook(task, stage, stageInstructions(stage, task.route)) : stageInstructions(stage, task.route),
     ...(task.status === 'active' && stage ? {
-      stageCalls: Object.fromEntries(Object.entries(stageCallsFor(task, stage, reproduction, dependencyBlock))
+      stageCalls: Object.fromEntries(Object.entries(stageCallsFor(task, stage, reproduction, dependencyBlock, mode))
         .filter(([action, call]) => singleAllowed(task, call.action ?? action))),
       ...(reproduction && { reproduction }),
       ...(task.diagnosis && (!reproduction || reproduction.checks) && { diagnosis: task.diagnosis }),

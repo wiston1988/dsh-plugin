@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { stages, stageIds } from './catalog.js'
+import { stages, stageIds, stageSkillName } from './catalog.js'
 import { WorkflowError } from './store.js'
 import { newTask } from './task-queue.js'
 import { stageOf } from './workflow.js'
 
-const commands = new Map(stages.map(stage => ['/td-aidlc-' + stage.directory.split('/').at(-1), stage]))
+const commands = new Map(stages.map(stage => ['/' + stageSkillName(stage), stage]))
 export function stageCommand(text) {
   const [name] = text.split(/\s/u, 1)
   const stage = commands.get(name)

@@ -62,11 +62,11 @@ export const definitions = documents('stages').map(({ meta, key, body }) => {
   }))
   if (!/^\d+\.\d+$/.test(meta.id) || !/^[a-z-]+\/[a-z-]+$/.test(key) || !meta.name ||
       !meta.artifacts?.length || !meta.outputs?.length ||
-      !sections['阶段要求'] || !sections['适用条件'] || !sections['执行方法']) {
+      !sections['阶段要求'] || !sections['适用条件'] || !sections['执行方法'] || !sections['分步手册']) {
     throw new Error('阶段定义不完整 ' + key)
   }
   validateAssignment(meta)
-  return { ...meta, directory: key, sections }
+  return { ...meta, directory: key, sections, manual: '# ' + meta.id + ' ' + meta.name + '\n\n' + body }
 })
 
 export const stageIds = definitions.map(s => s.id)
@@ -91,6 +91,10 @@ export const stages = definitions.map(s => {
   return { id, directory, name, rule: s.sections['阶段要求'], ...(gate && { gate }), ...(optional && { optional }),
     files: s.artifacts.filter(file => !file.optional).map(file => file.name) }
 })
+
+export function stageSkillName(stage) {
+  return 'td-aidlc-' + stage.directory.split('/').at(-1)
+}
 
 export const scopes = Object.fromEntries(documents('scopes').sort((a, b) => a.meta.order - b.meta.order).map(({ meta, key, body }) => {
   const { id, stages: members } = meta

@@ -1,3 +1,4 @@
+import { recordedMode } from './construction-mode.js'
 import { scopes } from './catalog.js'
 import { validateSingle } from './single.js'
 import { execFileSync } from 'node:child_process'
@@ -104,6 +105,7 @@ function readTask(folder, name, identity) {
 
 function renderState(task) {
   const stage = stageOf(task)
+  const choice = recordedMode(task)
   const files = task.pending?.files?.map(({ path }) => `- ${oneLine(path)}`) ?? []
   const labels = { active: '进行中', paused: '暂停', completed: '完成' }
   // 注释结束符只可能出现在 JSON 字符串里，转义它可保持 Markdown 和 JSON 都有效。
@@ -111,6 +113,7 @@ function renderState(task) {
   return ['# 研发任务状态', '', `- 任务 ${oneLine(task.title)}`, `- 路线 ${task.route}`,
     ...(task.single ? [`- 独立执行 ${task.single.stage}，编号 ${task.single.id}`] : []),
     `- 执行深度 ${task.plan.depth} · ARS ${task.plan.total ?? '不适用'} · 预设 ${task.plan.name}`,
+    ...(choice ? ['- 构建确认模式 ' + oneLine(choice)] : []),
     `- 当前阶段 ${stage ? `${stage.id} ${stage.name}` : '已结束'}`,
     `- 状态 ${labels[task.status]}`, `- 修订 ${task.revision}`,
     ...(task.queueId ? ['- 所属队列 ' + task.queueId] : []),

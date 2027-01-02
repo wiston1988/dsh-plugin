@@ -75,8 +75,8 @@ export function fixtureImplementation(task) {
   ] }
 }
 
-export const mapPath = 'aidlc/memory/GLOSSARY-MAP.md'
-export const orderGlossary = 'aidlc/memory/domains/ordering/GLOSSARY.md'
+export const mapPath = 'aidlc/knowledge/GLOSSARY-MAP.md'
+export const orderGlossary = 'aidlc/knowledge/domains/ordering/GLOSSARY.md'
 export function domainMap(...ids) {
   const domains = ids.map(id => ({ id, name: ({ ordering: '订单', refund: '退款', login: '登录', marketing: '营销' })[id] ?? id, description: '管理对应业务' }))
   return ['# 领域地图', '```json', JSON.stringify({ domains }), '```'].join('\n')

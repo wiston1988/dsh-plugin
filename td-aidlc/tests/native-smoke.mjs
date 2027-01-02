@@ -180,6 +180,16 @@ try {
   assert.deepEqual((await continueStep()).messages, [])
   assert.equal(answers.length, 6)
   const front = await run((await run({ action: 'next' })).triageCall)
+  const reference = await run({ action: 'status', reference: true })
+  assert.match(reference.tables, /默认执行矩阵/)
+  const guides = (await continueStep()).messages.at(-1).content[0].text
+  const disclosure = await run({ action: 'status', disclosure: true })
+  assert.equal(disclosure.kind, 'disclosure')
+  assert.ok(disclosure.lastSelection.modules.includes('skills/composer'))
+  assert.ok(disclosure.recent.at(-1).sentCharacters > 0)
+  assert.match(guides, /td-guide skills\/composer /)
+  assert.match(guides, /td-guide skills\/question-rendering /)
+  assert.doesNotMatch(guides, /默认执行矩阵/)
   const feature = await run({ ...front.proposeCall, title: '修复登录超时', route: 'feature',
     assessment: { ...assessment('feature'), project: 'greenfield',
       applicability: ['1.4','1.5','1.7','2.1','2.3','2.4'].map(stage => ({ stage, applies: false, reason: '登录时限不涉及此项设计' })) },
@@ -278,7 +288,7 @@ try {
   task = (await run({ action: 'status' })).active
   assert.equal(task.revision, interview.revision)
   await run({ file_path: mapPath, content: domainMap('login') }, 'write')
-  const glossary = 'aidlc/memory/domains/login/GLOSSARY.md'
+  const glossary = 'aidlc/knowledge/domains/login/GLOSSARY.md'
   await run({ file_path: glossary, content: '# 登录词表\n\n**登录超时**：已发出登录请求且在规定时间内未收到答复。' }, 'write')
   await run({ file_path: glossary, old_string: '规定时间', new_string: '服务端规定时间' }, 'edit')
   assert.match(await readFile(join(workspace, glossary), 'utf8'), /服务端规定时间/)
@@ -292,7 +302,7 @@ try {
   await run({ file_path, content: transcript }, 'write')
   task = (await run({ action: 'status' })).active
   answers.unshift('确认写入')
-  const adr = 'aidlc/memory/domains/login/adr/0001-login-timeout.md'
+  const adr = 'aidlc/knowledge/domains/login/adr/0001-login-timeout.md'
   await run({ file_path: adr, content: '# 登录超时统一判定\n\n由登录服务记录超时结果。' }, 'write')
   task = (await run({ action: 'status' })).active
   task = await run({ ...task.stageCalls.confirm_summary, points: ['以服务端等待超时为准。', '沿用现有配置。'] })
@@ -320,6 +330,12 @@ try {
   assert.match(planStep.domainEvidence.find(item => item.path === glossary).content, /发出登录请求/)
   assert.match(planStep.domainEvidence.find(item => item.path === adr).content, /登录超时统一判定/)
   async function submit(stage, extra = {}) {
+    if (stage.constructionMode === 'unset') {
+      assert.equal(stage.stage.id, '2.2')
+      answers.unshift('逐阶段确认')
+      stage = await run(stage.stageCalls.choose_construction_mode)
+      assert.equal(stage.constructionMode, 'gated')
+    }
     const docs = fixtureDocuments(stage.stage)
     if (stage.stageCalls.confirm_summary) {
       const q = docs.find(doc => doc.name.endsWith('-questions.md'))

@@ -1,21 +1,32 @@
-import { readFileSync } from 'node:fs'
-import { digest } from './store.js'
+import { engineeringGuidance } from './engineering.js'
+import { skipDesignSummary } from './construction-mode.js'
+import { readdirSync, readFileSync } from 'node:fs'
+import { renderGuidance } from './guidance-session.js'
 import { assignment, definitions, depths, personas, scopes, stageById } from './catalog.js'
 
 const modules = new Map()
 function read(name) {
   if (!/^[a-z-]+(?:\/[a-z-]+){0,2}$/.test(name)) throw new Error('指引名称无效 ' + name)
   if (!modules.has(name)) {
-    const body = readFileSync(new URL('../methodology/' + name + '.md', import.meta.url), 'utf8').replaceAll('\r\n', '\n').trim()
+    const path = name.startsWith('skills/') ? '../skills/td-aidlc/' + name.slice(7) : '../methodology/' + name
+    const body = readFileSync(new URL(path + '.md', import.meta.url), 'utf8').replaceAll('\r\n', '\n').trim()
     if (!body) throw new Error('指引为空 ' + name)
     modules.set(name, body)
   }
   return modules.get(name)
 }
+export function workflowReference() {
+  return read('skills/tables')
+}
+
 const extraTopics = {
   composer: ['risk', 'composition'], product: ['elicitation'], architect: ['boundary', 'dependency'],
   developer: ['scan'],
 }
+
+const roleTopics = new Map([...personas.keys()].map(id => [id,
+  readdirSync(new URL('../methodology/knowledge/' + id + '/', import.meta.url))
+    .filter(file => file.endsWith('.md')).sort().map(file => file.slice(0, -3))]))
 
 function addRole(modules, id, stage, depth, team) {
   const role = personas.get(id)
@@ -25,7 +36,10 @@ function addRole(modules, id, stage, depth, team) {
     if (entry.role === 'shared' || entry.role === id) modules.set('team/' + entry.id, entry.text)
   }
   const levels = stageById.get(stage)?.knowledge[id]
-  const topics = levels ? depths.slice(0, depths.indexOf(depth ?? 'standard') + 1).flatMap(d => levels[d]) : extraTopics[id] ?? []
+  // 精简档仅排除其他阶段的专属知识。两种完整档共用同一份目录。
+  const local = levels ? depths.flatMap(d => levels[d]) : extraTopics[id] ?? []
+  const topics = depth === 'minimal' ? local : roleTopics.get(id)
+  modules.set('protocols/shared', read('protocols/shared'))
   for (const topic of topics) {
     const key = 'knowledge/' + id + '/' + topic
     modules.set(key, read(key))
@@ -66,9 +80,9 @@ export function roleBrief(id, stage, depth, team, topics) {
   addRisks(modules, topics)
   return [...modules.values()].join('\n\n')
 }
-for (const id of Object.keys(extraTopics)) roleBrief(id)
+for (const id of roleTopics.keys()) roleBrief(id)
 for (const stage of definitions) {
-  for (const id of Object.keys(stage.knowledge)) roleBrief(id, stage.id, 'comprehensive')
+  for (const id of Object.keys(stage.knowledge)) roleBrief(id, stage.id, 'minimal')
   for (const protocol of stage.protocols ?? []) read('protocols/' + protocol)
   if (stage.lightweight) read('protocols/' + stage.lightweight.protocol)
 }
@@ -78,9 +92,10 @@ export const reviewProtocol = read('protocols/review')
 // 分页和跨步只保留选择指引所需的字段，避免缓存整个工具响应或用户材料。
 export function guidanceContext(step) {
   const { kind, stage, route, lightweight, preview, intent, queueId, reason } = step
-  return { kind, stage, route, lightweight, preview, intent, queueId, reason,
+  return { kind, taskId: step.taskId, stage, route, lightweight, preview, intent, queueId, reason, ...(step.constructionMode && { constructionMode: step.constructionMode }),
     depth: step.workflow?.depth ?? step.depth, mode: step.playbook?.mode ?? step.mode,
     single: Boolean(step.single), expressContext: Boolean(step.expressContext), occupied: Boolean(step.occupied),
+    repairing: Boolean(step.repairing || step.revisionFeedback || step.codingFeedback || step.codingFailure || step.requirementsFeedback?.length || step.review?.findings?.length),
     recovery: Boolean(step.recovery || step.holds || step.codingFailure) }
 }
 
@@ -96,9 +111,11 @@ export function selectGuidance(step) {
   const operation = (...names) => add('operations', ...names)
   const protocol = (...names) => add('protocols', ...names)
   const agent = (...ids) => ids.forEach(id => addRole(selected, id, step.stage, step.depth ?? step.workflow?.depth ?? scopes[step.route]?.depth, step.team))
-  const compose = () => { protocol('assessment', 'compose'); agent('composer') }
+  const compose = () => { add('skills', 'composer'); agent('composer') }
   if (step.single && step.kind !== 'done') operation('single')
   if (!step.single && (step.queueId || step.kind === 'queue_next')) operation('queue')
+  const questions = () => add('skills', 'question-rendering')
+  if (['triage', 'proposal', 'routing', 'review', 'construction_mode', 'recompose', 'recovery', 'waiting', 'correct'].includes(step.kind)) questions()
   switch (step.kind) {
     case 'select_knowledge':
       for (const entry of step.team ?? []) {
@@ -123,8 +140,17 @@ export function selectGuidance(step) {
     case 'run_stage': {
       const stage = definitions.find(s => s.id === step.stage)
       if (!stage) break
-      protocol('stage-completion', 'learnings')
-      if (stage.summaryConfirmation && scopes[step.route]?.summaryConfirmation) protocol('summary-confirmation')
+      if (stage.id === '1.2' || stage.id === '1.3' || (step.route === 'express' && stage.id === '2.5')) questions()
+      selected.set('stages/' + stage.directory, engineeringGuidance(stage.manual))
+      protocol('stage-execution', 'stage-completion', 'learnings')
+      if (stage.id.startsWith('2.')) protocol('construction')
+      if (['2.6', '2.7'].includes(stage.id)) protocol('loopback')
+      if (step.repairing) protocol('review-repair')
+      const modeChoice = step.route === 'feature' && !step.single && step.constructionMode
+      if (stage.summaryConfirmation && scopes[step.route]?.summaryConfirmation && !skipDesignSummary(stage.id, modeChoice)) {
+        questions()
+        protocol('summary-confirmation')
+      }
       const { lead, support, reviewer } = assignment(stage.id, step.route)
       const mode = step.mode ?? step.playbook?.mode ?? (step.lightweight ? 'inline' : stage.mode)
       if (mode !== 'inline' || support.length) protocol('collaboration')
@@ -153,6 +179,7 @@ export function selectGuidance(step) {
     }
   }
   if (['recovery', 'recompose'].includes(step.kind) || step.recovery || step.codingFailure) protocol('loopback')
+  if (step.kind === 'correct' && step.repairing) protocol('review-repair')
   if (step.kind === 'correct' || step.recovery || step.holds || step.codingFailure || step.reason === 'refusal_limit') protocol('recovery')
   // 多角色共同执行时，先提供所有职责和团队指南，再提供内置方法。
   const order = key => key.startsWith('knowledge/') ? 2 : key.startsWith('team/') ? 1 : 0
@@ -161,25 +188,11 @@ export function selectGuidance(step) {
 
 // 只有压缩检查点之后仍可见的原生技能消息能证明模型持有相同正文。
 export function missingGuidance(session, incoming, step) {
+  if (step.kind === 'run_stage') {
+    const stage = stageById.get(step.stage)
+    step = { ...step, depth: step.depth ?? step.workflow?.depth ?? scopes[step.route]?.depth,
+      mode: step.mode ?? step.playbook?.mode ?? (step.lightweight ? 'inline' : stage?.mode) }
+  }
   const modules = new Map([['conductor', read('conductor')], ...selectGuidance(step)])
-  let checkpoint = -1
-  const visible = new Map()
-  function observe(message, seq) {
-    if (message.source?.kind === 'compact-checkpoint') checkpoint = Math.max(checkpoint, seq)
-    if (message.source?.kind !== 'skill-invocation' || message.source.name !== 'td-aidlc') return
-    for (const line of message.content?.[0]?.text?.split('\n') ?? []) {
-      if (line.startsWith('<!-- td-guide ')) visible.set(line, Math.max(seq, visible.get(line) ?? -1))
-    }
-  }
-  for (const seq of session.surface?.nodes ?? []) {
-    const event = session.eventAt(seq)
-    if (event?.type === 'user/message') observe(event.data, seq)
-  }
-  incoming.forEach(message => observe(message, Number.MAX_SAFE_INTEGER))
-  const parts = []
-  for (const [key, body] of modules) {
-    const marker = '<!-- td-guide ' + key + ' ' + digest(body) + ' -->'
-    if ((visible.get(marker) ?? -1) <= checkpoint) parts.push(marker + '\n' + body)
-  }
-  return parts.join('\n\n')
+  return renderGuidance(session, incoming, step, modules)
 }

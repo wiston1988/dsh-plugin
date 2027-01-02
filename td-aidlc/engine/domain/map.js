@@ -1,12 +1,12 @@
 import { WorkflowError } from '../store.js'
 import { isProjectPath } from '../verification.js'
 
-export const mapPath = 'aidlc/memory/GLOSSARY-MAP.md'
-export const domainsRoot = 'aidlc/memory/domains'
+export const mapPath = 'aidlc/knowledge/GLOSSARY-MAP.md'
+export const domainsRoot = 'aidlc/knowledge/domains'
 export const glossaryPath = id => domainsRoot + '/' + id + '/GLOSSARY.md'
-export const adrDirectory = id => (id === 'global' ? 'aidlc/memory' : domainsRoot + '/' + id) + '/adr'
+export const adrDirectory = id => (id === 'global' ? 'aidlc/knowledge' : domainsRoot + '/' + id) + '/adr'
 export const domainId = id => typeof id === 'string' && /^[a-z][a-z0-9_-]{0,63}$/.test(id) && id !== 'global'
-export const managedKnowledge = path => /^aidlc\/memory\/(?:GLOSSARY(?:-MAP)?\.md$|(?:domains|adr)(?:\/|$))/i.test(path)
+export const managedKnowledge = path => /^aidlc\/knowledge\/(?:GLOSSARY(?:-MAP)?\.md$|(?:domains|adr)(?:\/|$))/i.test(path)
 
 export function documentType(path) {
   if (path === mapPath) return { kind: 'map' }
